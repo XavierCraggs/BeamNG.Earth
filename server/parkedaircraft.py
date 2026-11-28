@@ -83,6 +83,7 @@ from +x; the shape's +Y at yaw 0 is north), as windsocks'. A cell without airpor
 """
 import collections
 import hashlib
+import logging
 import math
 import re
 import zlib
@@ -96,6 +97,8 @@ import dmath
 import dnp
 import geodesy
 import geotiles
+
+log = logging.getLogger(__name__)
 
 GROUPS = {"light": "ac_light", "turboprop": "ac_turboprop", "narrow": "ac_narrow", "wide": "ac_wide"}
 # length, span, tail top (the CATALOG heights), fuselage width, wing chord, wing's centre ahead of the middle (m)
@@ -206,6 +209,32 @@ PITCH_PARALLEL_COS = 0.5        # (beside: an axis within 60 degrees of the othe
 GA_NAME = re.compile(r"general aviation|\bga\b|aero ?club|light aircraft|flying club|aeroclub", re.I)
 _KEY = "_parked_aircraft"
 _SHAPES = {}
+_SCHEDULED = None               # (lat, lon) -> the OurAirports type of an airport with scheduled service there, else None (set_scheduled)
+
+
+def set_scheduled(fn):
+    """Give the module the OurAirports lookup it civilises a military field with (airports.AirportDB.scheduled_near, the server's
+    copy: set once in each process before the tiles are made); None: the map data's class alone."""
+    global _SCHEDULED
+    _SCHEDULED = fn
+
+
+def _civil(tier, sc, geom):
+    """`tier`, or for a military aerodrome that OurAirports lists with scheduled service (a joint civil / military field:
+    Gibraltar, Eindhoven), the civil tier of its type (large_airport: intl, else regional)."""
+    if tier != "military" or _SCHEDULED is None or not len(geom):
+        return tier
+    try:
+        cx, cy = (float(v) for v in np.asarray(geom, np.float64).mean(axis=0))
+        kind = _SCHEDULED(*sc.latlon(cx, cy))
+    except Exception as ex:                     # noqa: BLE001 (the map data's class)
+        log.debug("scheduled service: %s: %s", type(ex).__name__, ex)
+        return tier
+    if not kind:
+        return tier
+    return "intl" if kind == "large_airport" else "regional"
+
+
 STATS = collections.Counter()   # debug: why gates got no aircraft (cleared by the caller; see _gate_craft)
 
 
@@ -660,9 +689,11 @@ def _scene(feats):
         if tier is not None:
             for part in parts:
                 if kind == 3 and len(part[0]) >= 3:
-                    sc.aerodromes.append((tier, sc.xy(part[0])))
+                    g = sc.xy(part[0])
+                    sc.aerodromes.append((_civil(tier, sc, g), g))
                 elif kind == 1:
-                    sc.aerodromes.append((tier, sc.xy(part[0][:1])))
+                    g = sc.xy(part[0][:1])
+                    sc.aerodromes.append((_civil(tier, sc, g), g))
             continue
         if c == APRON and kind == 3:
             name = str(name_col[i]) if name_col is not None else ""

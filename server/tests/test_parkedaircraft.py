@@ -851,6 +851,23 @@ class Liveries(unittest.TestCase):
         self.assertEqual(got, set(pa._fleet(seed, pa.GA_FLEET)))
 
 
+class ScheduledMilitary(unittest.TestCase):
+    def tearDown(self):
+        pa.set_scheduled(None)
+
+    def test_a_military_field_with_scheduled_service_is_civil(self):
+        sc = types.SimpleNamespace(latlon=lambda x, y: (36.15, -5.35))
+        geom = np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]])
+        self.assertEqual(pa._civil("military", sc, geom), "military")
+        pa.set_scheduled(lambda la, lo: "large_airport")
+        self.assertEqual(pa._civil("military", sc, geom), "intl")
+        pa.set_scheduled(lambda la, lo: "medium_airport")
+        self.assertEqual(pa._civil("military", sc, geom), "regional")
+        self.assertEqual(pa._civil("light", sc, geom), "light")
+        pa.set_scheduled(lambda la, lo: None)
+        self.assertEqual(pa._civil("military", sc, geom), "military")
+
+
 if __name__ == "__main__":
     unittest.main()
 

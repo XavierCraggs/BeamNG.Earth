@@ -91,6 +91,7 @@ def use_runways():
         return False
     DB = db
     runwaysnap.set_provider(airportgrade.AirportGrader(db.lean(), None).runways_in_box)
+    pa.set_scheduled(db.scheduled_near)
     return True
 
 
