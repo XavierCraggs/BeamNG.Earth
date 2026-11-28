@@ -219,8 +219,9 @@ FILLET_CAP = 0.6                    # ... at most this of the line,
 FILLET_RADII_M = (12.0, 10.0, 8.0)  # ... else at these smaller radii,
 FILLET_JOIN_M = 1.0                 # ... and no further along the line it joins than the next line that ends on it (within this),
 FILLET_SAME_M = 3.0                 # ... more than this on (nearer, it is the same junction)
-ISLAND_RES_M = 1.0                  # (the unpaved islands: _islands) the grid they are found on,
+ISLAND_RES_M = 2.0                  # (the unpaved islands: _islands) the grid they are found on,
 ISLAND_MIN_W_M = 4.0                # ... none narrower than this,
+ISLAND_MAX_M2 = 15_000.0            # ... none bigger than this (a long strip between an apron and a taxiway: paving left unmapped),
 ISLAND_MAX_PX = 40_000_000          # ... none looked for on a grid of more cells than this
 ISLAND_LEAD_M = 3.0                 # a lead-in or spine running more than this over an unpaved island inside the paving is not painted
 FILLET_EXTRA_RAD = 0.6              # ... turning no more than the lines' directions differ by and this
@@ -1323,7 +1324,9 @@ def _lead_lines(sc, stands, site=None):
     kinds = [x[0].kind for x in stands_]
     led = list(range(len(items)))                       # (the stands given a lead-in: not one whose final run crosses an unpaved island in
     paint, found_, rows = standpaths.build(items, kinds, runs, pads, blocks, paved, aprons)     # the apron, the grass between its lanes)
-    over = [i for i in led if found_[i] is not None and _island_m(found_[i], isl) > ISLAND_LEAD_M]
+    ends = [e for xy, _role, _rm in paint if _island_m(xy, isl) > ISLAND_LEAD_M for e in (xy[0], xy[-1])]   # (a lens over one: its stand too)
+    over = [i for i in led if found_[i] is not None and (_island_m(found_[i], isl) > ISLAND_LEAD_M or
+                                                         any(float(dnp.hypot(*(found_[i][0] - e))) < 1.0 for e in ends))]
     if over:
         for i in over:
             log.info("stand at %s: its final run crosses an unpaved island; no lead-in", np.round(items[i][0], 0))
@@ -1744,8 +1747,9 @@ class Site:
 def _islands(rings, blocks=(), res=ISLAND_RES_M):
     """(origin (2,), res, mask (h, w) bool) of the unpaved islands among the paving `rings` [(k, 2)] (the aprons and the taxiways'
     pads): the ground no ring covers that is enclosed by them (not reached from outside them), no narrower than ISLAND_MIN_W_M (a
-    sliver between two pads mapped edge to edge is no island) and with no building of `blocks` [(k, 2)] in or beside it (a pier in
-    the apron and the strip between its wall and the paving: no grass); None without rings."""
+    sliver between two pads mapped edge to edge is no island), no bigger than ISLAND_MAX_M2 (paving left unmapped) and with no
+    building of `blocks` [(k, 2)] in or beside it (a pier in the apron and the strip between its wall and the paving: no grass);
+    None without rings."""
     rings = [np.asarray(r, np.float64) for r in rings if len(r) >= 3]
     if not rings:
         return None
@@ -1755,27 +1759,74 @@ def _islands(rings, blocks=(), res=ISLAND_RES_M):
     w, h = int(np.ceil((hi[0] - lo[0]) / res)) + 1, int(np.ceil((hi[1] - lo[1]) / res)) + 1
     if w * h > ISLAND_MAX_PX:
         return None
-    img = Image.new("L", (w, h), 0)
-    dr = ImageDraw.Draw(img)
-    for r in rings:
-        q = (r - lo) / res
-        dr.polygon([(float(x), float(y)) for x, y in q], fill=255)
-    ImageDraw.floodfill(img, (0, 0), 128)
-    hole = Image.eval(img, lambda v: 255 if v == 0 else 0)
+
+    def raster(polys):
+        img = Image.new("L", (w, h), 0)
+        dr = ImageDraw.Draw(img)
+        for r in polys:
+            r = np.asarray(r, np.float64)
+            if len(r) >= 3:
+                q = (r - lo) / res
+                dr.polygon([(float(x), float(y)) for x, y in q], fill=255)
+        return img
     k = 2 * int(round(ISLAND_MIN_W_M / (2.0 * res))) + 1
+    free = Image.eval(raster(rings), lambda v: 255 - v)                 # (the unpaved ground, its slivers opened away)
     if k > 1:
-        hole = hole.filter(ImageFilter.MinFilter(k)).filter(ImageFilter.MaxFilter(k))
-    for b in blocks:                                    # (the islands a building stands in, or beside: cleared)
-        b = np.asarray(b, np.float64)
-        if len(b) < 3:
-            continue
-        c = b.mean(axis=0)
-        for p in np.vstack([b, c[None]]):
-            for q in (p, p + (p - c) / max(float(dnp.hypot(*(p - c))), _EPS) * ISLAND_MIN_W_M):
-                x, y = (q - lo) / res
-                if 0 <= x < w and 0 <= y < h and hole.getpixel((int(x), int(y))) == 255:
-                    ImageDraw.floodfill(hole, (int(x), int(y)), 0)
-    return lo, res, np.asarray(hole) > 0
+        free = free.filter(ImageFilter.MinFilter(k)).filter(ImageFilter.MaxFilter(k))
+    free = np.asarray(free) > 0
+    free[0, :] = free[-1, :] = free[:, 0] = free[:, -1] = True          # (the outside: one piece round the edge)
+    near = None
+    if blocks:
+        near = np.asarray(raster(blocks).filter(ImageFilter.MaxFilter(2 * int(round(ISLAND_MIN_W_M / res)) + 1))) > 0
+    keep = _island_pieces(free, near, ISLAND_MAX_M2 / (res * res))
+    return lo, res, keep
+
+
+def _island_pieces(free, near, max_cells):
+    """The cells of `free` (h, w) bool in a 4-connected piece that touches no edge of the grid, no cell of `near` (h, w) bool or
+    None, and has no more than max_cells cells: (h, w) bool. Runs along the rows, joined where they overlap the row before."""
+    h, w = free.shape
+    pad = np.zeros((h, w + 2), bool)
+    pad[:, 1:-1] = free
+    d = np.diff(pad.astype(np.int8), axis=1)
+    rs, cs = np.nonzero(d == 1)                         # (each run's row, first column; ends: the -1s, in the same order)
+    _re, ce = np.nonzero(d == -1)
+    n = len(rs)
+    if n == 0:
+        return np.zeros((h, w), bool)
+    parent = np.arange(n)
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    starts = np.searchsorted(rs, np.arange(h + 1))
+    for r in range(1, h):
+        a0, a1, b0, b1 = starts[r - 1], starts[r], starts[r], starts[r + 1]
+        i, j = a0, b0
+        while i < a1 and j < b1:                        # (two sorted lists of runs: each overlapping pair joined)
+            if cs[i] < ce[j] and cs[j] < ce[i]:
+                ri, rj = find(i), find(j)
+                if ri != rj:
+                    parent[max(ri, rj)] = min(ri, rj)
+            if ce[i] < ce[j]:
+                i += 1
+            else:
+                j += 1
+    root = np.array([find(i) for i in range(n)])
+    size = np.bincount(root, weights=(ce - cs).astype(np.float64), minlength=n)
+    bad = np.zeros(n, bool)
+    bad[root[(rs == 0) | (rs == h - 1) | (cs == 0) | (ce == w)]] = True
+    if near is not None:
+        csum = np.concatenate([np.zeros((h, 1), np.int64), np.cumsum(near, axis=1)], axis=1)
+        hit = csum[rs, ce] - csum[rs, cs] > 0
+        bad[root[hit]] = True
+    ok = ~bad[root] & (size[root] <= max_cells)
+    out = np.zeros((h, w), bool)
+    for r, c0, c1 in zip(rs[ok], cs[ok], ce[ok]):
+        out[r, c0:c1] = True
+    return out
 
 
 def _island_m(xy, isl):
