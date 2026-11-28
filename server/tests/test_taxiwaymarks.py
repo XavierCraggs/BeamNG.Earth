@@ -2070,6 +2070,12 @@ class FilletRoom(unittest.TestCase):
         self.assertGreaterEqual(float(out[1][-1][0]), -12.0 + tm.FILLET_JOIN_M - 1e-6)
         self.assertAlmostEqual(float(out[1][-1][1]), 0.0, places=6)
 
+    def test_a_link_on_the_far_side_does_not_shorten_it(self):
+        lane = np.array([[-100.0, 0.0], [100.0, 0.0]])
+        a, b = np.array([[0.0, 40.0], [0.0, 0.0]]), np.array([[-6.0, -40.0], [-6.0, 0.0]])
+        out = tm._fillet_ends([lane, a, b], 15.0)
+        self.assertAlmostEqual(abs(float(out[1][-1][0])), 15.0, delta=0.5)
+
     def test_a_lone_link_keeps_its_full_fillet(self):
         lane = np.array([[-100.0, 0.0], [100.0, 0.0]])
         out = tm._fillet_ends([lane, np.array([[0.0, 40.0], [0.0, 0.0]])], 15.0)

@@ -1996,40 +1996,54 @@ def _ending(lines, j, p, tol=AUDIT_ON_M):
     return min(float(dnp.hypot(*(lines[j][0] - p))), float(dnp.hypot(*(lines[j][-1] - p)))) <= tol
 
 
-def _next_join(L, ends, lo, hi, j, sig, fwd, skip, tol=FILLET_JOIN_M):
+def _next_join(L, ends, lo, hi, j, sig, fwd, skip, side, tol=FILLET_JOIN_M):
     """The distance along the line L[j] from its station `sig` (onwards: fwd, else back) to the nearest end of another line (not
     in `skip`; `ends`: each line's ends as they were before any fillet, so that the order the joins are taken in does not matter)
-    on it (within tol), more than FILLET_SAME_M on (nearer: the same junction); None without one."""
+    on it (within tol) and on its `side` (+1 left, -1 right: where that line goes off from it), more than FILLET_SAME_M on (nearer:
+    the same junction); None without one. A line that joins on the far side is no obstacle."""
     B = L[j]
     best = None
     for q in np.flatnonzero((lo <= hi[j] + tol).all(axis=1) & (hi >= lo[j] - tol).all(axis=1)):
         if q in skip or len(L[q]) < 2:
             continue
-        for e in ends[q]:
+        for e, inner in ((ends[q][0], L[q][1]), (ends[q][1], L[q][-2])):
             if not ((lo[j] - tol <= e).all() and (e <= hi[j] + tol).all()):
                 continue
             if float(_pt_segs(e, B[:-1], B[1:]).min()) > tol:
                 continue
-            d = (_station(B, e) - sig) * (1.0 if fwd else -1.0)
+            st = _station(B, e)
+            t = standmarks.at(B, min(max(st, 0.0), _length(B)))[1]
+            off = inner - e
+            if _cross(t, off) * side <= 0.0:
+                continue
+            d = (st - sig) * (1.0 if fwd else -1.0)
             if d > FILLET_SAME_M and (best is None or d < best):
                 best = d
     return best
 
 
-def _fillet_fit(Xf, B, sig, fwd, turn, lenA, avail, room, radius):
+def _cross(a, b):
+    return float(a[0] * b[1] - a[1] * b[0])
+
+
+def _fillet_fit(Xf, B, sig, fwd, turn, lenA, avail, room, radius, rmin=0.0):
     """(Dubins plan, along A, along B) of _fillet_ends' first smooth fillet from the line Xf (leaving the join) onto B (at its station
-    sig, onwards: fwd), reaching no further than `room` along B; None without one."""
+    sig, onwards: fwd), reaching no further than `room` along B; with rmin, only the round fillet and of no tighter radius than
+    rmin; None without one."""
     tl = min(radius * dmath.tan(turn / 2.0), 0.5 * lenA, 0.5 * avail, room)
     if tl < 0.5:
         return None
-    pairs = [(tl, tl)] + sorted(((x, y) for x in FILLET_STEPS_M for y in FILLET_STEPS_M
-                                 if x <= FILLET_CAP * lenA and y <= min(FILLET_CAP * avail, room)), key=lambda c: (c[0] + c[1], c))
+    pairs = [(tl, tl)] + ([] if rmin > 0.0 else sorted(((x, y) for x in FILLET_STEPS_M for y in FILLET_STEPS_M
+                                                         if x <= FILLET_CAP * lenA and y <= FILLET_CAP * avail), key=lambda c: (c[0] + c[1], c)))
     for r in (radius,) + FILLET_RADII_M:        # (the first that is smooth: a round fillet where both lines are straight; further
         for ta, tb in pairs:                    # out where the line is already curving into the join)
             pa_, da = standmarks.at(Xf, ta)
             pb_, db_ = standmarks.at(B, sig + tb if fwd else sig - tb)
             hb = db_ if fwd else -db_
-            plan = _dubins(pa_, -da, pb_, hb, r if (ta, tb) != (tl, tl) else max(tl / dmath.tan(turn / 2.0), 1e-3))
+            rr = r if (ta, tb) != (tl, tl) else max(tl / dmath.tan(turn / 2.0), 1e-3)
+            if rr < rmin:
+                continue
+            plan = _dubins(pa_, -da, pb_, hb, rr)
             if plan is not None and plan[1][3] + plan[1][6] <= _angle(-da, hb) + FILLET_EXTRA_RAD:
                 return plan, ta, tb
     return None
@@ -2069,11 +2083,13 @@ def _fillet_ends(lines, radius):
             sig = _station(B, p)
             fwd = float(dnp.vecdot(standmarks.at(B, sig + 0.5 if sig + 0.5 <= lenB else sig - 0.5)[1], db)) >= 0.0     # (db's way along B)
             avail = (lenB - sig) if fwd else sig
-            nxt = _next_join(L, ends, lo, hi, j, sig, fwd, (i, j))      # (no further along B than the next line that joins it: two links' fillets
+            side = 1.0 if _cross(standmarks.at(B, sig)[1], Xf[min(len(Xf) - 1, 1)] - Xf[0]) > 0.0 else -1.0     # (the side of B line i is on)
+            nxt = _next_join(L, ends, lo, hi, j, sig, fwd, (i, j), side)      # (no further along B than the next line that joins it: two links' fillets
             room = avail if nxt is None else min(avail, nxt - FILLET_JOIN_M)        # do not run into each other)
             got = None
-            for lim in ((room, avail) if room < avail else (avail,)):   # (clear of the next join; else, as before, past it: a fillet
-                got = _fillet_fit(Xf, B, sig, fwd, turn, lenA, avail, lim, radius)       # beats a kink)
+            for lim, rmin in (((room, FILLET_RADII_M[-1]), (avail, 0.0)) if room < avail else ((avail, 0.0),)):
+                got = _fillet_fit(Xf, B, sig, fwd, turn, lenA, avail, lim, radius, rmin)     # (clear of the next join: a round fillet no
+                                                                                            # tighter than the smallest radius; else as before)
                 if got is not None:
                     break
             if got is None:
