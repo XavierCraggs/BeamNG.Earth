@@ -191,6 +191,16 @@ RADIAL_R_MIN_M = 9.0            # (the circle's radius between these; a rounder 
 RADIAL_R_MAX_M = 80.0
 RADIAL_FIT = 0.16               # ... and the circle fits the outline: its rms distance from it under this of the radius
 SIDE_SLACK_M = 8.0              # ... further than the nearest wall (a gate just inside a wide terminal's facade is on one side)
+FINGER_GATE_M = 10.0            # a gate this near its terminal's outline, at a part of it at most FINGER_W_MAX_M across, is at a finger
+FINGER_W_MAX_M = 9.0            # (a jet bridge drawn into the terminal's polygon: _finger) ...
+FINGER_TIP_M = 14.0             # ... within this of the finger's tip,
+FINGER_LEN_M = (8.0, 70.0)      # ... which runs this long to its root (where the chord across first widens past FINGER_ROOT_K times its width)
+FINGER_ROOT_K = 2.5
+FINGER_R_M = 50.0               # (the polygon sampled within this of the gate, every FINGER_STEP_M, for the finger's thin part)
+FINGER_STEP_M = 1.5
+FINGER_CELLS_MIN = 6
+FINGER_RATIO = 1.5              # ... and at least this many times its width
+FINGER_WALL_OFF_M = 4.0         # (the wall beside its root is looked for this far beside the finger)
 PITCH_GAP_M = 4.0               # m: a stand needs its span plus this free between the stands kept beside it
 PITCH_PARALLEL_COS = 0.5        # (beside: an axis within 60 degrees of the other's)
 GA_NAME = re.compile(r"general aviation|\bga\b|aero ?club|light aircraft|flying club|aeroclub", re.I)
@@ -1082,6 +1092,135 @@ def _bridge_py(small, gx, gy, out):
     return None if best is None else best + (tuple(ids),)
 
 
+def _chord(ring, c, d):
+    """(the way out of the ring from c along d, the way out against it): c inside the ring."""
+    got = _exit_out(ring, np.stack([c, c]), np.stack([d, -d]))
+    return float(got[0]), float(got[1])
+
+
+def _exits(a, ab, pts, d):
+    """The distances along the unit directions d (k, 2) from the points pts (k, 2) to the first of the segments a + t ab (m, 2)
+    (RAY_MAX_M where none): _exit_out over a subset of a ring's edges."""
+    w = a[None] - pts[:, None, :]
+    den = d[:, 0:1] * ab[None, :, 1] - d[:, 1:2] * ab[None, :, 0]
+    ok = np.abs(den) > 1e-9
+    den = np.where(ok, den, 1.0)
+    t = (w[..., 0] * ab[None, :, 1] - w[..., 1] * ab[None, :, 0]) / den
+    u = (w[..., 0] * d[:, 1:2] - w[..., 1] * d[:, 0:1]) / den
+    hit = ok & (t > 1e-6) & (u >= 0.0) & (u <= 1.0)
+    return np.where(hit, t, RAY_MAX_M).min(1)
+
+
+def _finger(ring, gx, gy):
+    """A jet bridge drawn into its terminal's polygon (a finger: Paris-CDG T2's, Zurich Dock E's with a cab at its tip, Frankfurt's
+    stubs) at the gate (gx, gy), as a _Link without cut or cabs, else None. The gate is within FINGER_GATE_M of the ring where it is
+    thin (its narrowest chord at most FINGER_W_MAX_M); the finger is the connected thin part of the polygon there (sampled every
+    FINGER_STEP_M within FINGER_R_M of the gate), FINGER_LEN_M long along its principal axis and FINGER_RATIO times its width,
+    its tip the end by the gate (within FINGER_TIP_M), its root the other end, where the polygon goes on, thick. The aircraft parks
+    to it as to a mapped bridge (_bridge_pose): its axis the normal of the wall beside the finger's root (the finger's own axis where
+    no wall is found or the two are more than BRIDGE_AXIS_DEG apart), so it is not taken nose-in to the finger's side wall."""
+    p = np.array([gx, gy], np.float64)
+    dist, q, j = _nearest_on(ring, p)
+    if dist > FINGER_GATE_M:
+        return None
+    a = np.asarray(ring, np.float64)
+    ab = np.roll(a, -1, axis=0) - a
+    mid = a + ab / 2.0
+    keep = dnp.hypot(*(mid - p).T) <= FINGER_R_M + dnp.hypot(ab[:, 0], ab[:, 1]) / 2.0 + FINGER_W_MAX_M
+    a, ab = a[keep], ab[keep]
+    ang = np.radians(np.arange(0.0, 180.0, 10.0))
+    dirs = np.stack([dnp.cos(ang), dnp.sin(ang)], 1)
+
+    def widths(pts):                                            # ((k,) narrowest chord, (k,) its direction index)
+        k = len(pts)
+        P = np.repeat(pts, len(dirs), 0)
+        D = np.tile(dirs, (k, 1))
+        ch = (_exits(a, ab, P, D) + _exits(a, ab, P, -D)).reshape(k, len(dirs))
+        return ch.min(1), ch.argmin(1)
+
+    e = ring[(j + 1) % len(ring)] - ring[j]
+    n0 = np.array([-e[1], e[0]]) / max(float(dnp.hypot(*e)), 1e-9)
+    if bool(_pip(ring, (q + n0 * 0.5)[None])[0]):
+        n0 = -n0
+    c = q - n0 * 1.0
+    if not bool(_pip(ring, c[None])[0]) or float(widths(c[None])[0][0]) > FINGER_W_MAX_M:
+        return None                                             # (a wall, not a finger: the usual case, cheaply)
+    s = FINGER_STEP_M
+    r = int(FINGER_R_M / s)
+    gi, gj = np.meshgrid(np.arange(-r, r + 1), np.arange(-r, r + 1), indexing="ij")
+    grid = p + np.stack([gi.ravel(), gj.ravel()], 1) * s
+    inside = _pip(ring, grid)
+    w = np.full(len(grid), np.inf)
+    if inside.any():
+        w[inside] = widths(grid[inside])[0]
+    thin = (w <= FINGER_W_MAX_M).reshape(gi.shape)
+    thick = (inside & (w > FINGER_W_MAX_M)).reshape(gi.shape)
+    cells = np.argwhere(thin)
+    if not len(cells):
+        return None
+    cxy = p + (cells - r) * s
+    seed = tuple(cells[int(np.argmin(dnp.hypot(*(cxy - c).T)))])
+    if float(dnp.hypot(*(p + (np.array(seed) - r) * s - c))) > 2.0 * s:
+        return None
+    region, todo = {seed}, [seed]                               # (the thin part connected to the gate's)
+    while todo:
+        x, y = todo.pop()
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                nb = (x + dx, y + dy)
+                if nb not in region and 0 <= nb[0] < thin.shape[0] and 0 <= nb[1] < thin.shape[1] and thin[nb]:
+                    region.add(nb)
+                    todo.append(nb)
+    if len(region) < FINGER_CELLS_MIN:
+        return None
+    reg = np.array(sorted(region))
+    xy = p + (reg - r) * s
+    if (reg == 0).any() or (reg == 2 * r).any():
+        return None                                             # (it runs past the sampled square: a long wing, no finger)
+    axis = _run_axis(xy)
+    t = dnp.matmul(xy - xy.mean(0), axis)
+    tip_t, root_t = float(t.max()), float(t.min())
+    if float(dnp.matmul(p - xy.mean(0), axis)) < (tip_t + root_t) / 2.0:
+        axis, tip_t, root_t = -axis, -root_t, -tip_t            # (the tip is the end by the gate)
+        t = -t
+    width = float(np.median(w.reshape(gi.shape)[reg[:, 0], reg[:, 1]]))
+    length = tip_t - root_t + s
+    if not FINGER_LEN_M[0] <= length <= FINGER_LEN_M[1] or length < FINGER_RATIO * width:
+        return None
+    across = np.array([-axis[1], axis[0]])
+    lat = float(np.median(dnp.matmul(xy - xy.mean(0), across)))
+    centre = xy.mean(0) + across * lat
+    tip = centre + axis * tip_t
+    out_t = _chord(ring, tip - axis * s, axis)[0]                # (the tip's face, on the outline)
+    if out_t < RAY_MAX_M:
+        tip = tip - axis * s + axis * out_t
+    if float(dnp.hypot(*(tip - p))) > FINGER_TIP_M:
+        return None
+    root = centre + axis * root_t
+    back = root - axis * 2.0 * s                                # (the polygon goes on, thick, past the root)
+    bi = np.round((back - p) / s).astype(int) + r
+    on_grid = 0 <= bi[0] <= 2 * r and 0 <= bi[1] <= 2 * r
+    if not ((on_grid and thick[tuple(bi)]) or (bool(_pip(ring, back[None])[0])
+                                                 and float(widths(back[None])[0][0]) > FINGER_ROOT_K * width)):
+        return None
+    normal = axis
+    for side in (1.0, -1.0):                                    # (the wall beside the root: out along the finger from beside it)
+        m = root - axis * 3.0 + across * side * (width / 2.0 + FINGER_WALL_OFF_M)
+        if not bool(_pip(ring, m[None])[0]):
+            continue
+        tt = _chord(ring, m, axis)[0]
+        if tt >= RAY_MAX_M or tt > FINGER_WALL_OFF_M + 6.0:
+            continue
+        qw = m + axis * tt
+        nw = wall_normal(ring, qw)
+        if nw is None:
+            nw = _facade(ring, qw)[1]
+        if float(dnp.matmul(nw, axis)) >= BRIDGE_AXIS_COS:
+            normal = nw
+            break
+    return _Link(tip, axis, normal, width / 2.0, {}, ())
+
+
 def _kinds_for(tier, gid):
     """The types to try at a gate, first choice first, by its aerodrome's tier and the hash (): none for military and
     the like. A stand too tight for the first choice takes a smaller one."""
@@ -1412,6 +1551,11 @@ def _gate_craft(sc, world, small, obstacles, links=None, empty=False):
             continue
         link = links.get(gid)
         term = _terminal(obstacles, gx, gy) if link is None else None
+        if term is not None and bearing is None:
+            finger = _finger(term[0], gx, gy)               # (a bridge drawn into the terminal: parked to as to a mapped one)
+            if finger is not None:
+                link, term = finger, None
+                stats["finger"] += 1
         lane = _lane_nose(sc, gx, gy) if term is None and bearing is None and link is None else None
         remote = None
         if term is None and bearing is None and lane is None and link is None and not (
