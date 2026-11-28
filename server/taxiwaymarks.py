@@ -217,6 +217,8 @@ JOIN_NODE_M = 0.1                   # (the mapped ways) two ways share a node: a
 FILLET_STEPS_M = (2.0, 3.0, 4.5, 6.0, 8.0, 10.0, 12.5, 15.0, 20.0, 25.0, 30.0)     # (a mapped join's fillet: how far back along each line it may start,
 FILLET_CAP = 0.6                    # ... at most this of the line,
 FILLET_RADII_M = (12.0, 10.0, 8.0)  # ... else at these smaller radii,
+FILLET_JOIN_M = 1.0                 # ... and no further along the line it joins than the next line that ends on it (within this),
+FILLET_SAME_M = 3.0                 # ... more than this on (nearer, it is the same junction)
 FILLET_EXTRA_RAD = 0.6              # ... turning no more than the lines' directions differ by and this
 AUDIT_GAP_M = 8.0                   # (the network audit) an end within this of another line but not on it is a gap,
 AUDIT_ON_M = 0.25                   # ... on it: within this,
@@ -1994,6 +1996,45 @@ def _ending(lines, j, p, tol=AUDIT_ON_M):
     return min(float(dnp.hypot(*(lines[j][0] - p))), float(dnp.hypot(*(lines[j][-1] - p)))) <= tol
 
 
+def _next_join(L, ends, lo, hi, j, sig, fwd, skip, tol=FILLET_JOIN_M):
+    """The distance along the line L[j] from its station `sig` (onwards: fwd, else back) to the nearest end of another line (not
+    in `skip`; `ends`: each line's ends as they were before any fillet, so that the order the joins are taken in does not matter)
+    on it (within tol), more than FILLET_SAME_M on (nearer: the same junction); None without one."""
+    B = L[j]
+    best = None
+    for q in np.flatnonzero((lo <= hi[j] + tol).all(axis=1) & (hi >= lo[j] - tol).all(axis=1)):
+        if q in skip or len(L[q]) < 2:
+            continue
+        for e in ends[q]:
+            if not ((lo[j] - tol <= e).all() and (e <= hi[j] + tol).all()):
+                continue
+            if float(_pt_segs(e, B[:-1], B[1:]).min()) > tol:
+                continue
+            d = (_station(B, e) - sig) * (1.0 if fwd else -1.0)
+            if d > FILLET_SAME_M and (best is None or d < best):
+                best = d
+    return best
+
+
+def _fillet_fit(Xf, B, sig, fwd, turn, lenA, avail, room, radius):
+    """(Dubins plan, along A, along B) of _fillet_ends' first smooth fillet from the line Xf (leaving the join) onto B (at its station
+    sig, onwards: fwd), reaching no further than `room` along B; None without one."""
+    tl = min(radius * dmath.tan(turn / 2.0), 0.5 * lenA, 0.5 * avail, room)
+    if tl < 0.5:
+        return None
+    pairs = [(tl, tl)] + sorted(((x, y) for x in FILLET_STEPS_M for y in FILLET_STEPS_M
+                                 if x <= FILLET_CAP * lenA and y <= min(FILLET_CAP * avail, room)), key=lambda c: (c[0] + c[1], c))
+    for r in (radius,) + FILLET_RADII_M:        # (the first that is smooth: a round fillet where both lines are straight; further
+        for ta, tb in pairs:                    # out where the line is already curving into the join)
+            pa_, da = standmarks.at(Xf, ta)
+            pb_, db_ = standmarks.at(B, sig + tb if fwd else sig - tb)
+            hb = db_ if fwd else -db_
+            plan = _dubins(pa_, -da, pb_, hb, r if (ta, tb) != (tl, tl) else max(tl / dmath.tan(turn / 2.0), 1e-3))
+            if plan is not None and plan[1][3] + plan[1][6] <= _angle(-da, hb) + FILLET_EXTRA_RAD:
+                return plan, ta, tb
+    return None
+
+
 def _fillet_ends(lines, radius):
     """`lines` ([polyline (k, 2)]) with the join of each line's end on another line made tangent: where a line ends on another line
     (or its end) at more than AUDIT_JOIN_RAD from along it, and no line of the join runs straight on from it, the line's last
@@ -2004,6 +2045,7 @@ def _fillet_ends(lines, radius):
     L = [np.asarray(x, np.float64).copy() for x in lines]
     lo = np.array([x.min(axis=0) for x in L]).reshape(-1, 2)
     hi = np.array([x.max(axis=0) for x in L]).reshape(-1, 2)
+    ends = [(x[0].copy(), x[-1].copy()) for x in L]
     for i in range(len(L)):
         for end in (0, -1):
             X = L[i]
@@ -2027,22 +2069,12 @@ def _fillet_ends(lines, radius):
             sig = _station(B, p)
             fwd = float(dnp.vecdot(standmarks.at(B, sig + 0.5 if sig + 0.5 <= lenB else sig - 0.5)[1], db)) >= 0.0     # (db's way along B)
             avail = (lenB - sig) if fwd else sig
-            tl = min(radius * dmath.tan(turn / 2.0), 0.5 * lenA, 0.5 * avail)
-            if tl < 0.5:
-                continue
-            pairs = [(tl, tl)] + sorted(((x, y) for x in FILLET_STEPS_M for y in FILLET_STEPS_M
-                                         if x <= FILLET_CAP * lenA and y <= FILLET_CAP * avail), key=lambda c: (c[0] + c[1], c))
-            got = None                  # (the first that is smooth: a round fillet where both lines are straight; further out where the
-            for r in (radius,) + FILLET_RADII_M:        # line is already curving into the join)
-                for ta, tb in pairs:
-                    pa_, da = standmarks.at(Xf, ta)
-                    pb_, db_ = standmarks.at(B, sig + tb if fwd else sig - tb)
-                    hb = db_ if fwd else -db_
-                    plan = _dubins(pa_, -da, pb_, hb, r if (ta, tb) != (tl, tl) else max(tl / dmath.tan(turn / 2.0), 1e-3))
-                    if plan is not None and plan[1][3] + plan[1][6] <= _angle(-da, hb) + FILLET_EXTRA_RAD:
-                        got = (plan, ta, tb)
-                        break
-                if got:
+            nxt = _next_join(L, ends, lo, hi, j, sig, fwd, (i, j))      # (no further along B than the next line that joins it: two links' fillets
+            room = avail if nxt is None else min(avail, nxt - FILLET_JOIN_M)        # do not run into each other)
+            got = None
+            for lim in ((room, avail) if room < avail else (avail,)):   # (clear of the next join; else, as before, past it: a fillet
+                got = _fillet_fit(Xf, B, sig, fwd, turn, lenA, avail, lim, radius)       # beats a kink)
+                if got is not None:
                     break
             if got is None:
                 continue

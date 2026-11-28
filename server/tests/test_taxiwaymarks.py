@@ -2061,6 +2061,21 @@ class OneSceneAirport(unittest.TestCase):
         self.assertIn(str(other), airportscene._CELL_OF)
 
 
+class FilletRoom(unittest.TestCase):
+    def test_a_fillet_stops_short_of_the_next_link(self):
+        """Two links 12 m apart onto one lane: the first's fillet ends before the second's join, not across it."""
+        lane = np.array([[-100.0, 0.0], [100.0, 0.0]])
+        a, b = np.array([[0.0, 40.0], [0.0, 0.0]]), np.array([[-12.0, 40.0], [-12.0, 0.0]])
+        out = tm._fillet_ends([lane, a, b], 15.0)
+        self.assertGreaterEqual(float(out[1][-1][0]), -12.0 + tm.FILLET_JOIN_M - 1e-6)
+        self.assertAlmostEqual(float(out[1][-1][1]), 0.0, places=6)
+
+    def test_a_lone_link_keeps_its_full_fillet(self):
+        lane = np.array([[-100.0, 0.0], [100.0, 0.0]])
+        out = tm._fillet_ends([lane, np.array([[0.0, 40.0], [0.0, 0.0]])], 15.0)
+        self.assertAlmostEqual(abs(float(out[1][-1][0])), 15.0, delta=0.5)
+
+
 if __name__ == "__main__":
     unittest.main()
 
