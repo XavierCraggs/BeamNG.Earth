@@ -219,6 +219,10 @@ FILLET_CAP = 0.6                    # ... at most this of the line,
 FILLET_RADII_M = (12.0, 10.0, 8.0)  # ... else at these smaller radii,
 FILLET_JOIN_M = 1.0                 # ... and no further along the line it joins than the next line that ends on it (within this),
 FILLET_SAME_M = 3.0                 # ... more than this on (nearer, it is the same junction)
+ISLAND_RES_M = 1.0                  # (the unpaved islands: _islands) the grid they are found on,
+ISLAND_MIN_W_M = 4.0                # ... none narrower than this,
+ISLAND_MAX_PX = 40_000_000          # ... none looked for on a grid of more cells than this
+ISLAND_LEAD_M = 3.0                 # a lead-in or spine running more than this over an unpaved island inside the paving is not painted
 FILLET_EXTRA_RAD = 0.6              # ... turning no more than the lines' directions differ by and this
 AUDIT_GAP_M = 8.0                   # (the network audit) an end within this of another line but not on it is a gap,
 AUDIT_ON_M = 0.25                   # ... on it: within this,
@@ -1314,12 +1318,29 @@ def _lead_lines(sc, stands, site=None):
     import standpaths                                    # (lanes first, then each stand's lens off its lane: standpaths)
     runs = [(xy, wi) for xy, _cls, wi, _f, _l in _mapped_runs(sc) if len(xy) >= 2]
     aprons = list(sc.memo.get("apron_rings") or ())
-    paint, found, rows = standpaths.build(items, [x[0].kind for x in stands_], runs, pads, blocks,
-                                          aprons + list(sc.memo.get("pad_rings") or ()), aprons)
+    isl = _islands(aprons + list(sc.memo.get("pad_rings") or ()), [r for r, _bx in blocks])
+    paved = aprons + list(sc.memo.get("pad_rings") or ())
+    kinds = [x[0].kind for x in stands_]
+    led = list(range(len(items)))                       # (the stands given a lead-in: not one whose final run crosses an unpaved island in
+    paint, found_, rows = standpaths.build(items, kinds, runs, pads, blocks, paved, aprons)     # the apron, the grass between its lanes)
+    over = [i for i in led if found_[i] is not None and _island_m(found_[i], isl) > ISLAND_LEAD_M]
+    if over:
+        for i in over:
+            log.info("stand at %s: its final run crosses an unpaved island; no lead-in", np.round(items[i][0], 0))
+        led = [i for i in led if i not in set(over)]
+        paint, found_, rows = standpaths.build([items[i] for i in led], [kinds[i] for i in led], runs, pads, blocks, paved, aprons)
+    found = [None] * len(items)
+    for k, i in enumerate(led):
+        found[i] = found_[k]
+    rows = [([led[k] for k in members], kind) for members, kind in rows]
     stops = [(x[4], x[1], x[0].kind) for x in stands_]
     keep = {i for i, f in enumerate(found) if f is not None}
     leads = []
     for xy, role, rm in paint:
+        m = _island_m(xy, isl)
+        if m > ISLAND_LEAD_M:                           # (a lens or spine over an unpaved island: not painted)
+            log.info("%s over an unpaved island (%.0f m of it, at %s) not painted", role, m, np.round(xy[len(xy) // 2], 0))
+            continue
         add(xy, role=role, rmin=rm)
         leads.append(xy)
     wings = _wing_lines(stands_, [found[i] if i in keep else None for i in range(len(stands_))])
@@ -1718,6 +1739,60 @@ class Site:
         self.key = (tuple((len(la), round(float(np.mean(la)), 6), round(float(np.mean(lo)), 6)) for la, lo in walls),
                     tuple((round(float(b[0]), 6), round(float(b[1]), 6)) for b in bridges),
                     tuple((len(la), round(float(np.mean(la)), 6), round(float(np.mean(lo)), 6)) for la, lo in blocks))
+
+
+def _islands(rings, blocks=(), res=ISLAND_RES_M):
+    """(origin (2,), res, mask (h, w) bool) of the unpaved islands among the paving `rings` [(k, 2)] (the aprons and the taxiways'
+    pads): the ground no ring covers that is enclosed by them (not reached from outside them), no narrower than ISLAND_MIN_W_M (a
+    sliver between two pads mapped edge to edge is no island) and with no building of `blocks` [(k, 2)] in or beside it (a pier in
+    the apron and the strip between its wall and the paving: no grass); None without rings."""
+    rings = [np.asarray(r, np.float64) for r in rings if len(r) >= 3]
+    if not rings:
+        return None
+    from PIL import Image, ImageDraw, ImageFilter
+    lo = np.min([r.min(axis=0) for r in rings], axis=0) - 2.0 * res
+    hi = np.max([r.max(axis=0) for r in rings], axis=0) + 2.0 * res
+    w, h = int(np.ceil((hi[0] - lo[0]) / res)) + 1, int(np.ceil((hi[1] - lo[1]) / res)) + 1
+    if w * h > ISLAND_MAX_PX:
+        return None
+    img = Image.new("L", (w, h), 0)
+    dr = ImageDraw.Draw(img)
+    for r in rings:
+        q = (r - lo) / res
+        dr.polygon([(float(x), float(y)) for x, y in q], fill=255)
+    ImageDraw.floodfill(img, (0, 0), 128)
+    hole = Image.eval(img, lambda v: 255 if v == 0 else 0)
+    k = 2 * int(round(ISLAND_MIN_W_M / (2.0 * res))) + 1
+    if k > 1:
+        hole = hole.filter(ImageFilter.MinFilter(k)).filter(ImageFilter.MaxFilter(k))
+    for b in blocks:                                    # (the islands a building stands in, or beside: cleared)
+        b = np.asarray(b, np.float64)
+        if len(b) < 3:
+            continue
+        c = b.mean(axis=0)
+        for p in np.vstack([b, c[None]]):
+            for q in (p, p + (p - c) / max(float(dnp.hypot(*(p - c))), _EPS) * ISLAND_MIN_W_M):
+                x, y = (q - lo) / res
+                if 0 <= x < w and 0 <= y < h and hole.getpixel((int(x), int(y))) == 255:
+                    ImageDraw.floodfill(hole, (int(x), int(y)), 0)
+    return lo, res, np.asarray(hole) > 0
+
+
+def _island_m(xy, isl):
+    """How many metres of the polyline xy (k, 2) lie over the islands `isl` (_islands'); 0 without."""
+    if isl is None or len(xy) < 2:
+        return 0.0
+    lo, res, mask = isl
+    seg = np.diff(xy, axis=0)
+    ln = dnp.hypot(seg[:, 0], seg[:, 1])
+    cnt = np.maximum(1, np.ceil(ln / res).astype(np.int64))
+    pts = np.concatenate([xy[j] + seg[j] * (np.arange(c) / c)[:, None] for j, c in enumerate(cnt)])
+    step = np.concatenate([np.full(c, l / c) for c, l in zip(cnt, ln)])
+    ij = np.floor((pts - lo) / res).astype(np.int64)
+    ok = (ij[:, 0] >= 0) & (ij[:, 1] >= 0) & (ij[:, 0] < mask.shape[1]) & (ij[:, 1] < mask.shape[0])
+    on = np.zeros(len(pts), bool)
+    on[ok] = mask[ij[ok, 1], ij[ok, 0]]
+    return float(step[on].sum())
 
 
 def _build_site(infra, blds, parts):

@@ -2082,6 +2082,25 @@ class FilletRoom(unittest.TestCase):
         self.assertAlmostEqual(abs(float(out[1][-1][0])), 15.0, delta=0.5)
 
 
+class UnpavedIslands(unittest.TestCase):
+    @staticmethod
+    def rect(x0, y0, x1, y1):
+        return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], np.float64)
+
+    def test_grass_enclosed_by_paving_is_an_island_and_a_pier_is_not(self):
+        r = self.rect
+        ring = [r(0, 0, 100, 20), r(0, 80, 100, 100), r(0, 0, 20, 100), r(80, 0, 100, 100), r(40, 0, 60, 100)]   # two holes
+        isl = tm._islands(ring, [r(65, 40, 75, 60)])            # (a building in the right-hand hole)
+        self.assertGreater(tm._island_m(np.array([[10.0, 50.0], [50.0, 50.0]]), isl), 15.0)      # across the left hole: grass
+        self.assertEqual(tm._island_m(np.array([[50.0, 50.0], [90.0, 50.0]]), isl), 0.0)       # across the pier's hole
+        self.assertEqual(tm._island_m(np.array([[-50.0, 50.0], [-10.0, 50.0]]), isl), 0.0)     # outside the paving
+
+    def test_a_sliver_between_pads_is_no_island(self):
+        r = self.rect
+        isl = tm._islands([r(0, 0, 49, 100), r(51, 0, 100, 100), r(0, 0, 100, 5), r(0, 95, 100, 100)])
+        self.assertEqual(tm._island_m(np.array([[50.0, 10.0], [50.0, 90.0]]), isl), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
 
