@@ -221,6 +221,7 @@ FILLET_JOIN_M = 1.0                 # ... and no further along the line it joins
 FILLET_SAME_M = 3.0                 # ... more than this on (nearer, it is the same junction)
 ISLAND_RES_M = 2.0                  # (the unpaved islands: _islands) the grid they are found on,
 ISLAND_MIN_W_M = 4.0                # ... none narrower than this,
+ISLAND_CORE_W_M = 14.0              # ... none without a square this wide inside it (an 8 m strip along a taxiway: paving left unmapped),
 ISLAND_MAX_M2 = 15_000.0            # ... none bigger than this (a long strip between an apron and a taxiway: paving left unmapped),
 ISLAND_MAX_PX = 40_000_000          # ... none looked for on a grid of more cells than this
 ISLAND_LEAD_M = 3.0                 # a lead-in or spine running more than this over an unpaved island inside the paving is not painted
@@ -1778,13 +1779,15 @@ def _islands(rings, blocks=(), res=ISLAND_RES_M):
     near = None
     if blocks:
         near = np.asarray(raster(blocks).filter(ImageFilter.MaxFilter(2 * int(round(ISLAND_MIN_W_M / res)) + 1))) > 0
-    keep = _island_pieces(free, near, ISLAND_MAX_M2 / (res * res))
+    kc = 2 * int(round(ISLAND_CORE_W_M / (2.0 * res))) + 1
+    core = np.asarray(Image.fromarray(free.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(kc))) > 0 if kc > 1 else free
+    keep = _island_pieces(free, near, ISLAND_MAX_M2 / (res * res), core)
     return lo, res, keep
 
 
-def _island_pieces(free, near, max_cells):
+def _island_pieces(free, near, max_cells, core=None):
     """The cells of `free` (h, w) bool in a 4-connected piece that touches no edge of the grid, no cell of `near` (h, w) bool or
-    None, and has no more than max_cells cells: (h, w) bool. Runs along the rows, joined where they overlap the row before."""
+    None, has no more than max_cells cells and (with `core` (h, w) bool) holds a cell of core: (h, w) bool. Runs along the rows, joined where they overlap the row before."""
     h, w = free.shape
     pad = np.zeros((h, w + 2), bool)
     pad[:, 1:-1] = free
@@ -1823,6 +1826,11 @@ def _island_pieces(free, near, max_cells):
         hit = csum[rs, ce] - csum[rs, cs] > 0
         bad[root[hit]] = True
     ok = ~bad[root] & (size[root] <= max_cells)
+    if core is not None:
+        csum = np.concatenate([np.zeros((h, 1), np.int64), np.cumsum(core, axis=1)], axis=1)
+        good = np.zeros(n, bool)
+        good[root[csum[rs, ce] - csum[rs, cs] > 0]] = True
+        ok &= good[root]
     out = np.zeros((h, w), bool)
     for r, c0, c1 in zip(rs[ok], cs[ok], ce[ok]):
         out[r, c0:c1] = True

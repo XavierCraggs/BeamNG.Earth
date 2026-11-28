@@ -2100,6 +2100,11 @@ class UnpavedIslands(unittest.TestCase):
         isl = tm._islands([r(0, 0, 49, 100), r(51, 0, 100, 100), r(0, 0, 100, 5), r(0, 95, 100, 100)])
         self.assertEqual(tm._island_m(np.array([[50.0, 10.0], [50.0, 90.0]]), isl), 0.0)
 
+    def test_a_narrow_strip_along_a_taxiway_is_no_island(self):
+        r = self.rect                                           # (an 8 m strip between an apron and a taxiway, closed at both ends)
+        isl = tm._islands([r(0, 0, 200, 40), r(0, 48, 200, 70), r(0, 0, 10, 70), r(190, 0, 200, 70)])
+        self.assertEqual(tm._island_m(np.array([[100.0, 30.0], [100.0, 60.0]]), isl), 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
