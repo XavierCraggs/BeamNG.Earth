@@ -868,11 +868,29 @@ class ScheduledMilitary(unittest.TestCase):
         self.assertEqual(pa._civil("military", sc, geom), "military")
 
 
-if __name__ == "__main__":
-    unittest.main()
+class LaneStands(unittest.TestCase):
+    @staticmethod
+    def scene(lanes, gates=()):
+        apron = np.array([[0.0, 0.0], [200.0, 0.0], [200.0, 200.0], [0.0, 200.0]])
+        return types.SimpleNamespace(aprons=[("a", apron, False)], lanes=[np.asarray(x, np.float64) for x in lanes],
+                                     gates=list(gates), latlon=lambda x, y: (48.0 + y * 1e-5, 11.0 + x * 1e-5))
+
+    def test_a_dead_end_in_an_apron_is_a_remote_stand(self):
+        sc = self.scene([[[100.0, -50.0], [100.0, 120.0]]])            # (from outside the apron to a dead end in it)
+        got = pa._lane_stands(sc, [])
+        self.assertEqual(len(got), 1)
+        self.assertAlmostEqual(got[0][1], 100.0)
+        self.assertAlmostEqual(got[0][2], 120.0 + pa.LANE_STAND_STOP_M)          # (the stop on past the end)
+        self.assertTrue(got[0][0].startswith("lane:"))
+
+    def test_no_stand_at_a_junction_near_a_gate_or_outside_an_apron(self):
+        tee = pa._lane_stands(self.scene([[[100.0, -50.0], [100.0, 120.0]], [[50.0, 120.0], [150.0, 120.0]]]), [])
+        self.assertFalse([g for g in tee if abs(g[1] - 100.0) < 1.0])          # (the stem ends on the bar: a junction)
+        self.assertEqual(len(tee), 2)                                           # (the bar's own two dead ends)
+        self.assertEqual(pa._lane_stands(self.scene([[[100.0, -50.0], [100.0, 120.0]]], [("g", 100.0, 140.0, None, False)]), []), [])
+        self.assertEqual(pa._lane_stands(self.scene([[[100.0, -80.0], [100.0, -10.0]]]), []), [])   # (no end in the apron)
 
 
-@unittest.skipIf(pa._PA_PIP is None, "the native module has no pa_pip (earthfast older than 308)")
 class GateKernelsNative(unittest.TestCase):
     """parkedaircraft's hottest geometry in the native module (earthfast's pa_area, pa_pip, pa_seg_dist, pa_bridge, pagates.rs)
     gives the Python's results to the bit (the user, 2026-11-17)."""

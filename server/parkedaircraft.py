@@ -144,6 +144,10 @@ HEADING_MAX_DEG = 60.0          # a tagged heading within this of the facade's n
 HEADING_COS = dmath.cos(math.radians(HEADING_MAX_DEG))
 REMOTE_LANE_M = 150.0           # a remote stand lines up with a taxiway / taxilane this near
 REMOTE_END_M = 30.0             # ... and along one that ends this near
+LANE_STAND_JOIN_M = 3.0         # (_lane_stands) a mapped taxilane's end in an apron, this far from every other line (a dead end: a
+LANE_STAND_RUN_M = 15.0         # ... stand's own lead-in, the line straight for this before it), is a remote stand where no gate is
+LANE_STAND_GATE_M = 60.0        # ... this near and no terminal within NEAR_M: its nose wheel stop LANE_STAND_STOP_M on past the end
+LANE_STAND_STOP_M = 2.0
 RUNWAY_CLEAR_M = 5.0
 AIRCRAFT_CLEAR_M = 2.0
 CENTRE_HIT_M = 1.6              # a point this near a centreline touches it (the sampling's step)
@@ -786,10 +790,13 @@ class _World:
             self.a, self.b = np.concatenate([s[0] for s in segs]), np.concatenate([s[1] for s in segs])
             self.half = np.concatenate([s[2] for s in segs])
             self.centre = np.concatenate([s[3] for s in segs])
+            self.line_of = np.concatenate([np.full(len(s[0]), k) for k, s in enumerate(segs)])
         else:
             self.a = self.b = np.zeros((0, 2))
             self.half = np.zeros(0)
             self.centre = np.zeros(0, bool)
+            self.line_of = np.zeros(0, np.int64)
+        self.own = -1                           # the index in sc.lines of the line a lane stand stands on (its lead-in: no clash)
 
     def clear(self, kind, x, y, nx, ny, inside=None):
         """Does an aircraft of `kind` at (x, y) heading (nx, ny) keep clear (and, with `inside` (a ring), lie in it)?"""
@@ -860,7 +867,7 @@ class _World:
                 return "building"
         if len(self.a):
             lo, hi = np.minimum(self.a, self.b) - r, np.maximum(self.a, self.b) + r
-            keep = (lo[:, 0] <= x) & (hi[:, 0] >= x) & (lo[:, 1] <= y) & (hi[:, 1] >= y)
+            keep = (lo[:, 0] <= x) & (hi[:, 0] >= x) & (lo[:, 1] <= y) & (hi[:, 1] >= y) & (self.line_of != self.own)
             if keep.any():                      # (a taxilane the nose points along is the stand's own lead-in: no clash)
                 ab = self.b[keep] - self.a[keep]
                 along = np.abs(ab[:, 0] * nx + ab[:, 1] * ny) > LEAD_IN_COS * np.maximum(dnp.hypot(ab[:, 0], ab[:, 1]), 1e-9)
@@ -1555,6 +1562,52 @@ def _first_clear(world, kind, tries, extra=(), sides=False, at=(0.0, 0.0), repl=
     return None, clear[0][0]
 
 
+def _lane_stands(sc, obstacles):
+    """[(id, x, y, None, False, lane index)] gates of the remote stands the mapped lines imply where no gate is mapped (the map data has no
+    parking positions: a remote apron's stands are its taxilanes' dead ends): each end of a taxiway or taxilane line that lies in
+    an apron, touches no other line (within LANE_STAND_JOIN_M), runs straight (within AUDIT 20 degrees) for LANE_STAND_RUN_M
+    before it, and has no gate within LANE_STAND_GATE_M nor a terminal within NEAR_M; the gate LANE_STAND_STOP_M on past the end
+    (_lane_nose lines it up along the line, the nose toward the end). Its id names its place (the same stand from any cell)."""
+    if not sc.aprons or not sc.lanes:
+        return []
+    out = []
+    gxy = np.array([(g[1], g[2]) for g in sc.gates], np.float64).reshape(-1, 2)
+    for li, xy in enumerate(sc.lanes):
+        if len(xy) < 2:
+            continue
+        for end in (0, -1):
+            X = xy if end == -1 else xy[::-1]
+            p = X[-1]
+            run = X[::-1]
+            seg = np.diff(run, axis=0)
+            ln = dnp.hypot(seg[:, 0], seg[:, 1])
+            if float(ln.sum()) < LANE_STAND_RUN_M or float(ln[0]) < 1e-6:
+                continue
+            u = seg[0] / ln[0]                              # (back along the line from its end)
+            acc, straight = 0.0, True
+            for k in range(len(seg)):
+                if acc >= LANE_STAND_RUN_M:
+                    break
+                if ln[k] > 1e-6 and float(dnp.vecdot(seg[k] / ln[k], u)) < dmath.cos(math.radians(20.0)):
+                    straight = False
+                    break
+                acc += float(ln[k])
+            if not straight:
+                continue
+            if len(gxy) and float(dnp.hypot(*(gxy - p).T).min()) < LANE_STAND_GATE_M:
+                continue
+            if any(j != li and len(o) >= 2 and _nearest_seg(o[:-1], o[1:], p)[0] <= LANE_STAND_JOIN_M for j, o in enumerate(sc.lanes)):
+                continue
+            if not any(len(r) >= 3 and bool(_pip(r, p[None])[0]) for _aid, r, _ga in sc.aprons):
+                continue
+            if _terminal(obstacles, float(p[0]), float(p[1])) is not None:
+                continue
+            g = p - u * LANE_STAND_STOP_M
+            la, lo = sc.latlon(float(g[0]), float(g[1]))
+            out.append((f"lane:{la:.5f},{lo:.5f}", float(g[0]), float(g[1]), None, False, li))
+    return out
+
+
 def _gate_craft(sc, world, small, obstacles, links=None, empty=False):
     """[(kind, x, y, nx, ny, mode, gate id)] of the gates' aircraft: those the occupancy hash fills (empty False), or
     (empty True: after every aircraft is placed, so none of them moves) the stands of the gates it leaves empty, in the
@@ -1562,10 +1615,11 @@ def _gate_craft(sc, world, small, obstacles, links=None, empty=False):
     links = links or {}
     stats = collections.Counter() if empty else STATS
     out = []
-    gates = sorted(sc.gates, key=lambda g: (round(g[1], 1), round(g[2], 1), g[0]))   # (along a row: alternates stay)
-    for gid, gx, gy, _b, _p in gates:                   # (a neighbour's bridge by a gate: the wings pass under it)
+    gates = sorted(list(sc.gates) + _lane_stands(sc, obstacles), key=lambda g: (round(g[1], 1), round(g[2], 1), g[0]))   # (along a row: alternates stay)
+    for gid, gx, gy, _b, _p, *_l in gates:              # (a neighbour's bridge by a gate: the wings pass under it)
         world.raised.update(world.narrow_near(gx, gy, NARROW_WING_M))
-    for gid, gx, gy, bearing, is_pos in gates:
+    for gid, gx, gy, bearing, is_pos, *lane_of in gates:
+        world.own = -1 if not lane_of else next((k for k, ln in enumerate(sc.lines) if ln[0] is sc.lanes[lane_of[0]]), -1)
         if empty != (_crc(gid) % 100 >= OCCUPIED_PCT):
             if not empty:
                 stats["gates"] += 1
@@ -1639,6 +1693,7 @@ def _gate_craft(sc, world, small, obstacles, links=None, empty=False):
                 break
         if why is not None:
             stats["no_" + why] += 1
+    world.own = -1
     return out
 
 
