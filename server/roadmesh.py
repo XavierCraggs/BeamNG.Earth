@@ -1267,7 +1267,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
     RW = []                                     # per triangle: a raceway's (no step cap: follow_ground, below)
     rpar = []                                   # per ribbon: _fade_uv's (feather share, tl, tu, slen, open ends)
     k0 = nverts = 0
-    for ri, ((left, right, v, m, layer, fz), c) in enumerate(rbc):
+    for (left, right, v, m, layer, fz), c in rbc:
         k = len(left)
         if fz is None:
             cur_lift = np.full(k, lift)
@@ -1331,7 +1331,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
         T.append(tri)
         M.append(np.full(len(tri), mi))
         TL.append(np.full(len(tri), np.nan if fz is not None else LIFT[layer] + lift))
-        RI.append(np.full(len(tri), ri))
+        RI.append(np.full(len(tri), len(rpar)))  # (its rpar row: not the loop's count, which a cluster's skipped skin above runs past)
         RW.append(np.full(len(tri), str(c.get("fid", "")).startswith("osm-raceway-")))
         ends = c.get("fends") or (1, 1)
         rpar.append((fu, float(c.get("tl") or 10.0), tu, float(slen) if slen else np.nan,
