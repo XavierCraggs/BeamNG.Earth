@@ -1565,8 +1565,9 @@ def _blend_solid(rgb, out, cov, colour, r0=0, c0=0):
 
 
 def _tagged_surfaces(feats_list):
-    """[(is_area, pts (k, 2) lon / lat, concrete, (lon min, lat min, lon max, lat max))] of the airport's apron, taxiway and
-    runway features that carry a surface tag of a concrete or an asphalt kind (the column's, else the tags')."""
+    """[(is_area, pts (k, 2) lon / lat, concrete, (lon min, lat min, lon max, lat max), runway)] of the airport's apron, taxiway
+    and runway features that carry a surface tag of a concrete or an asphalt kind (the column's, else the tags'); runway: a
+    runway or stopway's (only a runway's tag decides a runway pad's colour, and only the others' a taxiway's or an apron's)."""
     out = []
     for feats in feats_list:
         if feats is None or len(feats) == 0:
@@ -1576,6 +1577,7 @@ def _tagged_surfaces(feats_list):
             continue
         sel = (np.asarray(sub).astype(str) == aeroways.SUBTYPE) & np.isin(np.asarray(cls).astype(str), AIRFIELD_PAVED_CLASSES)
         col = feats.attrs.get("surface")
+        cls_s = np.asarray(cls).astype(str)
         for i in np.flatnonzero(sel):
             value = col[i] if col is not None else None
             if value is None or not str(value).strip():
@@ -1588,7 +1590,8 @@ def _tagged_surfaces(feats_list):
                     pts = np.asarray(ring, np.float64)
                     if len(pts) >= 2:
                         out.append((int(feats.kind[i]) == 3, pts, value in AIRFIELD_CONCRETE_SURFACES,
-                                    (pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max())))
+                                    (pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()),
+                                    cls_s[i] in (aeroways.RUNWAY, aeroways.STOPWAY)))
     return out
 
 
@@ -1600,7 +1603,7 @@ def _tagged_concrete(pad, tagged):
     ring = np.stack([lo, la], 1)
     box = (lo.min(), la.min(), lo.max(), la.max())
     votes = []
-    for is_area, pts, concrete, bb in tagged:
+    for is_area, pts, concrete, bb, _runway in tagged:
         if bb[0] > box[2] or bb[2] < box[0] or bb[1] > box[3] or bb[3] < box[1]:
             continue
         if is_area:
@@ -1722,7 +1725,8 @@ def photo_airfield(rgb, frame, x0, y0, size, feats_list):
     if rgb is None or size <= 0 or not feats_list:
         return rgb
     aprons = aeroways.aprons(feats_list)
-    ways = aeroways.ways(feats_list) + aeroways.runway_pads(feats_list)
+    taxi, runways = aeroways.ways(feats_list), aeroways.runway_pads(feats_list)
+    ways = taxi + runways
     if not aprons and not ways:
         return rgb
     h, w = rgb.shape[:2]
@@ -1733,8 +1737,8 @@ def photo_airfield(rgb, frame, x0, y0, size, feats_list):
     settled = []
     if cov_a is not None:
         lane = None if cov_w is None else cov_w > 0.0
-        settled = list(_settle(_pad_windows(rgb, frame, x0, y0, size, aprons, tagged, lane), True))
-    fill = _airfield_fill(frame, x0, y0, size, w, h, feats_list, aprons, aeroways.ways(feats_list))
+        settled = list(_settle(_pad_windows(rgb, frame, x0, y0, size, aprons, [t for t in tagged if not t[4]], lane), True))
+    fill = _airfield_fill(frame, x0, y0, size, w, h, feats_list, aprons, taxi)
     if fill is not None:                    # (the paving the map leaves out: in the aprons' colour, under them)
         conc = sum(float(a.sum()) for _p, _r, _c, a, c in settled if c)
         asph = sum(float(a.sum()) for _p, _r, _c, a, c in settled if not c)
@@ -1744,22 +1748,35 @@ def photo_airfield(rgb, frame, x0, y0, size, feats_list):
             colour = AIRFIELD_CONCRETE if concrete else AIRFIELD_ASPHALT
             out = _blend_solid(rgb, out, _off_green(rgb[r0:r0 + a.shape[0], c0:c0 + a.shape[1]], a), colour, r0, c0)
     if cov_w is not None:
-        mine = _settle(_pad_windows(rgb, frame, x0, y0, size, ways, tagged, None if cov_a is None else cov_a > 0.0), False)
-        groups = {True: [p for p, _r, _c, _a, c in mine if c], False: [p for p, _r, _c, _a, c in mine if not c]}
-        covs = {k: (_pads_px(frame, x0, y0, size, w, h, v) if v else None) for k, v in groups.items()}
+        # the taxiways first, then the runways over them: a taxiway's end out on the runway (its octagon, its fillets, its
+        # shoulders) is the runway's colour, and the runway's pixels are no part of a taxiway's tone (the user, 2026-11-29:
+        # "where the taxiways extend out on to the runway tarmac, they do not influence the local colour")
+        apron = None if cov_a is None else cov_a > 0.0
+        cov_r = _pads_px(frame, x0, y0, size, w, h, runways) if runways else None
+        runway = None if cov_r is None else cov_r > 0.0
         free = None if cov_a is None else 1.0 - np.minimum(cov_a, 1.0)      # (across an apron: the apron's own colour)
-        taken = None
-        for concrete, colour in ((True, AIRFIELD_CONCRETE), (False, AIRFIELD_ASPHALT)):
-            raw = covs[concrete]
-            if raw is None:
+        for group, avoid, under, tags in ((taxi, apron if runway is None else runway if apron is None else apron | runway, cov_r,
+                                           [t for t in tagged if not t[4]]),
+                                          (runways, apron, None, [t for t in tagged if t[4]])):
+            if not group:
                 continue
-            cov = _off_green(rgb, raw)
-            if free is not None:
-                cov = cov * free
-            if taken is not None:
-                cov = cov * (1.0 - np.minimum(taken, 1.0))                  # (a concrete way's pixels are not asphalt's too)
-            out = _blend_solid(rgb, out, cov, colour)
-            taken = raw
+            mine = _settle(_pad_windows(rgb, frame, x0, y0, size, group, tags, avoid), False)
+            groups = {True: [p for p, _r, _c, _a, c in mine if c], False: [p for p, _r, _c, _a, c in mine if not c]}
+            covs = {k: (_pads_px(frame, x0, y0, size, w, h, v) if v else None) for k, v in groups.items()}
+            taken = None
+            for concrete, colour in ((True, AIRFIELD_CONCRETE), (False, AIRFIELD_ASPHALT)):
+                raw = covs[concrete]
+                if raw is None:
+                    continue
+                cov = _off_green(rgb, raw)
+                if free is not None:
+                    cov = cov * free
+                if under is not None:
+                    cov = cov * (1.0 - np.minimum(under, 1.0))              # (out on the runway: the runway's, painted next)
+                if taken is not None:
+                    cov = cov * (1.0 - np.minimum(taken, 1.0))              # (a concrete way's pixels are not asphalt's too)
+                out = _blend_solid(rgb, out, cov, colour)
+                taken = raw
     paved = rgb if out is None else out
     return _infield_grass(_apron_slabs(paved, frame, x0, y0, size, feats_list), frame, x0, y0, size, feats_list, before=rgb)
 

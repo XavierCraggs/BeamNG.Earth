@@ -675,3 +675,37 @@ class LeftOutPaving(unittest.TestCase):
             part = whole[r0:r0 + 128, c0:c0 + 128]
             differ = (np.abs(part.astype(int) - got.astype(int)).max(axis=2) > 2).mean()
             self.assertLess(differ, 0.005, (r0, c0))
+
+
+class TaxiwayOnRunway(unittest.TestCase):
+    """A taxiway's end out on the runway (the user, 2026-11-29: "where the taxiways extend out on to the runway tarmac, that they
+    do not influence the local colour"): the runway's own colour there, and the runway's pixels no part of the taxiway's tone."""
+    PALE, DARK = (190, 188, 182), (92, 92, 94)
+
+    def scene(self, taxi_surface=None):
+        rw = (line((-125, -60), (125, -60)), "runway", "airport", {"width": "45"}, None)
+        return feats(intl_field(), rw, taxiway((0, 120), (0, -60), surface=taxi_surface))
+
+    def grid(self):
+        e = np.arange(256)[None, :] + 0.5 - 128.0
+        n = 128.0 - (np.arange(256)[:, None] + 0.5)
+        return np.broadcast_arrays(e, n)
+
+    def test_a_concrete_taxiways_end_on_an_asphalt_runway_is_asphalt(self):
+        rgb = np.full((256, 256, 3), self.DARK, np.uint8)
+        out = sf.photo_airfield(rgb, FRAME, -128.0, -128.0, 256.0, [self.scene("concrete")])
+        e, n = self.grid()
+        on_runway = (np.abs(e) < 20) & (np.abs(n + 60) < 18)
+        taxi = (np.abs(e) < 8) & (n > 20) & (n < 100)
+        self.assertTrue((out[on_runway] == np.array(sf.AIRFIELD_ASPHALT, np.uint8)).all(), "the runway's colour, not the taxiway's")
+        self.assertTrue((out[taxi] == np.array(sf.AIRFIELD_CONCRETE, np.uint8)).all(), "the taxiway itself still concrete")
+
+    def test_the_runways_pixels_do_not_decide_the_taxiways_tone(self):
+        e, n = self.grid()
+        rgb = np.full((256, 256, 3), self.DARK, np.uint8)
+        rgb[(np.abs(e) < 12) & (n > -37)] = self.PALE          # (a pale concrete taxiway in the photo, off the dark runway)
+        out = sf.photo_airfield(rgb, FRAME, -128.0, -128.0, 256.0, [self.scene()])
+        taxi = (np.abs(e) < 8) & (n > 20) & (n < 100)
+        on_runway = (np.abs(e) < 20) & (np.abs(n + 60) < 18)
+        self.assertTrue((out[taxi] == np.array(sf.AIRFIELD_CONCRETE, np.uint8)).all())
+        self.assertTrue((out[on_runway] == np.array(sf.AIRFIELD_ASPHALT, np.uint8)).all())
