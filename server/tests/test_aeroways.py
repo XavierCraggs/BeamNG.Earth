@@ -277,7 +277,7 @@ class ApronPhoto(unittest.TestCase):
         band, rest = inside & lane & deep, inside & ~lane
         self.assertGreater(abs(float(was[band].mean()) - float(was[rest].mean())), 40.0, "(the band the aerial had)")
         self.assertLess(abs(float(np.median(out[band])) - float(np.median(out[rest]))), 3.0, "one surface")
-        self.assertLess(float(out[band].std()), 8.0, "(a few joints, no asphalt band)")
+        self.assertLess(float(out[band].std()), 8.0, "(no asphalt band)")
         self.assertTrue((rgb == np.where(inside[..., None] & lane[..., None], np.array(self.ASPHALT, np.uint8),
                                          rgb)).all(), "the photo itself untouched")
 

@@ -1330,19 +1330,15 @@ def _off_green(rgb, cov):
     return out
 
 
-# Concrete slabs on an airport's aprons: the photo's flat apron tone gets the joints of a real concrete apron (a thin, slightly darker
-# grid every APRON_JOINT_M, aligned to the apron polygon's longest edge and anchored at that edge's start, so every tile and every
-# block that shows the apron draws the same lines) and the dark soft strip of tyre and oil stains along each gate's stand centreline.
-# Subtle (6-10 % darker). A texel coarser than a joint is wide (0.3 m) draws it one texel wide and fainter.
-APRON_JOINT_M = 7.5         # m between slab joints
-APRON_JOINT_W_M = 0.3       # m: a joint's width (a coarser texel: one texel, fainter by sqrt(0.3 m / the texel))
-APRON_JOINT_DARKEN = 0.056  # the joint's darkening (share of the pavement's value; 30% fainter than the first 0.08)
+# Stand stains on an airport's aprons: the photo's flat apron tone gets the dark soft strip of tyre and oil stains along each gate's
+# stand centreline. Subtle (up to 9 % darker). (The slab joints' grid it also drew, a darker line every 7.5 m, is gone: the user,
+# 2026-11-29, "can we veto the concrete expansion lines, they just look tacky".)
 APRON_STAIN_DARKEN = 0.09   # the stand's stain, at its darkest
 APRON_STAIN_W_M = 3.4       # m: the stain strip's width (soft edges)
 APRON_STAIN_LEN_M = 42.0    # m: from the apron's edge along the stand's centreline
 APRON_STAIN_START_M = 4.0
 APRON_STAIN_NOISE_M = 3.0   # m: the stain's mottling (value noise) scale
-APRON_DARKEN_MAX = 0.11     # joints and stains together
+APRON_DARKEN_MAX = 0.11     # the stains, overlapping
 APRON_GATE_NEAR_M = 40.0    # a gate this near an apron's edge (or inside it) stains it
 APRON_BAND_ROWS = 256
 
@@ -1350,16 +1346,6 @@ APRON_BAND_ROWS = 256
 def _smooth(x):
     x = np.clip(x, 0.0, 1.0)
     return x * x * (3.0 - 2.0 * x)
-
-
-def _apron_axes(e, n):
-    """(origin (2,), unit direction (2,)) of an apron ring in metres: the start and the direction of its longest edge."""
-    de, dn = np.roll(e, -1) - e, np.roll(n, -1) - n
-    ln = dnp.hypot(de, dn)
-    k = int(np.argmax(ln))
-    if ln[k] < 1e-6:
-        return None
-    return np.array([e[k], n[k]]), np.array([de[k], dn[k]]) / ln[k]
 
 
 def _gate_strips(rings, gates_en):
@@ -1422,40 +1408,37 @@ def _stain_band(dark, p0, p1, e, n):
 
 
 def _apron_slabs(rgb, frame, x0, y0, size, feats_list):
-    """The photo with the concrete slab joints and the stands' stains drawn on each apron (APRON_JOINT_M ...); rgb itself is
-    not changed. Not over the grass the photo shows. Pure given the photo and the Features."""
+    """The photo with the stands' stains drawn on each apron (APRON_STAIN_*); rgb itself (the very object) when there is none
+    to draw. Not over the grass the photo shows. Pure given the photo and the Features."""
     aprons = aeroways.aprons(feats_list)
     if not aprons:
         return rgb
     h, w = rgb.shape[:2]
     tx, ty = size / w, size / h
-    t = max(tx, ty)
     rings = []
     for la, lo in aprons:
         e, n, _ = frame.geodetic_to_enu(np.asarray(la), np.asarray(lo), np.zeros(len(la)))
         rings.append((np.asarray(e, np.float64), np.asarray(n, np.float64)))
     gates = aeroways.gates(feats_list)
-    strips = []
-    if gates:
-        ge, gn, _ = frame.geodetic_to_enu(np.array([g[0] for g in gates]), np.array([g[1] for g in gates]), np.zeros(len(gates)))
-        strips = _gate_strips(rings, list(zip(np.asarray(ge, np.float64).tolist(), np.asarray(gn, np.float64).tolist())))
-    width = max(APRON_JOINT_W_M, t)
-    joint_k = APRON_JOINT_DARKEN * math.sqrt(min(1.0, APRON_JOINT_W_M / t))
+    if not gates:
+        return rgb
+    ge, gn, _ = frame.geodetic_to_enu(np.array([g[0] for g in gates]), np.array([g[1] for g in gates]), np.zeros(len(gates)))
+    strips = _gate_strips(rings, list(zip(np.asarray(ge, np.float64).tolist(), np.asarray(gn, np.float64).tolist())))
     out = None
     for ri, (e, n) in enumerate(rings):
-        axes = _apron_axes(e, n)
+        mine = [(p0, p1) for i, p0, p1 in strips if i == ri]
+        if not mine:
+            continue
         c, r = (e - x0) / tx, (y0 + size - n) / ty
         c0, c1 = max(0, int(math.floor(c.min()))), min(w, int(math.ceil(c.max())) + 1)
         r0, r1 = max(0, int(math.floor(r.min()))), min(h, int(math.ceil(r.max())) + 1)
-        if axes is None or c1 <= c0 or r1 <= r0:
+        if c1 <= c0 or r1 <= r0:
             continue
         fast.require(140, "apron coverage")
         cov = fast._ef.pad_cover(int(r1 - r0), int(c1 - c0), [(np.ascontiguousarray(c - c0), np.ascontiguousarray(r - r0))])
         if cov is None or not cov.any():
             continue
         cov = cov.astype(np.float32) / 4.0
-        origin, d = axes
-        mine = [(p0, p1) for i, p0, p1 in strips if i == ri]
         east = x0 + (np.arange(c0, c1) + 0.5) * tx
         for b0 in range(r0, r1, APRON_BAND_ROWS):
             b1 = min(b0 + APRON_BAND_ROWS, r1)
@@ -1463,11 +1446,7 @@ def _apron_slabs(rgb, frame, x0, y0, size, feats_list):
             if not a.any():
                 continue
             north = y0 + size - (np.arange(b0, b1) + 0.5) * ty
-            de, dn = (east - origin[0])[None, :], (north - origin[1])[:, None]
             dark = np.zeros(a.shape, np.float32)
-            for q in (de * d[0] + dn * d[1], dn * d[0] - de * d[1]):
-                dist = np.abs(np.mod(q / APRON_JOINT_M + 0.5, 1.0) - 0.5) * APRON_JOINT_M
-                np.maximum(dark, np.clip((width / 2.0 + t / 2.0 - dist) / t, 0.0, 1.0) * joint_k, out=dark)
             for p0, p1 in mine:
                 dark = _stain_band(dark, p0, p1, east, north)
             win = rgb[b0:b1, c0:c1]
@@ -1513,7 +1492,7 @@ def _infield_target(rgb):
 
 def _infield_grass(rgb, frame, x0, y0, size, feats_list, before=None):
     """The photo with the unpaved vegetation inside an airport's boundary pulled toward INFIELD_GRASS (see above). before:
-    the photo before its paving was painted (photo_pads, the apron joints): no pixel that differs from it is touched (a
+    the photo before its paving was painted (photo_pads, the stand stains): no pixel that differs from it is touched (a
     pad's overshoot the photo's grass kept is not paving). rgb itself is not changed. Pure."""
     rings = aeroways.boundaries(feats_list)
     if not rings:
@@ -1737,7 +1716,7 @@ def _airfield_fill(frame, x0, y0, size, w, h, feats_list, aprons, taxi):
 def photo_airfield(rgb, frame, x0, y0, size, feats_list):
     """The photo with an airport's aprons, taxiways and runways (aeroways) painted flat (AIRFIELD_ASPHALT, AIRFIELD_CONCRETE:
     each by its surface tag or the photo's own pavement), at their 2 x 2 sub-pixel coverage, not over the grass the photo
-    shows (_off_green), the apron concrete's slab joints and stand stains (_apron_slabs) and the infield inside the
+    shows (_off_green), the stands' stains on the aprons (_apron_slabs) and the infield inside the
     airport's boundary pulled toward a mown green (_infield_grass). rgb itself is not changed (rgb when there is no airport
     in feats_list). Pure."""
     if rgb is None or size <= 0 or not feats_list:
