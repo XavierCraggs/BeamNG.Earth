@@ -1682,6 +1682,58 @@ def _settle(items, default):
     return out
 
 
+# The paving the map leaves out round an airport's aprons and taxiways (aeroways.shoulders, aeroways.fill_radius): the shoulders
+# past each way's mapped width, and the gaps between the aprons and the ways near them closed (dilated, then eroded, by the
+# radius) on a grid of FILL_RES_M (or the photo's texel, if coarser) over the photo and three radii round it, so the
+# fill a photo square gets does not depend on where its edges fall. Painted flat in the aprons' own colour, first (the aprons,
+# ways and runways over it), and never over the grass the photo shows (_off_green).
+FILL_RES_M = 2.0
+
+
+def _grow(m, n):
+    """m (h, w) bool dilated by n cells: a square and a cross step in turn (an octagon, near a disc of radius n)."""
+    for i in range(n):
+        p = np.pad(m, 1)
+        g = p[1:-1, 1:-1] | p[:-2, 1:-1] | p[2:, 1:-1] | p[1:-1, :-2] | p[1:-1, 2:]
+        if i % 2 == 0:
+            g = g | p[:-2, :-2] | p[:-2, 2:] | p[2:, :-2] | p[2:, 2:]
+        m = g
+    return m
+
+
+def _airfield_fill(frame, x0, y0, size, w, h, feats_list, aprons, taxi):
+    """The coverage (h, w float 0..1) of the paving the map leaves out (see FILL_RES_M) in a w x h photo over [x0, x0 + size]²
+    of frame (row 0 north), or None where there is none. aprons, taxi: aeroways.aprons and aeroways.ways of feats_list."""
+    out = None
+    shoulders = aeroways.shoulders(feats_list)
+    if shoulders:
+        out = _pads_px(frame, x0, y0, size, w, h, shoulders)
+    r = aeroways.fill_radius(feats_list)
+    res = max(FILL_RES_M, size / max(w, h, 1))
+    n = int(round(r / res))
+    if aprons and n >= 1:
+        margin = 3.0 * r + 4.0 * res          # (a way near an apron: r; the closing: 2 r)
+        gx0 = math.floor((x0 - margin) / res) * res
+        gy0 = math.floor((y0 - margin) / res) * res
+        cells = int(math.ceil((max(x0 + size + margin - gx0, y0 + size + margin - gy0)) / res))
+        span = cells * res
+        cov_a = _pads_px(frame, gx0, gy0, span, cells, cells, aprons)
+        if cov_a is not None:
+            a = cov_a >= 0.5
+            cov_t = _pads_px(frame, gx0, gy0, span, cells, cells, taxi) if taxi else None
+            base = a if cov_t is None else a | (_grow(a, n) & (cov_t >= 0.5))
+            closed = ~_grow(~_grow(base, n), n)      # (the aprons too: the fill runs on under their edges, no seam)
+            if (closed & ~a).any():
+                c0 = (x0 - gx0) / res
+                r0 = (gy0 + span - (y0 + size)) / res
+                img = Image.fromarray(closed.astype(np.uint8) * 255).transform(
+                    (int(w), int(h)), Image.EXTENT, (c0, r0, c0 + size / res, r0 + size / res), Image.BILINEAR)
+                up = np.asarray(img, np.float32) / 255.0
+                if up.any():
+                    out = up if out is None else np.maximum(out, up)
+    return out if out is not None and out.any() else None
+
+
 def photo_airfield(rgb, frame, x0, y0, size, feats_list):
     """The photo with an airport's aprons, taxiways and runways (aeroways) painted flat (AIRFIELD_ASPHALT, AIRFIELD_CONCRETE:
     each by its surface tag or the photo's own pavement), at their 2 x 2 sub-pixel coverage, not over the grass the photo
@@ -1699,9 +1751,17 @@ def photo_airfield(rgb, frame, x0, y0, size, feats_list):
     cov_a = _pads_px(frame, x0, y0, size, w, h, aprons) if aprons else None
     cov_w = _pads_px(frame, x0, y0, size, w, h, ways) if ways else None
     out = None
+    settled = []
     if cov_a is not None:
         lane = None if cov_w is None else cov_w > 0.0
-        for pad, r0, c0, a, concrete in _settle(_pad_windows(rgb, frame, x0, y0, size, aprons, tagged, lane), True):
+        settled = list(_settle(_pad_windows(rgb, frame, x0, y0, size, aprons, tagged, lane), True))
+    fill = _airfield_fill(frame, x0, y0, size, w, h, feats_list, aprons, aeroways.ways(feats_list))
+    if fill is not None:                    # (the paving the map leaves out: in the aprons' colour, under them)
+        conc = sum(float(a.sum()) for _p, _r, _c, a, c in settled if c)
+        asph = sum(float(a.sum()) for _p, _r, _c, a, c in settled if not c)
+        out = _blend_solid(rgb, out, _off_green(rgb, fill), AIRFIELD_ASPHALT if asph > conc else AIRFIELD_CONCRETE)
+    if cov_a is not None:
+        for pad, r0, c0, a, concrete in settled:
             colour = AIRFIELD_CONCRETE if concrete else AIRFIELD_ASPHALT
             out = _blend_solid(rgb, out, _off_green(rgb[r0:r0 + a.shape[0], c0:c0 + a.shape[1]], a), colour, r0, c0)
     if cov_w is not None:
