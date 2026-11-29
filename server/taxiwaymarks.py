@@ -1283,7 +1283,7 @@ def _lead_lines(sc, stands, site=None):
             if role is not None:
                 net.append((xy, role, rmin))
             if under:                                   # (the black border under every yellow lead-in and spine)
-                out.append((xy, width + 2.0 * BORDER_M, UNDER_KIND, "black"))
+                out.extend((side, BORDER_M, UNDER_KIND, "black") for side in _border_sides(xy, width))
             out.append((xy, width, kind, COLOR))
 
     blocks = [] if site is None else [(r, (float(r[:, 0].min()), float(r[:, 1].min()), float(r[:, 0].max()), float(r[:, 1].max())))
@@ -1292,7 +1292,7 @@ def _lead_lines(sc, stands, site=None):
     def box(centre, up, w, h, colour="yellow", border=True, acc=None):
         acc = polys if acc is None else acc
         if border:
-            acc.append((sm.box(centre, up, w + 2.0 * BORDER_M, h + 2.0 * BORDER_M), "black", "under"))
+            acc.extend((q, "black", "under") for q in sm.outline(centre, up, w + 2.0 * BORDER_M, h + 2.0 * BORDER_M, BORDER_M))
         acc.append((sm.box(centre, up, w, h), colour, "paint"))
 
     def lettered(text, centre, up, h, acc=None):
@@ -1704,7 +1704,151 @@ def _all_marks(feats_list, stands, site=None):
     names, nboxes, lines, boxes = _name_marks(sc, lines, boxes, polys, stands, site)
     if names:
         polys, pboxes = polys + names, np.concatenate([pboxes, nboxes])
+    try:
+        lines, boxes, polys, pboxes = _black_off_yellow(sc, lines, boxes, polys, pboxes)
+    except Exception as ex:                     # (the borders as they are)
+        log.warning("black borders off the yellow: %s: %s", type(ex).__name__, ex)
     return lines, boxes, polys, pboxes
+
+
+TRIM_STEP_M = 0.2           # (_black_off_yellow) the borders looked at this often along them,
+TRIM_CELL_M = 8.0           # ... the yellow found on a grid of this
+TRIM_SLACK_M = 0.02         # ... and a border overlapping the yellow by less than this left (a mitre's sliver)
+
+
+def _black_off_yellow(sc, lines, boxes, polys, pboxes):
+    """The marks (_all_marks) with every black border's stretch over another mark's yellow left out: the borders lie beside
+    their own yellow (_border_sides, the boxes' frames), but where lines merge or cross, or a stop bar's frame crosses its
+    lead-in, a border ran over the other's yellow, and the paint's translucent materials have no set order in a mesh (the
+    user, 2026-11-29: black over the yellow at random). Black lines in pieces where clear, frames' bars cut likewise."""
+    fr = sc.frame
+    enu = lambda la, lo: np.stack([np.asarray(v, np.float64) for v in fr.geodetic_to_enu(np.asarray(la), np.asarray(lo),
+                                                                                       np.zeros(len(la)))[:2]], 1)
+    segs, quads = [], []                                # (a, b, half width) of the yellow lines, the yellow polygons
+    for la, lo, w, _kind, colour in lines:
+        if colour == "yellow" and len(la) >= 2:
+            p = enu(la, lo)
+            segs += [(p[i], p[i + 1], w / 2.0) for i in range(len(p) - 1)]
+    for la, lo, colour, _layer, *_uv in polys:
+        if colour == "yellow" and len(la) >= 3:
+            quads.append(enu(la, lo))
+    if not segs and not quads:
+        return lines, boxes, polys, pboxes
+    grid = {}
+
+    def put(item, lo_, hi_):
+        for gx in range(int(np.floor(lo_[0] / TRIM_CELL_M)), int(np.floor(hi_[0] / TRIM_CELL_M)) + 1):
+            for gy in range(int(np.floor(lo_[1] / TRIM_CELL_M)), int(np.floor(hi_[1] / TRIM_CELL_M)) + 1):
+                grid.setdefault((gx, gy), []).append(item)
+    reach = BORDER_M + 1.0
+    for i, (a, b, hw) in enumerate(segs):
+        put(("s", i), np.minimum(a, b) - reach, np.maximum(a, b) + reach)
+    for i, q in enumerate(quads):
+        put(("q", i), q.min(axis=0) - reach, q.max(axis=0) + reach)
+    if segs:
+        SA = np.array([s_[0] for s_ in segs])
+        SB = np.array([s_[1] for s_ in segs])
+        SH = np.array([s_[2] for s_ in segs])
+
+    def covered(pts, half):
+        """Which points (n, 2), each the middle of a black piece `half` wide each side, lie over a yellow mark."""
+        out = np.zeros(len(pts), bool)
+        cells = np.floor(pts / TRIM_CELL_M).astype(np.int64)
+        for key in {tuple(c) for c in cells}:
+            items = grid.get(key)
+            if not items:
+                continue
+            sel = np.flatnonzero((cells[:, 0] == key[0]) & (cells[:, 1] == key[1]))
+            P = pts[sel]
+            si = np.array([k for t, k in items if t == "s"], np.int64)
+            if len(si):
+                a, b, hw = SA[si], SB[si], SH[si]
+                ab = b - a
+                L2 = np.maximum(np.einsum("ij,ij->i", ab, ab), 1e-12)
+                t = np.clip(np.einsum("nij,ij->ni", P[:, None, :] - a[None], ab) / L2[None], 0.0, 1.0)
+                d = dnp.hypot(*np.moveaxis(P[:, None, :] - (a[None] + t[..., None] * ab[None]), -1, 0))
+                out[sel] |= ((d - hw[None]) < half - TRIM_SLACK_M).any(axis=1)
+            for t_, k in items:
+                if t_ != "q":
+                    continue
+                q = quads[k]
+                e = np.roll(q, -1, axis=0) - q
+                nrm = np.stack([e[:, 1], -e[:, 0]], 1) / np.maximum(dnp.hypot(e[:, 0], e[:, 1]), 1e-12)[:, None]
+                area = np.sum(q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1])
+                if area < 0:
+                    nrm = -nrm
+                sd = np.einsum("nij,ij->ni", P[:, None, :] - q[None], nrm).max(axis=1)   # (convex: outside by the most)
+                out[sel] |= sd < half - TRIM_SLACK_M
+        return out
+    new_lines, new_boxes = [], []
+    for (la, lo, w, kind, colour), bx in zip(lines, boxes):
+        if not (kind == UNDER_KIND and colour == "black" and len(la) >= 2):
+            new_lines.append((la, lo, w, kind, colour))
+            new_boxes.append(bx)
+            continue
+        p = enu(la, lo)
+        seg = np.diff(p, axis=0)
+        sl = dnp.hypot(seg[:, 0], seg[:, 1])
+        s_at = np.r_[0.0, np.cumsum(sl)]
+        n = max(2, int(np.ceil(s_at[-1] / TRIM_STEP_M)) + 1)
+        ss = np.unique(np.r_[np.linspace(0.0, s_at[-1], n), s_at])
+        P = np.stack([np.interp(ss, s_at, p[:, 0]), np.interp(ss, s_at, p[:, 1])], 1)
+        mid = (P[:-1] + P[1:]) / 2.0
+        bad = covered(mid, w / 2.0)
+        if not bad.any():
+            new_lines.append((la, lo, w, kind, colour))
+            new_boxes.append(bx)
+            continue
+        k = 0
+        while k < len(bad):                             # (the runs of clear pieces, each a line)
+            if bad[k]:
+                k += 1
+                continue
+            j = k
+            while j < len(bad) and not bad[j]:
+                j += 1
+            run = P[k:j + 1]
+            if ss[j] - ss[k] >= TRIM_STEP_M:
+                rla, rlo, _ = fr.enu_to_geodetic(run[:, 0], run[:, 1], np.zeros(len(run)))
+                rla, rlo = np.asarray(rla), np.asarray(rlo)
+                new_lines.append((rla, rlo, w, kind, colour))
+                new_boxes.append((rla.min(), rla.max(), rlo.min(), rlo.max()))
+            k = j
+    new_polys, new_pboxes = [], []
+    for item, bx in zip(polys, pboxes):
+        la, lo, colour, layer = item[:4]
+        if not (colour == "black" and layer == "under" and len(la) == 4):
+            new_polys.append(item)
+            new_pboxes.append(bx)
+            continue
+        q = enu(la, lo)                                 # (a frame's bar: cut across its length)
+        e0, e1 = q[1] - q[0], q[3] - q[0]
+        long_, short = (e0, e1) if dnp.hypot(*e0) >= dnp.hypot(*e1) else (e1, e0)
+        L = float(dnp.hypot(*long_))
+        n = max(1, int(np.ceil(L / TRIM_STEP_M)))
+        f = np.linspace(0.0, 1.0, n + 1)
+        mids = q[0][None] + ((f[:-1] + f[1:]) / 2.0)[:, None] * long_[None] + 0.5 * short[None]
+        bad = covered(mids, float(dnp.hypot(*short)) / 2.0)
+        if not bad.any():
+            new_polys.append(item)
+            new_pboxes.append(bx)
+            continue
+        k = 0
+        while k < n:
+            if bad[k]:
+                k += 1
+                continue
+            j = k
+            while j < n and not bad[j]:
+                j += 1
+            c = np.array([q[0] + f[k] * long_, q[0] + f[j] * long_, q[0] + f[j] * long_ + short, q[0] + f[k] * long_ + short])
+            rla, rlo, _ = fr.enu_to_geodetic(c[:, 0], c[:, 1], np.zeros(4))
+            rla, rlo = np.asarray(rla), np.asarray(rlo)
+            new_polys.append((rla, rlo, colour, layer, *item[4:]))
+            new_pboxes.append((rla.min(), rla.max(), rlo.min(), rlo.max()))
+            k = j
+    return (new_lines, np.array(new_boxes, np.float64).reshape(-1, 4), new_polys,
+            np.array(new_pboxes, np.float64).reshape(-1, 4))
 
 
 def _cached(feats, slot, build):
@@ -2471,6 +2615,33 @@ def _lead_on(run, rcl):
     return np.vstack([head, arc]) if float(dnp.hypot(*(head[-1] - arc[0]))) > 1e-6 else np.vstack([head[:-1], arc])
 
 
+def _border_sides(xy, width):
+    """The black border of a yellow line `width` wide along xy (k, 2) as its two sides [(k, 2), (k, 2)], each BORDER_M wide
+    and beside the yellow, not under it: the paint's materials are translucent, and inside one road mesh the engine draws
+    them in no set order (docs/ARCHITECTURE.md, road mesh), so a black ribbon under the yellow came out over it in whole
+    tiles (the user, 2026-11-29: lead-ins and stop bars black, the yellow seen through the black's wear). Mitred offsets
+    (a turn's mitre capped at 4 times the offset)."""
+    xy = np.asarray(xy, np.float64)
+    if len(xy) < 2:
+        return []
+    d = np.diff(xy, axis=0)
+    ln = dnp.hypot(d[:, 0], d[:, 1])
+    keep = np.r_[True, ln > 1e-6]
+    xy = xy[keep]
+    if len(xy) < 2:
+        return []
+    d = np.diff(xy, axis=0)
+    t = d / dnp.hypot(d[:, 0], d[:, 1])[:, None]
+    n = np.stack([-t[:, 1], t[:, 0]], 1)                # (each segment's left normal)
+    nv = np.vstack([n[:1], n[:-1] + n[1:], n[-1:]])     # (at each point: the mitre's direction, its length 1 / cos(half turn))
+    nv /= dnp.hypot(nv[:, 0], nv[:, 1])[:, None]
+    cos = np.ones(len(xy))
+    cos[1:-1] = np.einsum("ij,ij->i", nv[1:-1], n[:-1])
+    off = (width + BORDER_M) / 2.0
+    m = nv * (off / np.maximum(cos, 0.25))[:, None]
+    return [xy + m, xy - m]
+
+
 def _build(feats_list):
     """(lines, boxes): lines [(lat (k,), lon (k,), width, kind, color)], each a polyline (a hold marking's stroke is of
     two points), and boxes (n, 4) their lat0, lat1, lon0, lon1 extents."""
@@ -2486,7 +2657,7 @@ def _build(feats_list):
     for run, cls, _wi, _f, _l in _mapped_runs(sc):
         # (the black border under the parts on an apron; a taxilane is the aprons' own: its whole length)
         parts = [run] if cls != "taxiway" and len(run) >= 2 else _inside_rings(run, aprons)
-        out += [(part, CENTRE_W_M + 2.0 * BORDER_M, UNDER_KIND, "black") for part in parts]
+        out += [(side, BORDER_M, UNDER_KIND, "black") for part in parts for side in _border_sides(part, CENTRE_W_M)]
         out.append((run, CENTRE_W_M, CENTRE_KIND))
     for _ri, wi, site, u in sc.sites:
         for x0, y0, x1, y1, lw, kind in _hold_strokes(site, u, sc.ways[wi][1]):
