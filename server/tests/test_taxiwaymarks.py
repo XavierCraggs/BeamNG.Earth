@@ -65,11 +65,6 @@ def hold_point(e, n):
     return ((mapgeom.POINT, [[lonlat([e], [n])]]), "holding_position", "airport", {"aeroway": "holding_position"}, None)
 
 
-def bare(*a):
-    """tm.strokes without the black borders (trimmed where another mark's yellow crosses them: _black_off_yellow)."""
-    return [s for s in tm.strokes(*a) if s[5] != tm.UNDER_KIND]
-
-
 def metres(stroke):
     """A stroke's (x0, y0, x1, y1) east / north of the frame's origin."""
     e, n, _ = FRAME.geodetic_to_enu(np.array([stroke[0], stroke[2]]), np.array([stroke[1], stroke[3]]), np.zeros(2))
@@ -403,8 +398,8 @@ class LeadIns(Unpaved):
         return filled(f, stands)
 
     def painted(self, f, *stands):
-        base = bare([f])
-        got = bare([f], list(stands))
+        base = tm.strokes([f])
+        got = tm.strokes([f], list(stands))
         self.assertEqual(got[:len(base)], base)                         # (the mapped lines unchanged)
         got = [s for s in got[len(base):] if s[5] == tm.CENTRE_KIND]    # (the lead-in and the stop bar, not the stand details)
         return [metres(s) for s in got], got
@@ -586,16 +581,10 @@ class LeadIns(Unpaved):
         self.assertEqual(len(boxes), 1)                                             # on one yellow box, the text's size and a margin
         self.assertAlmostEqual(np.ptp(boxes[0][:, 0]), standmarks.text_width("12", h) + 2 * tm.NUM_MARGIN[0], 2)
         self.assertAlmostEqual(np.ptp(boxes[0][:, 1]), h + 2 * tm.NUM_MARGIN[1], 2)
-        black = [p for p, colour, layer in filled(f, [c._replace(ref="12")]) if layer == "under" and p[:, 1].min() > nose + 0.5
-                 and abs(p[:, 0].mean()) < np.ptp(boxes[0][:, 0])]
-        self.assertEqual(len(black), 4)                                             # ... framed in black BORDER_M wide, round it and not under it
-        frame = np.concatenate(black)
-        self.assertAlmostEqual(np.ptp(frame[:, 0]) - np.ptp(boxes[0][:, 0]), 2 * tm.BORDER_M, 2)
-        self.assertAlmostEqual(np.ptp(frame[:, 1]) - np.ptp(boxes[0][:, 1]), 2 * tm.BORDER_M, 2)
-        for q in black:                                                             # (the translucent paint has no set order in a mesh)
-            mid = q.mean(axis=0)
-            self.assertFalse(boxes[0][:, 0].min() + 1e-6 < mid[0] < boxes[0][:, 0].max() - 1e-6 and
-                             boxes[0][:, 1].min() + 1e-6 < mid[1] < boxes[0][:, 1].max() - 1e-6)
+        black = [p for p, colour, layer in filled(f, [c._replace(ref="12")]) if layer == "under" and p[:, 1].min() > nose + 1.0
+                 and abs(p[:, 0].mean()) < 0.01]
+        self.assertEqual(len(black), 1)                                             # ... over a black one BORDER_M larger each side
+        self.assertAlmostEqual(np.ptp(black[0][:, 0]) - np.ptp(boxes[0][:, 0]), 2 * tm.BORDER_M, 2)
         self.assertEqual(number("12@"), [])                                         # (no font for an @: none)
         for p, uv in glyph:                                                         # (black letters: the font sheet over the black paint)
             self.assertEqual(uv.shape, (4, 2))
@@ -623,19 +612,17 @@ class LeadIns(Unpaved):
                 self.assertLessEqual(pts[:, 1].max() - pts[:, 1].min(), tm.LABEL_TEXT * 1.25)
                 self.assertGreaterEqual(pts[:, 0].min(), lab[:, 0].min())           # (the text is inside its box)
                 self.assertLessEqual(pts[:, 0].max(), lab[:, 0].max())
-            for p in bars:                                                          # every bar framed in black: above and below it, BORDER_M wider each side
-                rims = [q for q, c_, layer in at if layer == "under" and abs(np.ptp(q[:, 1]) - tm.BORDER_M) < 1e-3
-                        and abs(abs(q[:, 1].mean() - p[:, 1].mean()) - (tm.STOP_BAR_W_M + tm.BORDER_M) / 2.0) < 1e-3
-                        and p[:, 0].min() - tm.BORDER_M - 1e-3 <= q[:, 0].min() and q[:, 0].max() <= p[:, 0].max() + tm.BORDER_M + 1e-3]
-                for side in (-1, 1):                                                # (cut where the lead-in's yellow crosses it)
-                    got = [q for q in rims if np.sign(q[:, 1].mean() - p[:, 1].mean()) == side]
-                    self.assertGreater(sum(np.ptp(q[:, 0]) for q in got), np.ptp(p[:, 0]) - tm.LEAD_W_M - 0.5)
+            for p in bars:                                                          # every bar has its black border under it
+                self.assertTrue(any(layer == "under" and abs(p[:, 1].mean() - q[:, 1].mean()) < 1e-3
+                                    and abs(np.ptp(q[:, 0]) - np.ptp(p[:, 0]) - 2 * tm.BORDER_M) < 1e-3 for q, c_, layer in at))
         raw = tm.strokes([f], [craft("narrow", 0.0, 60.0, 0.0, 1.0)])
         under = [s for s in raw if s[5] == tm.UNDER_KIND]
-        self.assertTrue(under)                                                      # the lead-in has a border too: black,
+        self.assertTrue(under)                                                      # the lead-in has a border under it too: black,
         for s in under:                                                             # (the wing-tip lines have theirs: the same 0.3 m)
-            self.assertEqual((round(s[4], 3), s[6]), (round(tm.BORDER_M, 3), "black"))   # 0.15 m each side, beside the yellow
+            self.assertEqual((round(s[4], 3), s[6]), (round(tm.LEAD_W_M + 2 * tm.BORDER_M, 3), "black"))   # 0.15 m wider each side
         self.assertEqual(tm.CENTRE_W_M, tm.LEAD_W_M)
+        self.assertEqual(len(under), len([s for s in raw if s[5] == tm.CENTRE_KIND and s[4] == tm.LEAD_W_M])
+                         + len([s for s in raw if s[5] == tm.STAND_KIND]))
 
     def test_the_equipment_restraint_legs_are_red_and_stay_inside_the_wingspan(self):
         f = feats(self.LANE)
@@ -659,8 +646,8 @@ class LeadIns(Unpaved):
         c = got[0]
         e, n, _ = FRAME.geodetic_to_enu(np.array([c.lat]), np.array([c.lon]), 0.0)
         nose = np.array([float(e[0]), float(n[0])]) + np.array([c.ne, c.nn]) * pa.SPECS[c.kind][0] / 2.0
-        base = bare([f])
-        lead = [metres(s) for s in bare([f], got)[len(base):] if s[5] == tm.CENTRE_KIND]
+        base = tm.strokes([f])
+        lead = [metres(s) for s in tm.strokes([f], got)[len(base):] if s[5] == tm.CENTRE_KIND]
         self.assertGreater(len(lead), 3)                                # (a curve, a run and the stop bar)
         self.assertTrue(any(np.hypot(m[2] - nose[0], m[3] - nose[1]) < 0.1 for m in lead), "the line reaches the nose")
         self.assertTrue(any(abs(m[1] - 60.0) < 0.1 for m in lead), "... from the lane")
@@ -678,8 +665,8 @@ class LeadSpine(Unpaved):
         return [craft(kind, x, self.NOSE_Y + pa.SPECS[kind][0] / 2.0, 0.0, -1.0) for x in xs]
 
     def painted(self, f, stands):
-        base = bare([f])
-        got = [metres(s) for s in bare([f], stands)[len(base):] if s[5] == tm.CENTRE_KIND]
+        base = tm.strokes([f])
+        got = [metres(s) for s in tm.strokes([f], stands)[len(base):] if s[5] == tm.CENTRE_KIND]
         return got
 
     @staticmethod
@@ -1345,8 +1332,8 @@ class Connectors(Unpaved):
     XS = (-88.0, -44.0, 0.0, 44.0, 88.0)
 
     def check(self, f, stands, mapped, label):
-        base = bare([f])
-        got = [metres(s) for s in bare([f], stands)[len(base):] if s[5] == tm.CENTRE_KIND]
+        base = tm.strokes([f])
+        got = [metres(s) for s in tm.strokes([f], stands)[len(base):] if s[5] == tm.CENTRE_KIND]
         noses = []
         for c in stands:
             e, n, _ = FRAME.geodetic_to_enu(np.array([c.lat]), np.array([c.lon]), np.zeros(1))
@@ -1533,9 +1520,9 @@ class LetteringOverOpaqueBoxes(unittest.TestCase):
         with open(path) as fh:
             mats = json.load(fh)
         look = airportgrade.MARK_LOOK
-        for k in ("box", "text"):
+        for k in ("box", "text", "black"):                                         # (black: the borders under the yellow)
             self.assertIs(mats[look[k]["m"]]["translucent"], False, k)
-        for k in ("white", "yellow", "black", "red", "font_black", "font_yellow", "font_white"):
+        for k in ("white", "yellow", "red", "font_black", "font_yellow", "font_white"):
             self.assertIs(mats[look[k]["m"]]["translucent"], True, k)
         self.assertEqual(len({m["persistentId"] for m in mats.values()}), len(mats))
 
@@ -1550,36 +1537,6 @@ class LetteringOverOpaqueBoxes(unittest.TestCase):
                                 and b[:, 1].min() - 1e-6 <= p[:, 1].mean() <= b[:, 1].max() + 1e-6 for p, _c, layer in got))
 
 
-class BlackOffYellow(unittest.TestCase):
-    def test_no_black_border_lies_on_any_yellow(self):
-        """The paint's materials are translucent and a mesh draws them in no set order (the user, 2026-11-29: whole stretches of
-        lead-ins black, the yellow seen through the black): every black border beside its yellow, cut where another yellow
-        crosses it (a lead-in leaving the lane, the stop bars across their lead-in)."""
-        f = feats(taxiway((-120, 0), (100, 0), cls="taxilane"))
-        st = [craft("narrow", 0.0, 60.0, 0.0, 1.0), craft("wide", 80.0, -70.0, 0.0, -1.0)]
-        raw = tm.strokes([f], st)
-        yellow = [(np.array(metres(s)), s[4] / 2.0) for s in raw if s[6] == "yellow"]
-        black = [(np.array(metres(s)), s[4] / 2.0) for s in raw if s[5] == tm.UNDER_KIND]
-        self.assertTrue(black and yellow)
-        A = np.array([y[0][:2] for y in yellow]); B = np.array([y[0][2:] for y in yellow]); H = np.array([y[1] for y in yellow])
-        for seg, half in black:
-            for f_ in np.linspace(0.05, 0.95, 7):
-                p = seg[:2] + f_ * (seg[2:] - seg[:2])
-                ab = B - A
-                t = np.clip(np.einsum("ij,ij->i", p - A, ab) / np.maximum(np.einsum("ij,ij->i", ab, ab), 1e-12), 0, 1)
-                d = np.hypot(*(p - (A + t[:, None] * ab)).T) - H
-                self.assertGreater(d.min(), half - 0.05, (seg, p))
-        polys = [(p, colour, layer) for p, colour, layer, *_ in filled(f, st)]
-        for q, colour, layer in polys:                          # (the boxes' and bars' frames round them, not under them)
-            if colour != "black" or layer != "under":
-                continue
-            c = q.mean(axis=0)
-            for y, colour2, _l in polys:
-                if colour2 == "yellow" and len(y) == 4:
-                    lo, hi = y.min(axis=0), y.max(axis=0)
-                    self.assertFalse((lo + 0.03 < c).all() and (c < hi - 0.03).all(), (q, y))     # (the stands face north: boxes square to the axes)
-
-
 class MarkWidths(unittest.TestCase):
     def test_yellow_centrelines_are_0_3_m_with_a_0_15_m_black_border_each_side(self):
         self.assertEqual((tm.CENTRE_W_M, tm.LEAD_W_M, tm.BORDER_M), (0.3, 0.3, 0.15))
@@ -1589,10 +1546,8 @@ class MarkWidths(unittest.TestCase):
         under = [s for s in raw if s[5] == tm.UNDER_KIND]
         self.assertTrue(yellow and under, "a mapped taxilane has its border")
         self.assertTrue(all(abs(s[4] - 0.3) < 1e-9 for s in yellow))
-        self.assertTrue(all(abs(s[4] - 0.15) < 1e-9 and s[6] == "black" for s in under))
-        self.assertAlmostEqual(sum(float(np.hypot(*np.subtract(metres(s)[2:], metres(s)[:2]))) for s in under), 400.0, 0)
-        ys = sorted({round(metres(s)[1], 3) for s in under})                        # (two sides, beside the yellow, not under it:
-        self.assertEqual(ys, [-0.225, 0.225])                                       # the translucent paint has no set order in a mesh)
+        self.assertTrue(all(abs(s[4] - 0.6) < 1e-9 and s[6] == "black" for s in under))
+        self.assertAlmostEqual(sum(float(np.hypot(*np.subtract(metres(s)[2:], metres(s)[:2]))) for s in under), 200.0, 0)
 
 
 class ServiceRoadFrontage(unittest.TestCase):
