@@ -242,8 +242,8 @@ def lines_picture(a, out, frame, infra, nw, shown, box, name):
     fig.savefig(out, dpi=100)
 
 
-PAINT_RANK = {"black": 0, "red": 1, "yellow": 2, "white": 2, "text": 3, "font_black": 4, "font_yellow": 4, "font_white": 4}   # (roadmesh.PAINT_ORDER by material)
-PAINT_FILL = {"black": "#000000", "red": "#d8262c", "yellow": "#ffd21a", "white": "#ffffff", "text": "#000000",
+PAINT_RANK = {"black": 0, "red": 1, "yellow": 2, "white": 2, "text": 3, "box": 3, "font_black": 4, "font_yellow": 4, "font_white": 4}   # (roadmesh.PAINT_ORDER by material)
+PAINT_FILL = {"black": "#000000", "red": "#d8262c", "yellow": "#ffd21a", "white": "#ffffff", "text": "#000000", "box": "#ffd21a",
               "font_black": "#000000", "font_yellow": "#ffd21a", "font_white": "#ffffff"}
 FONT_SHEET = os.path.join(os.path.dirname(HERE), "mod", "texture_sources", "levels", "beamng_earth", "art", "runway", "bne_paint_font_o.data.webp")
 

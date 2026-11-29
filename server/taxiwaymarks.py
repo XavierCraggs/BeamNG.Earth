@@ -168,6 +168,12 @@ STOP_BAR_W_M = 0.6                  # a stop bar's depth; the ladder's centrelin
 LEAD_W_M = 0.3                      # ... BORDER_M wider each side, black, under every yellow lead-in, spine and bar)
 BORDER_M = 0.15
 UNDER_KIND = "mark_border"
+# The boxes the lettering is painted on (the stands' yellow number and label boxes, the taxiways' black name boxes): OPAQUE
+# materials (line_runway_box, line_runway_text), as roads.lua's M.OPAQUE makes the asphalt under the lane lines. The engine
+# does not keep the order of translucent materials in one mesh (whole pieces drew the box over its letters in game,
+# 2026-11-29); an opaque surface is drawn before every translucent one, so the letters always land on top. Their own layer
+# ("box", 4.5 mm) clears the yellow paint under them (3 mm) by depth, the letters 1.5 mm over them.
+LETTERED_BOX = {"colour": "box", "layer": "box"}
 RESTRAINT_KIND = "equip_restraint"
 RESTRAINT_OFF_M = 6.0               # the red equipment restraint legs: this far off the fuselage's side (about), each side
 RESTRAINT_W_M = 0.2
@@ -1289,11 +1295,11 @@ def _lead_lines(sc, stands, site=None):
     blocks = [] if site is None else [(r, (float(r[:, 0].min()), float(r[:, 1].min()), float(r[:, 0].max()), float(r[:, 1].max())))
                                       for r in _site_xy(sc, site)[2]]       # (every footprint: no nose marking lies under one)
 
-    def box(centre, up, w, h, colour="yellow", border=True, acc=None):
+    def box(centre, up, w, h, colour="yellow", border=True, acc=None, layer="paint"):
         acc = polys if acc is None else acc
         if border:
             acc.extend((q, "black", "under") for q in sm.outline(centre, up, w + 2.0 * BORDER_M, h + 2.0 * BORDER_M, BORDER_M))
-        acc.append((sm.box(centre, up, w, h), colour, "paint"))
+        acc.append((sm.box(centre, up, w, h), colour, layer))
 
     def lettered(text, centre, up, h, acc=None):
         (polys if acc is None else acc).extend((q, "font_black", "glyph", uv) for q, uv in sm.text_quads(text, centre, up, h))
@@ -1366,7 +1372,7 @@ def _lead_lines(sc, stands, site=None):
                 lab = at + left * (side * (STOP_BAR_M / 2.0 + LABEL_SIDE_M + LABEL_BOX_M[0] / 2.0))
 
                 def build(acc, lab=lab, kind=kind):
-                    box(lab, u, LABEL_BOX_M[0], LABEL_BOX_M[1], acc=acc)
+                    box(lab, u, LABEL_BOX_M[0], LABEL_BOX_M[1], acc=acc, **LETTERED_BOX)
                     lettered(LABEL[kind], lab, u, LABEL_TEXT, acc=acc)
                 builds.append(build)
             put(*builds)
@@ -1383,7 +1389,7 @@ def _lead_lines(sc, stands, site=None):
                 at = nose + u * along + left * across   # (past the stop bars: centred, then to a side, then behind the ladder: the first clear)
 
                 def build(acc, at=at):
-                    box(at, u, bw, bh, acc=acc)
+                    box(at, u, bw, bh, acc=acc, **LETTERED_BOX)
                     lettered(text, at, u, NUM_TEXT, acc=acc)
                 builds.append(build)
             put(*builds)
@@ -1676,7 +1682,7 @@ def _name_marks(sc, lines, boxes, polys, stands, site=None):
     for text, centre, tv, box in placed:
         inset, ring = NAME_RING_M
         w, hh = float(dnp.hypot(*(box[1] - box[0]))), float(dnp.hypot(*(box[3] - box[0])))
-        for pts, colour, layer, *uv in ([(box, "text", "glyph")] +
+        for pts, colour, layer, *uv in ([(box, "text", "box")] +
                                         [(q, "font_yellow", "glyph", solid) for q in standmarks.outline(centre, tv, w - 2.0 * inset, hh - 2.0 * inset, ring)] +
                                         [(q, "font_yellow", "glyph", uv) for q, uv in standmarks.text_quads(text, centre, tv, NAME_TEXT)]):
             la, lo, _ = sc.frame.enu_to_geodetic(pts[:, 0], pts[:, 1], np.zeros(len(pts)))
@@ -1730,7 +1736,7 @@ def _black_off_yellow(sc, lines, boxes, polys, pboxes):
             p = enu(la, lo)
             segs += [(p[i], p[i + 1], w / 2.0) for i in range(len(p) - 1)]
     for la, lo, colour, _layer, *_uv in polys:
-        if colour == "yellow" and len(la) >= 3:
+        if colour in ("yellow", "box") and len(la) >= 3:
             quads.append(enu(la, lo))
     if not segs and not quads:
         return lines, boxes, polys, pboxes
@@ -3001,8 +3007,8 @@ def _tile_chunks_cells(md, keys, infra, frame, tx, ty, elev, tile_bbox):
 
 # the layers a mark is drawn in (roadmesh.LIFT: the height over the road, so what is painted over what does not rest on the order
 # of the mesh): the black borders first, the red marks, the yellow and white paint, the black lettering last
-LAYER_OF = {"under": "edge", "red": "gutter", "paint": "apaint", "glyph": "glyph"}   # (roadmesh.LIFT: 1, 1.5, 3, 4.5 mm)
-LAYER_ORDER = ("under", "red", "paint", "glyph")     # (the order of the chunks: the road mesh draws a material's triangles in one primitive, in
+LAYER_OF = {"under": "edge", "red": "gutter", "paint": "apaint", "box": "abox", "glyph": "glyph"}   # (roadmesh.LIFT: 1, 1.5, 3, 4.5, 6 mm)
+LAYER_ORDER = ("under", "red", "paint", "box", "glyph")     # (the order of the chunks: the road mesh draws a material's triangles in one primitive, in
                                                      # the order the materials first appear: the lettering's (font) after the yellow's)
 RIBBON_LAYER = {"black": "under", "red": "red"}
 
