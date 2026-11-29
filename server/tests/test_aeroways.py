@@ -677,6 +677,35 @@ class LeftOutPaving(unittest.TestCase):
             self.assertLess(differ, 0.005, (r0, c0))
 
 
+    def terrain(self, f, land=sf.LOOSE):
+        """The block's terrain layers on a 2 m grid over [-100, 100]² (row 0 north): paint_lots over land."""
+        e, n = np.meshgrid(np.arange(-99.0, 100.0, 2.0), np.arange(99.0, -100.0, -2.0))
+        la, lo, _ = FRAME.enu_to_geodetic(e.ravel(), n.ravel(), 0.0)
+        idx = np.full(e.shape, land, np.uint8)
+        return sf.paint_lots(idx, la.reshape(e.shape), lo.reshape(e.shape), [f]), e, n
+
+    def test_the_corridor_is_the_aprons_terrain_layer(self):
+        # (the user, 2026-11-29: "it has like a gravel kind of texture that is clearly different from the other drawn
+        # concrete": the photo was painted, the ground layer under it was the bare land's)
+        idx, e, n = self.terrain(self.scene())
+        corridor = (np.abs(e) < 80) & (np.abs(n) > 18) & (np.abs(n) < 27)
+        self.assertTrue((idx[corridor] == sf.ASPHALT).all())
+        self.assertTrue((idx[(np.abs(e) < 80) & (np.abs(n) > 40)] == sf.ASPHALT).all(), "the aprons as before")
+
+    def test_mapped_grass_in_the_corridor_keeps_its_layer_the_shoulders_do_not(self):
+        idx, e, n = self.terrain(self.scene(), land=sf.GRASS)
+        self.assertTrue((idx[(np.abs(e) < 80) & (np.abs(n) > 24) & (np.abs(n) < 28)] == sf.GRASS).all())
+        self.assertTrue((idx[(np.abs(e) < 80) & (np.abs(n) > 9) & (np.abs(n) < 15)] == sf.ASPHALT).all(),
+                        "the taxilane's shoulders (15 m / 2 + 8 m a side) paved whatever the land")
+
+    def test_a_gap_wider_than_twice_the_radius_keeps_its_layer(self):
+        f = feats(intl_field(),
+                  (poly((-100, 40), (100, 40), (100, 100), (-100, 100)), "apron", "airport", {}, None),
+                  (poly((-100, -100), (100, -100), (100, -40), (-100, -40)), "apron", "airport", {}, None))
+        idx, e, n = self.terrain(f)
+        self.assertTrue((idx[(np.abs(e) < 80) & (np.abs(n) < 5)] == sf.LOOSE).all())
+
+
 class TaxiwayOnRunway(unittest.TestCase):
     """A taxiway's end out on the runway (the user, 2026-11-29: "where the taxiways extend out on to the runway tarmac, that they
     do not influence the local colour"): the runway's own colour there, and the runway's pixels no part of the taxiway's tone."""

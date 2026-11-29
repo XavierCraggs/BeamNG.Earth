@@ -1061,7 +1061,56 @@ def paint_lots(idx, lat, lon, feats_list, us_looks=None):
     idx = paint_plazas(idx, lat, lon, feats_list, us_looks)
     idx = _paint(idx, lat, lon, feats_list, _yards, LOOSE)
     idx = _paint(idx, lat, lon, feats_list, _parking, ASPHALT)
+    idx = paint_airfield_fill(idx, lat, lon, feats_list)
     return paint_pads(idx, lat, lon, aeroways.pads(feats_list))
+
+
+class _LocalFrame:
+    """A flat east / north frame (m) about (lat0, lon0): geodetic_to_enu for _pads_px on a block's lat / lon grid."""
+
+    def __init__(self, lat0, lon0):
+        self.lat0, self.lon0 = float(lat0), float(lon0)
+        self.kx = M_PER_DEG * math.cos(math.radians(self.lat0))
+
+    def geodetic_to_enu(self, lat, lon, h=None):
+        return ((np.asarray(lon, np.float64) - self.lon0) * self.kx, (np.asarray(lat, np.float64) - self.lat0) * M_PER_DEG,
+                None)
+
+
+def paint_airfield_fill(idx, lat, lon, feats_list):
+    """idx with the paving the map leaves out round an airport's aprons and taxiways (_airfield_fill: the photo's fill)
+    drawn in as asphalt, the photo's apron paint's own layer: its ground layer's detail read as gravel beside the drawn
+    concrete (the user, 2026-11-29: "it has like a gravel kind of texture that is clearly different from the other drawn
+    concrete"). The taxiways' shoulders everywhere; the closed gaps not over grass or a lawn (the land cover's own: the
+    photo's green, which its paint leaves out, has no say here). Pure."""
+    if not feats_list or min(np.shape(idx)) < 1:
+        return idx
+    aprons = aeroways.aprons(feats_list)
+    if not aprons and not aeroways.shoulders(feats_list):
+        return idx
+    lat = np.asarray(lat, np.float64)
+    lon = np.asarray(lon, np.float64)
+    frame = _LocalFrame(float(lat.mean()), float(lon.mean()))
+    e, n, _ = frame.geodetic_to_enu(lat, lon)
+    res = FILL_RES_M / 2.0
+    x0, y0 = float(e.min()) - res, float(n.min()) - res
+    size = max(float(e.max()) - x0, float(n.max()) - y0) + res
+    px = int(math.ceil(size / res))
+    c = np.clip(((e - x0) * (px / size)).astype(np.int64), 0, px - 1)
+    r = np.clip(((y0 + size - n) * (px / size)).astype(np.int64), 0, px - 1)
+    fill = _airfield_fill(frame, x0, y0, size, px, px, feats_list, aprons, aeroways.ways(feats_list))
+    if fill is None:
+        return idx
+    hit = fill[r, c] >= 0.5
+    sh = aeroways.shoulders(feats_list)
+    cov_s = _pads_px(frame, x0, y0, size, px, px, sh) if sh else None
+    shoulder = np.zeros_like(hit) if cov_s is None else cov_s[r, c] >= 0.5
+    hit &= shoulder | ~np.isin(idx, (GRASS, LAWN))
+    if not hit.any():
+        return idx
+    out = np.array(idx, copy=True)
+    out[hit] = ASPHALT
+    return out
 
 
 # The squares' layers by their look (plazas.paving's material): asphalt and concrete the asphalt layer, flat-topped
