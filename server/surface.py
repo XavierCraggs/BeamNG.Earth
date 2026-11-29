@@ -1070,7 +1070,7 @@ class _LocalFrame:
 
     def __init__(self, lat0, lon0):
         self.lat0, self.lon0 = float(lat0), float(lon0)
-        self.kx = M_PER_DEG * math.cos(math.radians(self.lat0))
+        self.kx = M_PER_DEG * dmath.cos(math.radians(self.lat0))
 
     def geodetic_to_enu(self, lat, lon, h=None):
         return ((np.asarray(lon, np.float64) - self.lon0) * self.kx, (np.asarray(lat, np.float64) - self.lat0) * M_PER_DEG,
