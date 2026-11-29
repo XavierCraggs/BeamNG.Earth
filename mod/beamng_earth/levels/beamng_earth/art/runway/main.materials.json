@@ -69,7 +69,7 @@
   "alphaRef": 255,
   "annotation": "SOLID_LINE",
   "castShadows": false,
-  "translucent": true,
+  "translucent": false,
   "translucentZWrite": false,
   "materialTag0": "RoadAndPath",
   "materialTag1": "beamng_earth"
