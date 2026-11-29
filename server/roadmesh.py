@@ -46,7 +46,9 @@ LIFT = {"base": 0.0, "edge": 0.001, "gutter": 0.0015, "mark": 0.002, "frontage":
         "apaint": 0.003,
         # the black lettering on the stand marks' yellow boxes (taxiwaymarks): clear of the paint (0.6 mm over it z-fought
         # in game and the yellow won: plain boxes; 1.5 mm held), in its own material, listed after the yellow's
-        "glyph": 0.0045}
+        # the boxes under the lettering (taxiwaymarks.LETTERED_BOX), opaque: clear of the yellow under them by depth
+        "abox": 0.0045,
+        "glyph": 0.006}
 # The wear strips may depart further from the drawn ground than the paint before follow_ground cuts them, lifted about
 # as far (a soft decal shows no parallax): a motorway tile's lanes of tyre polish (I-95, Baltimore) were +21k triangles
 # at FOLLOW_TOL, +9k at 4 cm. The spots (small quads) keep FOLLOW_TOL.
@@ -81,7 +83,7 @@ FADE_PREFIX = ("bne_dirt_", "bne_wear_")   # the materials that fade (dirtroad.m
 # is painted over what rests on the order, not on the 1-4.5 mm lifts (each triangle follows the ground to FOLLOW_TOL, 2 cm:
 # the black borders came out over the yellow on whole pieces and the stands' lettering under its yellow box, 2026-11-17)
 PAINT_ORDER = {"line_runway_black": 0, "line_runway_red": 1, "line_runway_yellow": 2, "line_runway_white": 2,
-               "line_runway_text": 3, "line_runway_font_black": 4, "line_runway_font_yellow": 4, "line_runway_font_white": 4}
+               "line_runway_text": 3, "line_runway_box": 3, "line_runway_font_black": 4, "line_runway_font_yellow": 4, "line_runway_font_white": 4}
 EDGE_FADE_M = 1.2
 EDGE_FADE_SHARE = 0.38
 END_FADE_M = 14.0
@@ -1265,7 +1267,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
     RW = []                                     # per triangle: a raceway's (no step cap: follow_ground, below)
     rpar = []                                   # per ribbon: _fade_uv's (feather share, tl, tu, slen, open ends)
     k0 = nverts = 0
-    for ri, ((left, right, v, m, layer, fz), c) in enumerate(rbc):
+    for (left, right, v, m, layer, fz), c in rbc:
         k = len(left)
         if fz is None:
             cur_lift = np.full(k, lift)
@@ -1329,7 +1331,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
         T.append(tri)
         M.append(np.full(len(tri), mi))
         TL.append(np.full(len(tri), np.nan if fz is not None else LIFT[layer] + lift))
-        RI.append(np.full(len(tri), ri))
+        RI.append(np.full(len(tri), len(rpar)))  # (its rpar row: not the loop's count, which a cluster's skipped skin above runs past)
         RW.append(np.full(len(tri), str(c.get("fid", "")).startswith("osm-raceway-")))
         ends = c.get("fends") or (1, 1)
         rpar.append((fu, float(c.get("tl") or 10.0), tu, float(slen) if slen else np.nan,
