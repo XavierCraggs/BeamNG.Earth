@@ -917,6 +917,36 @@ def follow_ground(P, UV, T, grid, i0, j0, tol=None, cell=GRID_M, step_m=None):
     return np.asarray(a), np.asarray(b), np.asarray(c), np.asarray(d)
 
 
+def _over_ground(fP, fUV, fT, grid, i0, j0):
+    """follow_ground's points fP (m, 3: the ground's heights at the corners, every triangle its own three) with each triangle
+    raised by as far as the drawn ground rises over its plane inside it (0 where it does not): the airports' paint, whose
+    materials write no depth, so that it is drawn in its order (black, red, yellow, lettering: PAINT_ORDER) wherever it lies;
+    left within road_tol of the ground, a triangle's plane could pass up to 2 cm under a rise of the paving, and the ground
+    hid that stretch of one layer and not the other, each cut its own way (the user, 2026-11-29: lead-ins, stop bars and
+    the black borders' yellow black for whole stretches, at random). The ground inside a triangle is the lattice's: cut
+    along it (follow_ground at no tolerance) the pieces' corners are where it rises most over the plane."""
+    if not len(fT):
+        return fP
+    gP, _guv, gT, gsrc = follow_ground(fP[:, :2], fUV, fT, grid, i0, j0, tol=0.0)
+    a, b, c = fP[fT[:, 0]], fP[fT[:, 1]], fP[fT[:, 2]]
+    t = np.repeat(gsrc, 3)
+    q = gP[gT.ravel()]
+    v0, v1, v2 = (b - a)[t, :2], (c - a)[t, :2], q[:, :2] - a[t, :2]
+    det = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
+    ok = np.abs(det) > 1e-12
+    det = np.where(ok, det, 1.0)
+    s = (v2[:, 0] * v1[:, 1] - v1[:, 0] * v2[:, 1]) / det
+    r = (v0[:, 0] * v2[:, 1] - v2[:, 0] * v0[:, 1]) / det
+    plane = a[t, 2] + s * (b - a)[t, 2] + r * (c - a)[t, 2]
+    rise = np.where(ok & np.isfinite(q[:, 2]), q[:, 2] - plane, 0.0)
+    up = np.zeros(len(fT))
+    np.maximum.at(up, t, rise)
+    out = fP.copy()
+    for k in range(3):
+        out[fT[:, k], 2] += up
+    return out
+
+
 def _shared(P, UV, T):
     """The mesh with its equal points (position and uv to 0.1 mm) made one."""
     import fast
@@ -1394,6 +1424,9 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
             wear = np.isin(TL, [LIFT[k] + lift for k in WEAR_STRIPS]) & dr
             if wear.any():                          # (the wear strips: their own looser batch, WEAR_TOL)
                 batches = [(m & ~wear, t) for m, t in batches] + [(wear, WEAR_TOL)]
+            apaint = np.isin(M, [mats.index(m) for m in mats if m in PAINT_ORDER]) & dr
+            if apaint.any():                        # (the airports' paint: its own batch, never under the ground: _over_ground)
+                batches = [(m & ~apaint, t) for m, t in batches] + [(apaint, road_tol(q))]
             points, uvs, tris, materials, ribbons = [P], [UV], [T[~dr]], [M[~dr]], [RI[~dr]]
             n0 = len(P)
             # (a raceway's surface: no step cap. Its banking (Daytona's 31 deg, 0.85 m along a 1 m square's diagonal)
@@ -1408,6 +1441,8 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
                 if not mask.any():
                     continue
                 fP, fUV, fT, src = follow_ground(P[:, :2], UV, T[mask], grid, i0, j0, tol=tol, step_m=step)
+                if (mask & apaint).any():
+                    fP = _over_ground(fP, fUV, fT, grid, i0, j0)
                 lifts = TL[mask][src]
                 vl = np.zeros(len(fP))              # (a cut piece's points are its fan's: one lift each, set once)
                 for kk in range(3):

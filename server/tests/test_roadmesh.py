@@ -196,6 +196,29 @@ class FollowTest(unittest.TestCase):
                                            lambda la, lo: np.full(len(la), 5.0), (0.0, 0.0, 0.0), 0.0)
         self.assertEqual(plain, ["road_asphalt_2lane", "line_runway_white"])
 
+    def test_the_airports_paint_never_dips_under_the_ground(self):
+        """The airports' paint writes no depth: each layer shows where it is over the drawn ground. Within road_tol of it a
+        triangle's plane passed up to 1.5 cm under a rise of the paving, the yellow and its wider black border each cut their
+        own way, so the ground hid one layer over a stretch and the other over the next (the user, 2026-11-29: lead-ins and
+        stop bars black for whole stretches)."""
+        def rolling(la, lo):
+            e = (np.asarray(lo) - LON) * M_LON
+            n = (np.asarray(la) - LAT) * M_LAT
+            return 10.0 + 0.25 * np.sin(e / 7.0) * np.cos(n / 5.0) + 0.02 * e
+        path = [(x, 3.0 * np.sin(x / 9.0), 0) for x in np.linspace(0.0, 60.0, 41)]
+        chunks = [{**chunk("line_runway_black", 0.45, path), "layer": "edge"},
+                  {**chunk("line_runway_yellow", 0.15, path), "layer": "apaint"}]
+        P, T, UV, mats, M = roadmesh.build(FRAME, chunks, rolling, (0.0, 0.0, 0.0), 0.0, follow=True, q=1 / 32)
+        rng = np.random.default_rng(0)
+        for mi, m in enumerate(mats):
+            tt = T[M == mi]
+            a, b, c = P[tt[:, 0]], P[tt[:, 1]], P[tt[:, 2]]
+            r = rng.random((len(tt), 30, 2))
+            r = np.where(r.sum(-1, keepdims=True) > 1, 1 - r, r)
+            pts = (a[:, None] + r[..., :1] * (b - a)[:, None] + r[..., 1:] * (c - a)[:, None]).reshape(-1, 3)
+            over = pts[:, 2] - roadmesh.drawn_ground(FRAME, rolling, pts[:, :2], 1 / 32)
+            self.assertGreater(over.min(), roadmesh.LIFT["edge"] - 1e-4, m)
+
     def test_paved_frontage_covers_the_gravel_edge_on_uneven_ground(self):
         from roads import EDGE_DECAL
         from streetfront import _paving
