@@ -1764,8 +1764,8 @@ def _black_off_yellow(sc, lines, boxes, polys, pboxes):
             if len(si):
                 a, b, hw = SA[si], SB[si], SH[si]
                 ab = b - a
-                L2 = np.maximum(np.einsum("ij,ij->i", ab, ab), 1e-12)
-                t = np.clip(np.einsum("nij,ij->ni", P[:, None, :] - a[None], ab) / L2[None], 0.0, 1.0)
+                L2 = np.maximum(ab[:, 0] * ab[:, 0] + ab[:, 1] * ab[:, 1], 1e-12)
+                t = np.clip(((P[:, None, 0] - a[None, :, 0]) * ab[None, :, 0] + (P[:, None, 1] - a[None, :, 1]) * ab[None, :, 1]) / L2[None], 0.0, 1.0)
                 d = dnp.hypot(*np.moveaxis(P[:, None, :] - (a[None] + t[..., None] * ab[None]), -1, 0))
                 out[sel] |= ((d - hw[None]) < half - TRIM_SLACK_M).any(axis=1)
             for t_, k in items:
@@ -1777,7 +1777,7 @@ def _black_off_yellow(sc, lines, boxes, polys, pboxes):
                 area = np.sum(q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1])
                 if area < 0:
                     nrm = -nrm
-                sd = np.einsum("nij,ij->ni", P[:, None, :] - q[None], nrm).max(axis=1)   # (convex: outside by the most)
+                sd = ((P[:, None, 0] - q[None, :, 0]) * nrm[None, :, 0] + (P[:, None, 1] - q[None, :, 1]) * nrm[None, :, 1]).max(axis=1)   # (convex: outside by the most)
                 out[sel] |= sd < half - TRIM_SLACK_M
         return out
     new_lines, new_boxes = [], []
@@ -2636,7 +2636,7 @@ def _border_sides(xy, width):
     nv = np.vstack([n[:1], n[:-1] + n[1:], n[-1:]])     # (at each point: the mitre's direction, its length 1 / cos(half turn))
     nv /= dnp.hypot(nv[:, 0], nv[:, 1])[:, None]
     cos = np.ones(len(xy))
-    cos[1:-1] = np.einsum("ij,ij->i", nv[1:-1], n[:-1])
+    cos[1:-1] = nv[1:-1, 0] * n[:-1, 0] + nv[1:-1, 1] * n[:-1, 1]
     off = (width + BORDER_M) / 2.0
     m = nv * (off / np.maximum(cos, 0.25))[:, None]
     return [xy + m, xy - m]
