@@ -1,18 +1,9 @@
-"""airfieldlights: a lit, open runway's white edge lights both sides along its length (the end zones yellow), green
-threshold and red end bars (a displaced threshold moves the green); none for an unlit, closed or water runway. Blue
-taxiway edge lights both sides of a taxiway at an airport whose nearest runway is lit, none on the runway, in an apron,
-for an unlit airport, without airport Features or on an unpaved way; the tile's forest rows split between the tiles.
-Approach lights (a 900 m row of white 5-light barrettes every 30 m before each end with crossbars at 150 m and 300 m, red
-side rows over the last 270 m and touchdown zone barrettes on the CAT runways) on a runway over 1800 m or at a
-large airport, green wing bars at every threshold, PAPIs (two red, two white, 9 m apart, 15 m outside the edge on the landing aircraft's left, 300 m past the
-threshold) on every lit paved runway; the ILS aerials (a localizer past each far end, a glide-slope mast at each
-threshold) on a paved open runway over 1800 m, as forest rows facing the approach. The same lights in the far and skyline
-tiles (far_points: the tile's lamps' rows with a glow group number, no ILS aerials; blockworker's far geotiles carry them
-over a lit runway, their revisit key too; the mod's roads.lua draws them as far as the street lamps)."""
+"""Runway and taxiway light layout, clearance, and near and far tile transport."""
 import json
 import os
 import re
 import sys
+import threading
 import types
 import unittest
 from unittest import mock
@@ -23,16 +14,19 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import aeroways  # noqa: E402
 import airfieldlights as al  # noqa: E402
+import airportgrade  # noqa: E402
 import airportfixtures as af  # noqa: E402
 import airports  # noqa: E402
 import geodesy  # noqa: E402
 import geotiles  # noqa: E402
 import mapgeom  # noqa: E402
+import runwaygeom  # noqa: E402
 
 FRAME = geodesy.EnuFrame(40.0, -76.0)       # the runway's low end is its origin, the runway runs east
 LENGTH, WIDTH = 1500.0, 45.72       # (under APPROACH_MIN_RUNWAY_M: no approach lights nor ILS aerials)
 LONG = 3000.0
 BOX = (-200.0, -300.0, 2100.0, 300.0)
+RUNWAY_BOX = (-1200.0, -600.0, 4200.0, 600.0)
 
 
 def runway(length=LENGTH, type="medium_airport", **kw):
@@ -51,6 +45,36 @@ def en(lights, kind=None, colour=None):
     if colour is not None:
         keep &= lights.colour == al.COLOURS.index(colour)
     return np.asarray(e)[keep], np.asarray(n)[keep]
+
+
+def flat_ground(lat, lon):
+    return np.full(np.shape(lat), 12.0)
+
+
+def runway_rows(rw, box=RUNWAY_BOX, elev=flat_ground, far=False):
+    return al.tile_rows(FRAME, box, lambda k: None, lambda k: [rw], elev, keys=[0], masts=False, far=far)
+
+
+def signals(rows, name):
+    return [r for r in rows if len(r) == 12 and r[8] == name]
+
+
+def facing(yaw):
+    angle = np.deg2rad(yaw)
+    return np.array([-np.sin(angle), np.cos(angle)])
+
+
+def colours_along(row):
+    """Colors seen when looking east and west, in that order."""
+    if len(row) == 8:
+        return (row[0].removeprefix("afl_"),) * 2
+    front, back = row[9]
+    return (back, front) if facing(row[4])[0] > 0.0 else (front, back)
+
+
+def ground_z(row, elev=flat_ground):
+    lat, lon, _ = FRAME.enu_to_geodetic(row[1], row[2], 0.0)
+    return float(FRAME.geodetic_to_enu(lat, lon, elev(lat, lon))[2])
 
 
 def lonlat(pts):
@@ -103,13 +127,31 @@ class RunwayLights(unittest.TestCase):
             self.assertLessEqual(float(np.diff(east).max()), al.EDGE_SPACING_M + 1.0)
         self.assertAlmostEqual(len(e), 2 * (LENGTH / al.EDGE_SPACING_M + 1), delta=2)      # (the length to a metre)
 
-    def test_end_zones_yellow_the_rest_white(self):
-        zone = min(al.CAUTION_M, LENGTH / 3.0)
-        yellow, _ = en(self.lights, al.EDGE, al.YELLOW)
-        white, _ = en(self.lights, al.EDGE, al.WHITE)
-        self.assertTrue(len(yellow) and len(white))
-        self.assertTrue(((yellow < zone + 1) | (yellow > LENGTH - zone - 1)).all())
-        self.assertTrue(((white > zone - 1) & (white < LENGTH - zone + 1)).all())
+    def test_caution_zone_colour_depends_on_viewing_direction(self):
+        for rw in (runway(LONG), runway(LENGTH, type="large_airport")):
+            length = runwaygeom.geometry(rw).length
+            zone = min(600.0, length / 3.0)
+            rows = runway_rows(rw)
+            stations = np.linspace(0.0, length, int(np.ceil(length / al.EDGE_SPACING_M)) + 1)
+            for side in (-1, 1):
+                offset = side * (WIDTH / 2.0 + al.EDGE_OUT_M)
+                edge = sorted((r for r in rows if abs(r[2] - offset) < 0.5 and
+                               (len(r) == 8 or r[8] == "edge")), key=lambda r: r[1])
+                np.testing.assert_allclose([r[1] for r in edge], stations, atol=0.5)
+                for r, s in zip(edge, stations):
+                    if len(r) == 12:
+                        self.assertGreater(abs(facing(r[4])[0]), 0.99)
+                    self.assertEqual(colours_along(r),
+                                     (al.YELLOW if length - s < zone else al.WHITE,
+                                      al.YELLOW if s < zone else al.WHITE), (length, s, side))
+
+    def test_a_runway_without_an_approach_system_has_white_edges(self):
+        for rw in (runway(), runway(LONG, surface="GRS")):
+            e, _ = en(al.runway_lights(rw), al.EDGE)
+            edge = [r for r in runway_rows(rw)
+                    if abs(abs(r[2]) - (WIDTH / 2.0 + al.EDGE_OUT_M)) < 0.5 and (len(r) == 8 or r[8] == "edge")]
+            self.assertEqual(len(edge), len(e))
+            self.assertTrue(all(colours_along(r) == (al.WHITE, al.WHITE) for r in edge))
 
     def test_green_threshold_and_red_end_bars_across_the_runway(self):
         for colour, kind, at in ((al.GREEN, al.THRESHOLD, (0.0, LENGTH)),
@@ -121,11 +163,17 @@ class RunwayLights(unittest.TestCase):
                 self.assertAlmostEqual(float(bar.min()), -WIDTH / 2, delta=1.0)
                 self.assertAlmostEqual(float(bar.max()), WIDTH / 2, delta=1.0)
             self.assertEqual(len(e), 2 * len(bar))
-        # each colour on its own kind only
-        self.assertEqual(set(zip(self.lights.colour.tolist(), self.lights.kind.tolist())),
-                         {(al.COLOURS.index(c), al.KINDS.index(k)) for c, k in
-                          ((al.WHITE, al.EDGE), (al.YELLOW, al.EDGE), (al.GREEN, al.THRESHOLD), (al.RED, al.END),
-                           (al.RED, al.PAPI), (al.WHITE, al.PAPI), (al.GREEN, al.WING))})
+
+    def test_threshold_and_wing_bars_face_the_approach_and_end_bars_face_the_runway(self):
+        rows = runway_rows(runway())
+        for signal, colour, count, sign in (
+                ("threshold", al.GREEN, len(en(self.lights, al.THRESHOLD)[0]) + len(en(self.lights, al.WING)[0]), -1),
+                ("end", al.RED, len(en(self.lights, al.END)[0]), 1)):
+            bars = signals(rows, signal)
+            self.assertEqual(len(bars), count)
+            for r in bars:
+                self.assertEqual((r[0], r[9]), (al.GROUPS[colour], 0))
+                np.testing.assert_allclose(facing(r[4]), (sign if r[1] < LENGTH / 2 else -sign, 0.0), atol=0.005)
 
     def test_displaced_threshold_moves_the_green_bar(self):
         e, _ = en(al.runway_lights(runway(le_disp_ft=600)), al.THRESHOLD, al.GREEN)
@@ -171,6 +219,28 @@ class ApproachAndPapi(unittest.TestCase):
         self.assertEqual(len(e), 2 * (30 * 5 + 2 * 10))
         self.assertTrue(((e < 0) | (e > LONG)).all())                       # (none on the runway)
 
+    def test_chase_slots_start_at_the_outermost_bar_from_each_displaced_threshold(self):
+        rw = runway(LONG, le_disp_ft=600, he_disp_ft=450)
+        rows = runway_rows(rw)
+        chase = signals(rows, "approach")
+        self.assertEqual(len(chase), 40)
+        self.assertEqual(len({r[11] for r in chase}), 2)
+        self.assertEqual(signals(rows, "reil"), [])
+        for threshold, outward in ((600 * airports.FT, -1), (LONG - 450 * airports.FT, 1)):
+            steady = sorted((r for r in rows if len(r) == 8 and r[0] == al.GROUPS[al.WHITE]
+                             and outward * (r[1] - threshold) > 1.0 and abs(r[2]) < 0.5),
+                            key=lambda r: -outward * r[1])
+            np.testing.assert_allclose([outward * (r[1] - threshold) for r in steady],
+                                       np.arange(900.0, 0.0, -30.0), atol=0.5)
+            lamps = sorted((r for r in chase if outward * (r[1] - threshold) > 0.0), key=lambda r: r[9])
+            self.assertEqual([r[9] for r in lamps], list(range(20)))
+            self.assertEqual(len({r[11] for r in lamps}), 1)
+            for flash, bar in zip(lamps, steady):
+                self.assertEqual(flash[0], al.GROUPS[al.WHITE])
+                np.testing.assert_allclose(flash[1:3], bar[1:3], atol=0.02)
+                self.assertAlmostEqual(flash[3] - bar[3], 0.50, delta=0.02)
+                np.testing.assert_allclose(facing(flash[4]), (outward, 0.0), atol=0.005)
+
     def test_red_side_rows_over_the_last_270_m_on_a_cat_runway_only(self):
         lights = al.runway_lights(runway(LONG))
         e, n = en(lights, al.APPROACH, al.RED)
@@ -206,22 +276,40 @@ class ApproachAndPapi(unittest.TestCase):
         self.assertFalse(has(runway(LONG, lighted=0)))
         self.assertFalse(has(runway(LONG, closed=1)))
 
-    def test_papi_four_units_left_of_the_landing_aircraft_two_red_two_white(self):
-        lights = al.runway_lights(runway(LONG))
-        out = WIDTH / 2 + al.PAPI_OFF_M
-        for colour, want in ((al.RED, (0, 1)), (al.WHITE, (2, 3))):
-            e, n = en(lights, al.PAPI, colour)
-            self.assertEqual(len(e), 4)                                   # (two a landing end)
-            for i in want:
-                # landing toward the high end the left is north (+t) 300 m in; back the other way it is south
-                for x, side in ((al.PAPI_AT_M, 1.0), (LONG - al.PAPI_AT_M, -1.0)):
-                    hit = (np.abs(e - x) < 1.0) & (np.abs(n - side * (out + i * al.PAPI_STEP_M)) < 0.5)
-                    self.assertEqual(int(hit.sum()), 1, (colour, i, x))
-        self.assertEqual(len(en(lights, al.PAPI)[0]), 8)
+    def test_papi_units_are_on_the_pilots_left_and_face_each_approach(self):
+        rows = signals(runway_rows(runway(LONG)), "papi")
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(len({r[10] for r in rows}), 8)
+        self.assertEqual(len({r[11] for r in rows}), 2)
+        for x, side in ((300.0, 1), (LONG - 300.0, -1)):
+            bar = sorted((r for r in rows if abs(r[1] - x) < 0.5), key=lambda r: abs(r[2]))
+            self.assertEqual(len({r[11] for r in bar}), 1)
+            np.testing.assert_allclose([r[2] for r in bar], side * (WIDTH / 2 + 15.0 + 9.0 * np.arange(4)), atol=0.1)
+            np.testing.assert_allclose([r[9] for r in bar], [3.5, 19 / 6, 17 / 6, 2.5], rtol=0.0, atol=1e-10)
+            for r in bar:
+                np.testing.assert_allclose(facing(r[4]), (-side, 0.0), atol=0.005)
+
+    def test_papi_units_share_the_highest_site_height_even_across_a_tile_edge(self):
+        def sloped_ground(lat, lon):
+            _, north, _ = FRAME.geodetic_to_enu(lat, lon, 0.0)
+            return 12.0 + 0.05 * north
+
+        rw = runway(LONG)
+        whole = signals(runway_rows(rw, elev=sloped_ground), "papi")
+        west, south, east, north = RUNWAY_BOX
+        a = signals(runway_rows(rw, (west, south, east, 50.0), sloped_ground), "papi")
+        b = signals(runway_rows(rw, (west, 50.0, east, north), sloped_ground), "papi")
+        self.assertEqual((len(a), len(b)), (6, 2))
+        self.assertEqual(sorted(a + b, key=lambda r: r[10]), sorted(whole, key=lambda r: r[10]))
+        for sign in (-1, 1):
+            bar = [r for r in whole if sign * r[2] > 0.0]
+            want = max(ground_z(r, sloped_ground) for r in bar) + 0.30
+            np.testing.assert_allclose([r[3] for r in bar], want, atol=0.02)
 
     def test_papi_follows_the_displaced_threshold_and_needs_a_lit_paved_long_runway(self):
-        e, _ = en(al.runway_lights(runway(LONG, le_disp_ft=600)), al.PAPI)
-        self.assertAlmostEqual(float(e.min()), 600 * airports.FT + al.PAPI_AT_M, delta=1.0)
+        e, _ = en(al.runway_lights(runway(LONG, le_disp_ft=600, he_disp_ft=450)), al.PAPI)
+        self.assertAlmostEqual(float(e.min()), 600 * airports.FT + 300.0, delta=0.5)
+        self.assertAlmostEqual(float(e.max()), LONG - 450 * airports.FT - 300.0, delta=0.5)
 
         def has(rw):
             return len(en(al.runway_lights(rw), al.PAPI)[0]) > 0
@@ -229,6 +317,23 @@ class ApproachAndPapi(unittest.TestCase):
         self.assertFalse(has(runway(800.0)))
         self.assertFalse(has(runway(1000.0, surface="GRS")))
         self.assertFalse(has(runway(1000.0, lighted=0)))
+
+    def test_reil_pairs_face_each_displaced_threshold_approach(self):
+        rw = runway(le_disp_ft=300, he_disp_ft=450)
+        rows = runway_rows(rw)
+        pairs = signals(rows, "reil")
+        self.assertEqual(len(pairs), 4)
+        self.assertEqual(len({r[11] for r in pairs}), 2)
+        self.assertEqual(signals(rows, "approach"), [])
+        for threshold, outward in ((300 * airports.FT, -1), (LENGTH - 450 * airports.FT, 1)):
+            pair = [r for r in pairs if abs(r[1] - threshold) < 0.5]
+            self.assertEqual(len({r[11] for r in pair}), 1)
+            np.testing.assert_allclose(sorted(r[2] for r in pair), [-(WIDTH / 2 + 12.0), WIDTH / 2 + 12.0], atol=0.1)
+            for r in pair:
+                self.assertEqual((r[0], r[9]), (al.GROUPS[al.WHITE], 0))
+                np.testing.assert_allclose(facing(r[4]), (outward, 0.0), atol=0.005)
+        for rw in (runway(surface="GRS"), runway(surface="WATER"), runway(lighted=0), runway(closed=1)):
+            self.assertEqual(signals(runway_rows(rw), "reil"), [])
 
 
 class IlsMasts(unittest.TestCase):
@@ -333,9 +438,9 @@ class Clearance(unittest.TestCase):
         return sorted((r[1], r[2]) for r in rows if r[0] == group)
 
     def approach(self, rows):
-        """The approach lights' (east, north): the white glow rows outside the runway between its edge lights' rows ..."""
-        return [r for r in rows if r[0] == al.GROUPS[al.WHITE] and (r[1] < -10.0 or r[1] > LONG + 10.0)
-                and abs(r[2]) < 16.0]
+        """Steady white approach lights between the runway edge extensions."""
+        return [r for r in rows if len(r) == 8 and r[0] == al.GROUPS[al.WHITE]
+                and (r[1] < -10.0 or r[1] > LONG + 10.0) and abs(r[2]) < 16.0]
 
     def test_nothing_in_the_way_changes_nothing(self):
         base = self.rows()
@@ -368,17 +473,39 @@ class Clearance(unittest.TestCase):
         self.assertEqual(len(east), 8 * 5 + 10, "the barrettes from 30 m to 240 m and the 150 m crossbar: it ends before the apron's edge (250 m)")
         self.assertLess(max(r[1] for r in east), LONG + 250.0)
         self.assertEqual(len([r for r in self.approach(got) if r[1] < 0.0]), 170, "the other end whole")
+        chase = signals(got, "approach")
+        self.assertEqual(len(chase), 20)
+        self.assertTrue(all(r[1] < 0.0 for r in chase))
 
     def test_the_apron_alone_is_what_counts_not_the_runways_own_mapped_paving(self):
         self.assertEqual(self.rows(runway_line=True), self.rows())
 
-    def test_a_papi_unit_in_a_building_is_left_out(self):
+    def test_one_obstructed_papi_unit_removes_the_whole_row_even_in_the_adjacent_tile(self):
         out = WIDTH / 2 + al.PAPI_OFF_M
+        building = box_at(al.PAPI_AT_M, out + al.PAPI_STEP_M, 6.0, 6.0)
         base = self.rows()
-        got = self.rows(buildings=[box_at(al.PAPI_AT_M, out + al.PAPI_STEP_M, 6.0, 6.0)])
-        self.assertEqual(len(base) - len(got), 1)
-        red = al.GROUPS[al.RED]
-        self.assertEqual(len([r for r in base if r[0] == red]) - len([r for r in got if r[0] == red]), 1, "(the second unit)")
+        got = self.rows(buildings=[building])
+        self.assertEqual(len(base) - len(got), 4)
+        self.assertEqual(signals(got, "papi"), [r for r in signals(base, "papi") if r[2] < 0.0])
+        obstacles = layer("buildings", mapgeom.POLYGON, [building], "", "")
+        rw = runway(LONG)
+        far = al.far_points(FRAME, self.BIG, lambda k: None, lambda k: [rw], flat_ground,
+                            buildings_fn=lambda k: obstacles)
+        self.assertEqual({p[7] for p in far if len(p) == 9 and p[5] == "papi"},
+                         {r[10] for r in signals(got, "papi")})
+        upper = (-1500.0, 50.0, 4500.0, 400.0)
+        self.assertEqual(len(signals(self.rows(box=upper), "papi")), 2)
+        self.assertEqual(signals(self.rows(box=upper, buildings=[building]), "papi"), [])
+
+    def test_one_obstructed_reil_removes_its_pair_in_near_and_far_tiles(self):
+        rw = runway(le_disp_ft=300)
+        pad = box_at(300 * airports.FT, WIDTH / 2.0 + 12.0, 6.0, 6.0)
+        near = signals(self.rows(rw=rw, apron=[pad]), "reil")
+        self.assertEqual(len(near), 2)
+        self.assertTrue(all(r[1] > LENGTH / 2 for r in near))
+        f = feats(area(pad))
+        far = al.far_points(FRAME, self.BIG, lambda k: f, lambda k: [rw], flat_ground)
+        self.assertEqual({p[7] for p in far if len(p) == 9 and p[5] == "reil"}, {r[10] for r in near})
 
     def test_a_road_within_5_m_drops_only_the_light_on_it(self):
         base = self.rows()
@@ -394,6 +521,20 @@ class Clearance(unittest.TestCase):
         got = al.tile_rows(FRAME, self.BIG, lambda k: None, lambda k: [rw], lambda la, lo: np.full(np.shape(la), 12.0),
                            keys=[0], roads_fn=lambda k: foot)
         self.assertEqual(len(self.approach(got)), 2 * 170, "a footpath is no road")
+
+    def test_a_removed_steady_bar_also_removes_its_flasher_without_renumbering_slots(self):
+        base = self.rows()
+        got = self.rows(roads=[[(-542.0, -200.0), (-542.0, 200.0)]])
+        self.assertEqual(len(self.approach(base)) - len(self.approach(got)), 5)
+        chase = signals(base, "approach")
+        lost = [r for r in chase if abs(r[1] + 540.0) < 0.5]
+        self.assertEqual([r[9] for r in lost], [12])
+        self.assertEqual(signals(got, "approach"), [r for r in chase if r not in lost])
+        road = layer("roads", mapgeom.LINE, [[(-542.0, -200.0), (-542.0, 200.0)]], "service", "road")
+        rw = runway(LONG)
+        far = al.far_points(FRAME, self.BIG, lambda k: None, lambda k: [rw], flat_ground, roads_fn=lambda k: road)
+        self.assertCountEqual([(p[7], p[6]) for p in far if len(p) == 9 and p[5] == "approach"],
+                              [(r[10], r[9]) for r in signals(got, "approach")])
 
     def test_a_mast_with_its_half_width_clear_of_a_building(self):
         # (the localizer array is 30 m wide: a building 17-23 m off its centre clears it, one 11-17 m off is in its width)
@@ -528,11 +669,14 @@ class TileRows(unittest.TestCase):
         full = al.Lights.join([al.runway_lights(self.rw), al.taxiway_lights(self.f, [self.rw]),
                                al.taxiway_centre_lights([self.f], [self.rw])])
         self.assertEqual(len(rows), len(full))
-        self.assertEqual({r[0] for r in rows}, set(al.GROUPS.values()))
+        self.assertEqual({r[0] for r in rows}, {al.GROUPS[c] for c in (al.WHITE, al.GREEN, al.RED, al.BLUE)})
+        self.assertEqual({len(r) for r in rows}, {8, 12})
         for r in rows:
-            self.assertEqual(len(r), 8)
-            self.assertAlmostEqual(r[3], 12.0 + al.LIFT_M, delta=0.6)      # (the frame's up falls with the curvature)
-            self.assertEqual(r[6], al.GROUP_H)
+            self.assertAlmostEqual(r[3], 12.0 + al.LIFT_M, delta=0.6)
+            self.assertEqual(r[5:8], [1.0, al.GROUP_H, 0.0])
+            if len(r) == 12:
+                self.assertIn(r[8], ("papi", "reil", "threshold", "end", "edge", "centre", "approach", "guard"))
+                self.assertTrue(all(isinstance(id_, str) and id_ for id_ in r[10:]))
 
     def test_each_light_in_one_tile(self):
         whole = self.rows(BOX)
@@ -616,13 +760,13 @@ ROADS_LUA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
 
 
 class FarPoints(unittest.TestCase):
-    """The lights of the far and skyline tiles (far_points): tile_rows' without the ILS aerials, [x, y, z, c]."""
+    """Far tiles use compact rows for steady lights and transmit signal metadata for dynamic lights."""
 
     def setUp(self):
         self.rw = runway(LONG)               # (approach lights and ILS aerials)
-        self.f = feats(way(PARALLEL), way(CROSSING))
-        self.ground = lambda lat, lon: np.full(np.shape(lat), 12.0)
-        self.box = (-1200.0, -600.0, 4200.0, 600.0)
+        self.f = feats(RUNWAY_LINE(), way(PARALLEL), CROSSING_WAY())
+        self.ground = flat_ground
+        self.box = RUNWAY_BOX
 
     def points(self, box):
         return al.far_points(FRAME, box, lambda k: self.f, lambda k: [self.rw], self.ground)
@@ -634,12 +778,42 @@ class FarPoints(unittest.TestCase):
         ref = al.tile_rows(FRAME, self.box, lambda k: self.f, lambda k: [self.rw], self.ground, masts=False, skip=al.FAR_SKIP, far=True)
         got = self.points(self.box)
         self.assertEqual(len(got), len(ref))
-        self.assertLess(len(got), len(lights), "one light a barrette, no guard or touchdown zone lights: fewer")
-        self.assertTrue(all(len(p) == 4 for p in got))
+        self.assertLess(len(got), len(lights), "Far tiles use fewer lights per barrette.")
+        self.assertEqual(al.FAR_FORMAT, 4)
+        self.assertEqual({len(p) for p in got}, {4, 9})
         self.assertEqual({p[3] for p in got}, set(range(1, len(al.COLOURS) + 1)), "every colour")
         num = {g: i + 1 for i, g in enumerate(al.FAR_GROUPS)}
-        self.assertEqual(sorted((r[1], r[2], r[3], num[r[0]]) for r in ref), sorted(tuple(p) for p in got))
+        want = [[r[1], r[2], r[3], num[r[0]]] + ([r[4], *r[8:]] if len(r) == 12 else []) for r in ref]
+        self.assertEqual(sorted(got), sorted(want))
         self.assertEqual(al.FAR_GROUPS, tuple("afl_" + c for c in al.COLOURS))
+
+    def test_signal_ids_and_parameters_match_near_far_and_adjacent_tiles(self):
+        def fixtures(rows, name_index, param_index, id_index, system_index):
+            by_id = {r[id_index]: (r[name_index], r[param_index], r[system_index]) for r in rows}
+            self.assertEqual(len(by_id), len(rows))
+            return by_id
+
+        west, south, east, north = self.box
+        a, b = (west, south, 707.0, north), (707.0, south, east, north)
+        for rw, expected_signals in (
+                (self.rw, {"papi", "approach", "threshold", "end", "edge", "centre", "guard"}),
+                (runway(), {"papi", "reil", "threshold", "end", "guard"})):
+            with self.subTest(length=rw.length_m):
+                infra, runways = lambda k: self.f, lambda k: [rw]
+
+                def near(box):
+                    rows = al.tile_rows(FRAME, box, infra, runways, self.ground, masts=False)
+                    return [r for r in rows if len(r) == 12]
+
+                def far(box):
+                    rows = al.far_points(FRAME, box, infra, runways, self.ground)
+                    return [r for r in rows if len(r) == 9]
+
+                ids = fixtures(near(self.box), 8, 9, 10, 11)
+                self.assertTrue(expected_signals <= {signal for signal, _, _ in ids.values()})
+                self.assertEqual(fixtures(near(b) + near(a), 8, 9, 10, 11), ids)
+                self.assertEqual(fixtures(far(self.box), 5, 6, 7, 8), ids)
+                self.assertEqual(fixtures(far(a) + far(b), 5, 6, 7, 8), ids)
 
     def test_a_far_barrette_is_its_middle_light_and_the_kinds_left_out_are_none(self):
         full, far = al.runway_lights(self.rw), al.runway_lights(self.rw, far=True)
@@ -658,7 +832,8 @@ class FarPoints(unittest.TestCase):
     def test_on_the_ground_and_each_light_in_one_tile(self):
         whole = self.points(self.box)
         for p in whole:
-            self.assertAlmostEqual(p[2], 12.0 + al.LIFT_M, delta=1.2)       # (the frame's up falls with the curvature)
+            extra_lift = {"approach": 0.5, "guard": al.GUARD_LIFT_M}.get(p[5], 0.0) if len(p) == 9 else 0.0
+            self.assertAlmostEqual(p[2], 12.0 + al.LIFT_M + extra_lift, delta=1.2)
         a = self.points((-1200.0, -600.0, 1000.0, 600.0))
         b = self.points((1000.0, -600.0, 4200.0, 600.0))
         self.assertEqual(len(a) + len(b), len(whole))
@@ -687,7 +862,7 @@ class FarGeotiles(unittest.TestCase):
         ap = af.airport(1, "KTST", 40.0, -76.0, 100)
         row = af.runway(1, ap, 40.0, -76.0, 90.0, LONG, width_m=WIDTH)
         self.db = airports.AirportDB.from_csv(af.to_csv([ap], af.AIRPORT_COLS), af.to_csv([row], af.RUNWAY_COLS))
-        self.f = feats(way(PARALLEL), way(CROSSING))
+        self.f = feats(RUNWAY_LINE(), way(PARALLEL), CROSSING_WAY())
         self.have = True
         self.warmed = []
         md = types.SimpleNamespace(
@@ -695,15 +870,16 @@ class FarGeotiles(unittest.TestCase):
             warm=lambda need, kind=None: self.warmed.append((list(need), kind)),
             cell=lambda k, layers=(), kind=None: types.SimpleNamespace(layers={"infrastructure": self.f}))
         flat = types.SimpleNamespace(sample=lambda la, lo, z: np.full(np.shape(la), 12.0))
-        for patch in (mock.patch.object(bw, "_s", types.SimpleNamespace(airports=types.SimpleNamespace(db=self.db), md=md,
-                                                                        dem=flat, widths=None)),
+        state = types.SimpleNamespace(airports=airportgrade.AirportGrader(self.db, flat), md=md, dem=flat,
+                                      grading=False, widths=None, lock=threading.Lock())
+        for patch in (mock.patch.object(bw, "_s", state),
                       mock.patch.object(bw, "ground", lambda frame, la, lo, z: np.asarray(z, np.float64))):
             patch.start()
             self.addCleanup(patch.stop)
         self.addCleanup(bw._far_cells_miss.clear)
-        la, lo, _ = FRAME.enu_to_geodetic(1500.0, 0.0, 0.0)          # (a tile on the runway's middle)
+        la, lo, _ = FRAME.enu_to_geodetic(CROSS_X, 0.0, 0.0)
         self.tile = geotiles.geobox(*geotiles.tile_of(float(la), float(lo), geotiles.FAR_Z), geotiles.FAR_Z)
-        self.raw = lambda la_, lo_: np.full(np.shape(la_), 12.0)
+        self.raw = flat_ground
         la, lo = 40.0, -76.0 + 80000.0 / 85000.0                    # (80 km east: no airport in reach)
         self.away = geotiles.geobox(*geotiles.tile_of(la, lo, geotiles.FAR_Z), geotiles.FAR_Z)
 
@@ -711,27 +887,33 @@ class FarGeotiles(unittest.TestCase):
         got = self.bw._far_afl("bldfar", self.tile, self.raw)
         x0, y0, x1, y1 = self.tile.box
         self.assertGreater(len(got), 4)
-        self.assertTrue(all(len(p) == 4 and 1 <= p[3] <= 5 for p in got))
+        self.assertTrue(all(len(p) in (4, 9) and 1 <= p[3] <= len(al.FAR_GROUPS) for p in got))
         self.assertTrue(all(x0 - 0.01 <= p[0] <= x1 + 0.01 and y0 - 0.01 <= p[1] <= y1 + 0.01 for p in got))
         # (a skyline square holds its far tiles' lights, each once: each light in one tile)
         sx, sy = geotiles.parent(self.tile.gx, self.tile.gy, geotiles.FAR_Z, geotiles.SKY_Z)
         sq = geotiles.geobox(sx, sy, geotiles.SKY_Z)
         kids = [geotiles.geobox(a, b, geotiles.FAR_Z) for a, b in geotiles.children(sx, sy, geotiles.SKY_Z, geotiles.FAR_Z)]
-        self.assertEqual(len(self.bw._far_afl("bldsky", sq, self.raw)),
-                         sum(len(self.bw._far_afl("bldfar", k, self.raw)) for k in kids))
+        sky = self.bw._far_afl("bldsky", sq, self.raw)
+        parts = {k.key: self.bw._far_afl("bldfar", k, self.raw) for k in kids}
+        self.assertEqual(len(sky), sum(map(len, parts.values())))
+        by_tile = self.bw._lamps_by_geotile(sq.frame, [], sky)
+        self.assertGreater(len(by_tile), 1)
+        for key, points in parts.items():
+            group = by_tile.get(key, {})
+            self.assertCountEqual([r[10] for r in group.get("signals", [])], [p[7] for p in points if len(p) == 9])
+            self.assertCountEqual([r[3] for r in group.get("rows", [])], [p[3] for p in points if len(p) == 4])
 
     def test_none_far_from_an_airport_and_the_key_changes_only_near_one(self):
         self.assertEqual(self.bw._far_afl("bldfar", self.away, self.raw), [])
-        self.assertEqual(self.bw._far_afl_key(self.away), ())
-        near = self.bw._far_afl_key(self.tile)
-        self.assertEqual(near[0], f"afl={al.FAR_FORMAT}")
-        self.assertIn(self.db.snapshot, near[1])
+        self.assertEqual(self.bw._far_afl_parts(self.away.frame, self.away.box), ())
+        near = self.bw._far_afl_parts(self.tile.frame, self.tile.box)
+        self.assertEqual(near[:3], (f"afl={al.FAR_FORMAT}", self.db.snapshot, 1))
 
     def test_waits_for_the_infrastructure_cells_in_the_lane_asked(self):
         self.have = False
         self.assertIsNone(self.bw._far_afl("bldsky", self.tile, self.raw, "prefetch"))
-        self.assertTrue(self.warmed and all(layer in ("infrastructure", "buildings", "building_parts")
-                                            for need, _k in self.warmed for _c, layer in need))
+        self.assertEqual({layer for need, _k in self.warmed for _c, layer in need},
+                         {"infrastructure", "roads", "buildings", "building_parts"})
         self.assertEqual({k for _n, k in self.warmed}, {"prefetch"})
         self.bw._far_cells_miss.clear()
         self.assertIsNone(self.bw._far_afl("bldfar", self.tile, self.raw))
@@ -744,14 +926,42 @@ class FarGeotiles(unittest.TestCase):
         lamps = [[pts[0][0], pts[0][1], pts[0][2] + 8.0]]
         by = self.bw._lamps_by_geotile(self.tile.frame, lamps, pts)
         self.assertEqual(set(by), {self.tile.key})
-        rows = by[self.tile.key]["rows"]
-        self.assertEqual(len(rows), 1 + len(pts))
+        group = by[self.tile.key]
+        static = [p for p in pts if len(p) == 4]
+        dynamic = [p for p in pts if len(p) == 9]
+        self.assertTrue(static and dynamic)
+        rows = group["rows"]
+        self.assertEqual(len(rows), 1 + len(static))
         self.assertEqual(len(rows[0]), 3, "a street lamp's row as before")
-        self.assertTrue(all(len(r) == 4 for r in rows[1:]) and [r[3] for r in rows[1:]] == [p[3] for p in pts])
+        self.assertTrue(all(len(r) == 4 for r in rows[1:]))
+        self.assertCountEqual([r[3] for r in rows[1:]], [p[3] for p in static])
+        self.assertTrue(all(len(r) == 12 and r[5:8] == [1.0, al.GROUP_H, 0.0] for r in group["signals"]))
+        self.assertCountEqual([(r[0], r[8:]) for r in group["signals"]],
+                              [(al.FAR_GROUPS[p[3] - 1], p[5:]) for p in dynamic])
         self.assertEqual(self.bw._lamps_by_geotile(self.tile.frame, [], []), {})
         alone = self.bw._lamps_by_geotile(self.tile.frame, lamps)[self.tile.key]["rows"]
         self.assertEqual(len(alone), 1)
         self.assertEqual(len(alone[0]), 3, "the lamps alone: as before")
+
+    def test_signal_only_groups_reproject_yaw_into_each_adjacent_road_tile(self):
+        a = self.tile
+        b = geotiles.geobox(a.gx + 1, a.gy, geotiles.FAR_Z)
+        source = geodesy.EnuFrame(45.0, -81.0)
+        c = al.FAR_GROUPS.index(al.GROUPS[al.WHITE]) + 1
+        points = []
+        for i, tile in enumerate((a, b)):
+            xyz = geotiles.geodetic_to_world(source, tile.frame.lat0, tile.frame.lon0, 12.0 + i)
+            points.append([*map(float, xyz), c, 40.0, "edge", ["yellow", "white"], f"edge:{i}", "runway:edge"])
+        by = self.bw._lamps_by_geotile(source, [], points)
+        self.assertEqual(set(by), {a.key, b.key})
+        for i, tile in enumerate((a, b)):
+            group = by[tile.key]
+            self.assertEqual(group["rows"], [])
+            lens, = group["signals"]
+            self.assertEqual(lens[8:], points[i][5:])
+            np.testing.assert_allclose(lens[1:4], (0.0, 0.0, 12.0 + i), atol=0.11)
+            want = tile.frame.rot @ (source.rot.T @ np.r_[facing(points[i][4]), 0.0])
+            np.testing.assert_allclose(facing(lens[4]), want[:2] / np.linalg.norm(want[:2]), atol=0.002)
 
     def test_a_far_tile_with_no_buildings_carries_the_lights(self):
         import buildings
@@ -763,9 +973,11 @@ class FarGeotiles(unittest.TestCase):
         data, shapes, n = build(self.tile)
         self.assertEqual((shapes, n), ({}, 0))
         self.assertNotIn("shape", data)
-        rows = data["lamps"][self.tile.key]["rows"]
-        self.assertGreater(len(rows), 4)
-        self.assertTrue(all(len(r) == 4 for r in rows))
+        group = data["lamps"][self.tile.key]
+        self.assertTrue(group["signals"])
+        self.assertTrue(all(len(r) == 12 for r in group["signals"]))
+        self.assertGreater(len(group["rows"]), 4)
+        self.assertTrue(all(len(r) == 4 for r in group["rows"]))
         data, _shapes, _n = build(self.away)             # (far from any runway: nothing, as before)
         self.assertNotIn("lamps", data)
 
@@ -779,19 +991,42 @@ class FarGeotiles(unittest.TestCase):
 
 
 class CentreLights(unittest.TestCase):
-    """The runway centreline lights (the user, 2026-11-17: "no center runway line"): white, CENTRE_SPACING_M apart along
-    the centreline from threshold to threshold, on the runways with approach lights only."""
+    """Centreline lights run between the thresholds and indicate distance to the physical departure end."""
 
-    def test_a_long_runway_has_a_white_line_down_its_middle(self):
+    def test_a_long_runway_has_a_line_down_its_middle(self):
         lights = al.runway_lights(runway(LONG))
         e, n = en(lights, al.CENTRE)
         self.assertGreater(len(e), LONG / al.CENTRE_SPACING_M - 2)
-        self.assertEqual(len(e), len(en(lights, al.CENTRE, al.WHITE)[0]))
         self.assertLess(float(np.abs(n).max()), 0.5)
         e = np.sort(e)
         self.assertTrue(np.allclose(np.diff(e), al.CENTRE_SPACING_M, atol=0.5))
         self.assertGreaterEqual(float(e[0]), -0.5)
         self.assertLessEqual(float(e[-1]), LONG + 0.5)
+
+    def test_colour_bands_use_the_physical_end_in_both_directions(self):
+        length = runwaygeom.geometry(runway(LONG)).length
+        alternating = (set(), set())
+        for start in (150.0, 180.0):
+            # Leave 4 m between the displaced thresholds and the first and last stations.
+            # The two starts put stations 300 m and 900 m from the low end at opposite index parities.
+            rw = runway(LONG, le_disp_ft=(start - 4.0) / airports.FT, he_disp_ft=(length - 2824.0) / airports.FT)
+            rows = runway_rows(rw)
+            centre = sorted((r for r in rows if (len(r) == 12 and r[8] == "centre") or
+                             (len(r) == 8 and r[0] == al.GROUPS[al.WHITE] and abs(r[2]) < 0.5 and
+                              start - 1.0 < r[1] < 2821.0)), key=lambda r: r[1])
+            stations = np.arange(start, 2821.0, 30.0)
+            np.testing.assert_allclose([r[1] for r in centre], stations, atol=0.05)
+            for i, (r, station) in enumerate(zip(centre, stations)):
+                if len(r) == 12:
+                    self.assertGreater(abs(facing(r[4])[0]), 0.99)
+                for distance, colour in zip((length - station, station), colours_along(r)):
+                    if distance < 300.0:
+                        self.assertEqual(colour, al.RED, (start, station, distance))
+                    elif distance < 900.0:
+                        alternating[i % 2].add(colour)
+                    else:
+                        self.assertEqual(colour, al.WHITE, (start, station, distance))
+        self.assertIn(alternating, (({al.RED}, {al.WHITE}), ({al.WHITE}, {al.RED})))
 
     def test_a_short_runway_has_none(self):
         self.assertEqual(len(en(al.runway_lights(runway(LENGTH)), al.CENTRE)[0]), 0)
@@ -958,98 +1193,93 @@ class LeadOnAndOff(unittest.TestCase):
         self.assertEqual(len(al.taxiway_centre_lights([feats(RUNWAY_LINE(), CROSSING_WAY())], [runway(lighted=0)])), 0)
         got = self.lights(way([(300.0, 100.0), (300.0, 400.0)]))
         self.assertEqual(len(en(got, al.LEAD)[0]), 0, "an end 100 m from the runway is no lead-on")
-        self.assertEqual(len(en(got, al.STOPBAR)[0]), 0)
+        self.assertEqual(len(en(got, al.GUARD)[0]), 0)
 
 
-class StopBarsAndGuardLights(unittest.TestCase):
-    """A red stop bar and the runway guard lights at each runway holding position (where the hold marking is painted)."""
+class GuardLights(unittest.TestCase):
+    """Each marked runway hold on a lit taxiway has two guard housings and no stop bar."""
 
     def setUp(self):
         self.rw = runway()
 
-    def lights(self, *rows, runways=None):
-        return al.taxiway_centre_lights([feats(RUNWAY_LINE(), *rows)], [self.rw] if runways is None else runways)
+    def rows(self, *ways, box=BOX, runways=None):
+        f = feats(RUNWAY_LINE(), *ways)
+        rws = [self.rw] if runways is None else runways
+        return al.tile_rows(FRAME, box, lambda k: f, lambda k: rws, flat_ground, keys=[0], masts=False)
 
-    def test_red_lights_3_m_apart_across_the_taxiway_at_each_hold(self):
-        got = self.lights(CROSSING_WAY())
-        e, n = en(got, al.STOPBAR, al.RED)
-        self.assertEqual(len(e), len(en(got, al.STOPBAR)[0]), "all red")
-        for side in (1.0, -1.0):
-            bar = e[np.abs(n - side * 60.0) < 0.6]
-            self.assertEqual(len(bar), int(np.ceil(15.0 / al.STOPBAR_STEP_M)) + 1)
-            bar = np.sort(bar)
-            self.assertAlmostEqual(float(bar[0]), CROSS_X - 7.5, delta=0.1)
-            self.assertAlmostEqual(float(bar[-1]), CROSS_X + 7.5, delta=0.1)
-            self.assertLessEqual(float(np.diff(bar).max()), al.STOPBAR_STEP_M + 0.01)
-        self.assertEqual(len(e), 12)
+    def test_no_red_stop_bar_at_either_hold(self):
+        rows = self.rows(CROSSING_WAY())
+        self.assertEqual(len(signals(rows, "guard")), 8)
+        self.assertFalse(any(r[0] == al.GROUPS[al.RED] and abs(abs(r[2]) - HOLD) < 1.0 and
+                             abs(r[1] - CROSS_X) < 9.0 for r in rows))
+        self.assertFalse(any(len(r) == 12 and r[8] == "stopbar" for r in rows))
 
-    def test_the_bar_follows_the_width_and_a_mapped_holding_position(self):
-        wide = self.lights(way([(CROSS_X, -300.0), (CROSS_X, 300.0)], tags={"width": "30"}))
-        e, n = en(wide, al.STOPBAR)
-        up = np.sort(e[n > 0])
-        self.assertEqual(len(up), 11)
-        self.assertAlmostEqual(float(up[-1] - up[0]), 30.0, delta=0.1)
-        moved = self.lights(CROSSING_WAY(), point(CROSS_X, 85.0))
-        _, n = en(moved, al.STOPBAR)
-        self.assertAlmostEqual(float(n.max()), 85.0, delta=0.6, msg="a mapped holding position is where the bar stands")
-        self.assertAlmostEqual(float(n.min()), -HOLD, delta=0.6, msg="the other side's is the default")
-        self.assertEqual(len(n), 12)
+    def test_housings_follow_the_width_and_a_mapped_hold(self):
+        wide = signals(self.rows(CROSSING_WAY(tags={"width": "30"})), "guard")
+        east = sorted(r[1] - CROSS_X for r in wide if r[2] > 0.0)
+        out = 15.0 + al.GUARD_OUT_M
+        np.testing.assert_allclose(east, [-out - 0.75, -out + 0.75, out - 0.75, out + 0.75], atol=0.1)
+        moved = signals(self.rows(CROSSING_WAY(), point(CROSS_X, 85.0)), "guard")
+        self.assertEqual(len(moved), 8)
+        np.testing.assert_allclose(sorted(r[2] for r in moved), [-HOLD] * 4 + [85.0] * 4, atol=0.2)
+        original = signals(self.rows(CROSSING_WAY()), "guard")
+        self.assertEqual({r[11] for r in moved if r[2] < 0.0}, {r[11] for r in original if r[2] < 0.0})
+        self.assertTrue({r[11] for r in moved if r[2] > 0.0}.isdisjoint(r[11] for r in original if r[2] > 0.0))
 
-    def test_a_yellow_pair_each_side_outside_the_edge_at_the_hold(self):
-        got = self.lights(CROSSING_WAY())
-        e, n = en(got, al.GUARD, al.YELLOW)
-        self.assertEqual(len(e), len(en(got, al.GUARD)[0]), "all yellow")
-        self.assertEqual(len(e), 8, "four at each of the two holds")
-        out = 7.5 + al.GUARD_OUT_M
-        for side in (1.0, -1.0):
-            at = side * 60.0
-            for sx in (-1.0, 1.0):
-                pair = np.sort(n[(np.abs(n - at) < 2.0) & (np.abs(e - (CROSS_X + sx * out)) < 0.2)])
-                self.assertEqual(len(pair), 2, (side, sx))
-                self.assertAlmostEqual(float(pair[1] - pair[0]), al.GUARD_PAIR_M, delta=0.05)
-                self.assertAlmostEqual(float((pair[0] + pair[1]) / 2.0), at, delta=0.5)
+    def test_each_guard_housing_has_a_lateral_yellow_pair_facing_away_from_the_runway(self):
+        rows = signals(self.rows(CROSSING_WAY()), "guard")
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(len({r[10] for r in rows}), 8)
+        self.assertEqual(len({r[11] for r in rows}), 2)
+        out = half(False) + al.GUARD_OUT_M
+        for hold_side in (-1, 1):
+            hold = [r for r in rows if hold_side * r[2] > 0.0]
+            self.assertEqual(len({r[11] for r in hold}), 1)
+            for housing_side in (-1, 1):
+                pair = sorted((r for r in hold if housing_side * (r[1] - CROSS_X) > 0.0), key=lambda r: r[1])
+                self.assertEqual(len(pair), 2)
+                self.assertEqual({r[9] for r in pair}, {0, 1})
+                x = CROSS_X + housing_side * out
+                np.testing.assert_allclose([r[1] for r in pair], [x - 0.75, x + 0.75], atol=0.1)
+                np.testing.assert_allclose([r[2] for r in pair], hold_side * HOLD, atol=0.2)
+                for r in pair:
+                    self.assertEqual(r[0], al.GROUPS[al.YELLOW])
+                    np.testing.assert_allclose(facing(r[4]), (0.0, hold_side), atol=0.005)
 
     def test_guard_lights_stand_higher_than_the_others(self):
-        ground = lambda lat, lon: np.full(np.shape(lat), 12.0)
-        f = feats(RUNWAY_LINE(), CROSSING_WAY())
-        rows = al.tile_rows(FRAME, (-300.0, -400.0, 1800.0, 400.0), lambda k: f, lambda k: [self.rw], ground, keys=[0])
-        yellow = [r for r in rows if r[0] == al.GROUPS[al.YELLOW] and abs(abs(r[1] - CROSS_X) - 10.5) < 0.3 and abs(abs(r[2]) - 60.0) < 2.0]
-        self.assertEqual(len(yellow), 8)
-        self.assertTrue(all(abs(r[3] - (12.0 + al.LIFT_M + al.GUARD_LIFT_M)) < 0.6 for r in yellow))
-        red = [r for r in rows if r[0] == al.GROUPS[al.RED] and abs(abs(r[2]) - 60.0) < 0.6 and abs(r[1] - CROSS_X) < 8.0]
-        self.assertEqual(len(red), 12)
-        self.assertTrue(all(abs(r[3] - (12.0 + al.LIFT_M)) < 0.6 for r in red))
+        rows = signals(self.rows(CROSSING_WAY()), "guard")
+        self.assertEqual(len(rows), 8)
+        for r in rows:
+            self.assertAlmostEqual(r[3] - ground_z(r), al.LIFT_M + al.GUARD_LIFT_M, delta=0.02)
 
-    def test_each_light_in_one_tile(self):
-        ground = lambda lat, lon: np.full(np.shape(lat), 12.0)
-        f = feats(RUNWAY_LINE(), CROSSING_WAY(), way(PARALLEL))
+    def test_each_guard_lens_is_in_one_tile(self):
+        ways = CROSSING_WAY(), way(PARALLEL)
+        whole = signals(self.rows(*ways), "guard")
+        x0, y0, x1, y1 = BOX
+        split = CROSS_X + half(False) + al.GUARD_OUT_M
+        a = signals(self.rows(*ways, box=(x0, y0, split, y1)), "guard")
+        b = signals(self.rows(*ways, box=(split, y0, x1, y1)), "guard")
+        self.assertEqual((len(a), len(b)), (6, 2))
+        self.assertEqual(sorted(a + b, key=lambda r: r[10]), sorted(whole, key=lambda r: r[10]))
 
-        def rows(box, **kw):
-            return al.tile_rows(FRAME, box, lambda k: f, lambda k: [self.rw], ground, keys=[0], **kw)
-        whole = rows((-300.0, -400.0, 1900.0, 400.0))
-        a, b = rows((-300.0, -400.0, CROSS_X + 3.3, 400.0)), rows((CROSS_X + 3.3, -400.0, 1900.0, 400.0))
-        self.assertEqual(len(a) + len(b), len(whole), "a stop bar cut by the tiles' edge: each light once")
-        self.assertEqual(sorted(map(tuple, a + b)), sorted(map(tuple, whole)))
-        self.assertGreater(len(whole), 100)
-
-    def test_only_where_a_runway_is_met_and_the_airport_is_lit(self):
-        self.assertEqual(len(self.lights(way(PARALLEL))), len(self.lights(way(PARALLEL))))
-        self.assertEqual(len(en(self.lights(way(PARALLEL)), al.STOPBAR)[0]), 0, "a parallel taxiway meets no runway")
-        self.assertEqual(len(self.lights(CROSSING_WAY(), runways=[runway(lighted=0)])), 0)
-        self.assertEqual(len(en(self.lights(CROSSING_WAY(cls="taxilane")), al.STOPBAR)[0]), 0)
-        self.assertEqual(len(en(self.lights(CROSSING_WAY(tags={"lit": "no"})), al.STOPBAR)[0]), 0)
-        self.assertEqual(len(en(self.lights(CROSSING_WAY(surface="gravel")), al.STOPBAR)[0]), 0)
+    def test_only_where_a_lit_taxiway_meets_a_lit_runway(self):
+        parallel = way(PARALLEL)
+        self.assertEqual(signals(self.rows(parallel), "guard"), [])
+        self.assertEqual(signals(self.rows(CROSSING_WAY(), runways=[runway(lighted=0)]), "guard"), [])
+        for kw in (dict(cls="taxilane"), dict(tags={"lit": "no"}), dict(surface="gravel")):
+            self.assertEqual(signals(self.rows(CROSSING_WAY(**kw), parallel), "guard"), [], kw)
 
     def test_the_holds_are_the_markings_holds(self):
-        # the sites of the Scene are where taxiwaymarks paints its hold marking: the bar stands on the first dashed line
         import taxiwaymarks as tm
         f = feats(RUNWAY_LINE(), CROSSING_WAY())
         marks = [m for m in tm.strokes([f]) if m[5] == "hold_dashed"]
-        e, n, _ = FRAME.geodetic_to_enu(np.array([m[0] for m in marks]), np.array([m[1] for m in marks]), 0.0)
-        got = al.taxiway_centre_lights([f], [self.rw])
-        _, ny = en(got, al.STOPBAR)
-        for side in (1.0, -1.0):
-            self.assertAlmostEqual(float(np.min(np.abs(np.asarray(n)[np.sign(n) == side]))), float(np.abs(ny[np.sign(ny) == side]).min()), delta=0.2)
+        _, north, _ = FRAME.geodetic_to_enu(np.array([m[0] for m in marks]), np.array([m[1] for m in marks]), 0.0)
+        rows = signals(self.rows(CROSSING_WAY()), "guard")
+        for side in (-1, 1):
+            mark = min(side * n for n in north if side * n > 0.0)
+            guard = [side * r[2] for r in rows if side * r[2] > 0.0]
+            self.assertEqual(len(guard), 4)
+            np.testing.assert_allclose(guard, mark, atol=0.2)
 
 
 class TouchdownZoneLights(unittest.TestCase):
@@ -1133,21 +1363,22 @@ class ThresholdWingBars(unittest.TestCase):
 
     def test_not_on_an_edge_light_and_in_the_far_tiles_whole(self):
         lights = al.runway_lights(runway())
-        e, n = en(lights)
-        key = np.round(np.c_[e, n] * 2.0).astype(np.int64)
-        self.assertEqual(len(np.unique(key, axis=0)), len(e), "no two lights within half a metre (tile_rows keeps one)")
+        edge = set(zip(*np.round(np.asarray(en(lights, al.EDGE)) * 2.0)))
+        wing = set(zip(*np.round(np.asarray(en(lights, al.WING)) * 2.0)))
+        self.assertTrue(wing.isdisjoint(edge))
+        self.assertEqual(len(wing), 2 * 2 * al.WING_N)
         self.assertEqual(len(en(al.runway_lights(runway(), far=True), al.WING)[0]), 2 * 2 * al.WING_N)
 
 
 class ApproachSideRowsAndFar(unittest.TestCase):
     """The approach barrettes: the clearing takes whole barrettes; the red side rows stand where the white do not."""
 
-    def test_no_two_lights_within_half_a_metre_on_a_cat_runway(self):
+    def test_no_two_lights_share_the_same_site_and_height_on_a_cat_runway(self):
         for far in (False, True):
-            lights = al.runway_lights(runway(LONG), far=far)
-            e, n = en(lights)
-            key = np.round(np.c_[e, n] * 2.0).astype(np.int64)
-            self.assertEqual(len(np.unique(key, axis=0)), len(e), far)
+            rows = runway_rows(runway(LONG), far=far)
+            points = np.array([r[1:4] for r in rows])
+            key = np.round(points * 2.0).astype(np.int64)
+            self.assertEqual(len(np.unique(key, axis=0)), len(rows), far)
 
     def test_a_far_runway_has_fewer_lights_but_the_same_rows(self):
         full, far = al.runway_lights(runway(LONG)), al.runway_lights(runway(LONG), far=True)

@@ -61,6 +61,7 @@ NATIVE = 269                # earthfast's blockstore kernels
 HEIGHTS_LEVEL = 1           # zstd: 4.90 bytes a sample at 1, 4.85 at 3 (the low mantissa is noise), half the time
 BLOCK_LEVEL = 3
 PAD_MARGIN_M = 250.0        # m round a chunk / block whose pads are in its key (a yard's levelling blends out within it)
+_AIRPORT_SETTING = 5         # settings() slot, stored as snapshot only in the latest place key
 LOW_WATER = 0.9
 KEEP_S = 600.0              # files used this recently are never pruned
 LATEST_EXT = ".latest.json"  # a block place's note of the last block kept there (Build.stale_hit)
@@ -199,9 +200,8 @@ def settings(grading, md, widths, surface, sea, airports, lids):
     """The settings that change a block, as the key holds them (the caller's state: blockworker._State or earthd.Server)."""
     import grading as gradingmod
     import roads as roadsmod
-    db = getattr(airports, "db", None)
     return (bool(grading), md is not None, widths is not None, surface is not None, sea is not None,
-            None if airports is None else str(getattr(db, "snapshot", "?")), lids is not None,
+            None if airports is None else airports.cache_key(), lids is not None,
             repr(getattr(roadsmod, "ROADS_IN_GROUND", None)), float(gradingmod.ROAD_LIFT),
             None if surface is None else (bool(getattr(surface, "gas_pads", False)),
                                           bool(getattr(surface, "bus_pads", False)),
@@ -210,9 +210,9 @@ def settings(grading, md, widths, surface, sea, airports, lids):
 
 def ground_rules(grading, md, widths, surface, sea, airports, lids):
     """The GROUND RULES fingerprint: every server setting that changes the ground or the road geometry built on it
-    (--grading, the map data, --road-widths, --surface, --sea, --airports and its snapshot, the tunnel lids, roads in
-    the ground, the road lift): settings() without the surface's pad switches, which come on with a session's first
-    pads. ONE fingerprint for everything that stands on that ground: the terrain blocks' keys (settings), the road
+    (--grading, the map data, --road-widths, --surface, --sea, the airport snapshot and runway level revision, the
+    tunnel lids, roads in the ground, the road lift): settings() without the surface's pad switches, which come on
+    with a session's first pads. ONE fingerprint for everything that stands on that ground: the terrain blocks' keys (settings), the road
     geotiles' content and skins, the trees, the sign tiles, the block photos (blockworker._ground_rules, earthd
     Server.ground_rules). None of these is a BNE_* switch, so the revisit code key does not hold them: a skin kept
     with --grading on was a hit with it off, on terrain that had changed (review of 2026-11-13)."""
@@ -317,15 +317,31 @@ class _AltDisk:
 class Build:
     """One graded block's cache handle: begin() makes it before the block is built."""
 
-    def __init__(self, cache_dir, frame, hm_zoom, cx, cy, size, q, setting, md, surface, chunks):
+    def __init__(self, cache_dir, frame, hm_zoom, cx, cy, size, q, setting, md, surface, chunks, *, airports=None):
         self.cache_dir, self.dir = cache_dir, folder(cache_dir)
         self.frame, self.hm_zoom, self.cx, self.cy, self.size, self.q = frame, hm_zoom, cx, cy, size, q
         self.setting, self.md, self.surface, self.chunks = setting, md, surface, chunks
         self.cells = heightmap.block_chunks(cx, cy, size)
         self.scope = revisit.begin()        # (this block's own faults: revisit.scope; ended by finish)
+        self.airport_level = self._level_revision(airports) if airports is not None else None
         self.base, self.pads = self._keys()
         self.disk = ChunkDisk(self)
         self.hit_info = None
+
+    def _level_revision(self, airports):
+        # The chunk boundary is one grid spacing beyond the north and east samples.
+        # Include that edge and allow one grid spacing for curvature between boundary points.
+        half = heightmap.half_extent(self.size) + heightmap.SQUARE
+        offsets = np.array([-half, 0.0, half])
+        lat, lon, _ = self.frame.enu_to_geodetic(self.cx + offsets, self.cy + offsets[:, None], 0.0)
+        if np.ptp(lon) > 180.0:
+            # Query both sides separately, not a box covering almost the whole world.
+            lat = (float(np.min(lat)), float(np.max(lat)))
+            intersects = (airports.intersects_level(lat, (float(lon[lon > 0].min()), 180.0))
+                          or airports.intersects_level(lat, (-180.0, float(lon[lon < 0].max()))))
+        else:
+            intersects = airports.intersects_level(lat, lon)
+        return airports.cache_key()[1] if intersects else None
 
     def _keys(self):
         """(base key, (chunk pad digests, block pad digest)); sets chunk_keys and block_key."""
@@ -402,8 +418,15 @@ class Build:
         # made before; a block of other map data is still the place's last version, and the road tiles, keyed by the
         # versions, then miss and end the stale mode)
         parts = {n: v for n, v in self.parts.items() if n not in ("code", "plans", "versions")}
-        # (the surface's pad switches come on with a session's first pads, as the pads do: not the place's either)
-        parts["settings"] = tuple(self.setting)[:9] if isinstance(self.setting, tuple) else self.setting
+        # The place key predates the runway level revision. Keep the snapshot only so unrelated blocks can still
+        # find old notes. Session pad switches are not part of the place key either.
+        setting = self.setting
+        if isinstance(setting, tuple):
+            setting = setting[:9]
+            i = _AIRPORT_SETTING
+            if len(setting) > i and isinstance(setting[i], tuple):
+                setting = setting[:i] + (setting[i][0],) + setting[i + 1:]
+        parts["settings"] = setting
         h = _h("bnge-block-latest", *sorted(parts.items()), repr(float(self.cx)), repr(float(self.cy)), int(self.size),
                repr(float(self.q))).hex()
         if os.environ.get("BNGE_BLOCK_NOTE_LOG"):       # (debugging: what a place's note is keyed by)
@@ -415,6 +438,8 @@ class Build:
         ks = [k for _, _, k in self.cells]
         rec = {"code": self.parts["code"], "plans": self.parts["plans"], "block": self.block_key.hex(),
                "chunks": [self.chunk_keys[k].hex() for k in ks]}
+        if self.airport_level is not None:
+            rec["airportLevel"] = self.airport_level
         path = self._latest_path()
         tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
         try:
@@ -426,10 +451,14 @@ class Build:
             pass
 
     def latest(self):
-        """The place's note ({"code", "plans", "block", "chunks"}), or None."""
+        """The place's last compatible note, or None."""
         try:
             with open(self._latest_path(), encoding="utf-8") as f:
                 rec = json.load(f)
+            if self.airport_level is not None:
+                level = rec["airportLevel"]
+                if type(level) is not int or level != self.airport_level:
+                    return None
             ks = [k for _, _, k in self.cells]
             if not (isinstance(rec["code"], str) and isinstance(rec["plans"], str) and len(rec["chunks"]) == len(ks)):
                 return None
@@ -444,9 +473,11 @@ class Build:
         return rec is not None and rec["code"] == self.parts["code"] and rec["plans"] == self.parts["plans"]
 
     def stale_hit(self, gen, with_surface=True):
-        """(idx, holes, meta, heights) of the last block kept at this place when it is generation gen's, or None: none
-        kept, another generation's, its entry or one of its chunks gone, or this code cannot read that generation's
-        blocks. Nothing goes into the anchor's chunk memory."""
+        """(idx, holes, meta, heights) of the last compatible block kept at this place when it is generation gen's.
+
+        Return None if the note, block or any chunk is missing, or if this code cannot read the generation.
+        Nothing goes into the anchor's chunk memory.
+        """
         if not revisit.readable(gen, "block"):
             return None
         rec = self.latest()
@@ -563,14 +594,16 @@ def _plans_format():
     return plancache.plans_format()
 
 
-def begin(cache_dir, frame, hm_zoom, cx, cy, size, q, setting, md, surface, chunks):
-    """A Build for a graded block (cx, cy) of the anchor frame, or None (the cache off, the block off the chunk grid, no
-    native kernels, its keys not to be had)."""
+def begin(cache_dir, frame, hm_zoom, cx, cy, size, q, setting, md, surface, chunks, *, airports=None):
+    """A Build for a graded block on the chunk grid, or None if caching is unavailable.
+
+    Pass the enabled airport grader to guard stale replay at protected runways.
+    """
     if not _on() or cache_dir is None or chunks is None or heightmap.block_chunks(cx, cy, size) is None:
         return None
     try:
         fast.require(NATIVE, "terrain block cache")
-        return Build(cache_dir, frame, hm_zoom, cx, cy, size, q, setting, md, surface, chunks)
+        return Build(cache_dir, frame, hm_zoom, cx, cy, size, q, setting, md, surface, chunks, airports=airports)
     except Exception as e:
         log.debug("block cache: block (%s, %s) uncached: %s: %s", cx, cy, type(e).__name__, e)
         return None

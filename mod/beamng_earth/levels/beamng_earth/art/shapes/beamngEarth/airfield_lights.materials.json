@@ -223,6 +223,246 @@
     ],
     "castShadows": false
   },
+  "bne_aflsig_white0": {
+    "name": "bne_aflsig_white0",
+    "mapTo": "bne_aflsig_white0",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "a3512326-dba7-50a2-9a6f-d965ca579c1a",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.95,
+          0.85,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.95,
+          0.85
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 142800.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_white1": {
+    "name": "bne_aflsig_white1",
+    "mapTo": "bne_aflsig_white1",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "d702913f-9437-5f85-bd2b-354f44e20e35",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.95,
+          0.85,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.95,
+          0.85
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 55790.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_white2": {
+    "name": "bne_aflsig_white2",
+    "mapTo": "bne_aflsig_white2",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "8d2f6ca6-7f33-5c18-b7a5-65d1fc2cc2d2",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.95,
+          0.85,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.95,
+          0.85
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 21140.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_white3": {
+    "name": "bne_aflsig_white3",
+    "mapTo": "bne_aflsig_white3",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "db108eb2-824a-5e97-9496-93fe82542fd6",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.95,
+          0.85,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.95,
+          0.85
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 8120.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_white4": {
+    "name": "bne_aflsig_white4",
+    "mapTo": "bne_aflsig_white4",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "4d69f7b1-237a-5b25-833b-2044cec9752c",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.95,
+          0.85,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.95,
+          0.85
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 3178.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_white5": {
+    "name": "bne_aflsig_white5",
+    "mapTo": "bne_aflsig_white5",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "4119f4e8-76ae-5e72-bac3-e03f260d9bb3",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.95,
+          0.85,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.95,
+          0.85
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 1183.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_white6": {
+    "name": "bne_aflsig_white6",
+    "mapTo": "bne_aflsig_white6",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "eb2a628a-4f0f-50bb-8663-14a2c1d293e7",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.95,
+          0.85,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.95,
+          0.85
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 466.19999999999993
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_white7": {
+    "name": "bne_aflsig_white7",
+    "mapTo": "bne_aflsig_white7",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "f5a29630-35b5-523b-b337-d39d2c061965",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.95,
+          0.85,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.95,
+          0.85
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 182.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
   "bne_afl_green0": {
     "name": "bne_afl_green0",
     "mapTo": "bne_afl_green0",
@@ -447,6 +687,246 @@
     ],
     "castShadows": false
   },
+  "bne_aflsig_green0": {
+    "name": "bne_aflsig_green0",
+    "mapTo": "bne_aflsig_green0",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "92cdc817-b179-53d2-b581-1b5be8754cae",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.2,
+          1.0,
+          0.35,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          0.2,
+          1.0,
+          0.35
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 142800.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_green1": {
+    "name": "bne_aflsig_green1",
+    "mapTo": "bne_aflsig_green1",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e39e2c51-e032-59a6-b297-591e2de006d1",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.2,
+          1.0,
+          0.35,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          0.2,
+          1.0,
+          0.35
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 55790.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_green2": {
+    "name": "bne_aflsig_green2",
+    "mapTo": "bne_aflsig_green2",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "a5618f2d-3429-59ca-9354-2443e460f076",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.2,
+          1.0,
+          0.35,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          0.2,
+          1.0,
+          0.35
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 21140.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_green3": {
+    "name": "bne_aflsig_green3",
+    "mapTo": "bne_aflsig_green3",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "01a85c4f-a822-52af-a261-d37e6e2b9fe1",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.2,
+          1.0,
+          0.35,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          0.2,
+          1.0,
+          0.35
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 8120.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_green4": {
+    "name": "bne_aflsig_green4",
+    "mapTo": "bne_aflsig_green4",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "6f338846-2e96-5da6-90c8-c323a995ba31",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.2,
+          1.0,
+          0.35,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          0.2,
+          1.0,
+          0.35
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 3178.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_green5": {
+    "name": "bne_aflsig_green5",
+    "mapTo": "bne_aflsig_green5",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "c1a0ec00-ca19-55ea-bdee-0b1169ae424d",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.2,
+          1.0,
+          0.35,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          0.2,
+          1.0,
+          0.35
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 1183.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_green6": {
+    "name": "bne_aflsig_green6",
+    "mapTo": "bne_aflsig_green6",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "aa59595e-9815-5aad-87a5-c2405ae5d865",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.2,
+          1.0,
+          0.35,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          0.2,
+          1.0,
+          0.35
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 466.19999999999993
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_green7": {
+    "name": "bne_aflsig_green7",
+    "mapTo": "bne_aflsig_green7",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "d0ccdb64-c471-596f-946c-255afd7e0197",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.2,
+          1.0,
+          0.35,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          0.2,
+          1.0,
+          0.35
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 182.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
   "bne_afl_red0": {
     "name": "bne_afl_red0",
     "mapTo": "bne_afl_red0",
@@ -664,6 +1144,246 @@
           0,
           0
         ]
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_red0": {
+    "name": "bne_aflsig_red0",
+    "mapTo": "bne_aflsig_red0",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "a45a175a-8854-5657-b1d1-e43dbfc34b08",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.12,
+          0.08,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.12,
+          0.08
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 142800.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_red1": {
+    "name": "bne_aflsig_red1",
+    "mapTo": "bne_aflsig_red1",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "f3fa4f1f-a7dd-5de5-9c5e-791e5b685c93",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.12,
+          0.08,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.12,
+          0.08
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 55790.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_red2": {
+    "name": "bne_aflsig_red2",
+    "mapTo": "bne_aflsig_red2",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "5f0928fb-b275-5ab0-82d3-6afff0823fea",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.12,
+          0.08,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.12,
+          0.08
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 21140.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_red3": {
+    "name": "bne_aflsig_red3",
+    "mapTo": "bne_aflsig_red3",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "637a00fe-2be8-5346-a642-84fbd779be00",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.12,
+          0.08,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.12,
+          0.08
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 8120.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_red4": {
+    "name": "bne_aflsig_red4",
+    "mapTo": "bne_aflsig_red4",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "721b4ded-ce6c-521a-b994-c275e309fa3c",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.12,
+          0.08,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.12,
+          0.08
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 3178.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_red5": {
+    "name": "bne_aflsig_red5",
+    "mapTo": "bne_aflsig_red5",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "c16af144-92a2-5ddd-8ca9-21040ebd5b51",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.12,
+          0.08,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.12,
+          0.08
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 1183.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_red6": {
+    "name": "bne_aflsig_red6",
+    "mapTo": "bne_aflsig_red6",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "2ff79e8b-3c79-5525-8207-dccc06096f67",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.12,
+          0.08,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.12,
+          0.08
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 466.19999999999993
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_red7": {
+    "name": "bne_aflsig_red7",
+    "mapTo": "bne_aflsig_red7",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "914da722-05bd-509d-aaee-160ce8119509",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.12,
+          0.08,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.12,
+          0.08
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 182.0
       },
       {},
       {},
@@ -1112,6 +1832,246 @@
           0,
           0
         ]
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_yellow0": {
+    "name": "bne_aflsig_yellow0",
+    "mapTo": "bne_aflsig_yellow0",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "8b707aae-4d00-5eb3-944c-38df41771c3e",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.75,
+          0.15,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.75,
+          0.15
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 142800.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_yellow1": {
+    "name": "bne_aflsig_yellow1",
+    "mapTo": "bne_aflsig_yellow1",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e99a8ae8-2c58-5f58-be2a-301066376920",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.75,
+          0.15,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.75,
+          0.15
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 55790.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_yellow2": {
+    "name": "bne_aflsig_yellow2",
+    "mapTo": "bne_aflsig_yellow2",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "2e76f9e1-3d97-5fe1-8f88-9bf75763970e",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.75,
+          0.15,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.75,
+          0.15
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 21140.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_yellow3": {
+    "name": "bne_aflsig_yellow3",
+    "mapTo": "bne_aflsig_yellow3",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "9f25c8cb-077e-5901-85bc-5840e2f67966",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.75,
+          0.15,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.75,
+          0.15
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 8120.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_yellow4": {
+    "name": "bne_aflsig_yellow4",
+    "mapTo": "bne_aflsig_yellow4",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "d4d976a5-d20e-5ce3-97ce-9d5ecd00a294",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.75,
+          0.15,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.75,
+          0.15
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 3178.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_yellow5": {
+    "name": "bne_aflsig_yellow5",
+    "mapTo": "bne_aflsig_yellow5",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "ffa7d053-5d98-5f40-8f20-2c5e52f6df2a",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.75,
+          0.15,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.75,
+          0.15
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 1183.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_yellow6": {
+    "name": "bne_aflsig_yellow6",
+    "mapTo": "bne_aflsig_yellow6",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "f90bac73-64f7-56ef-9c74-2194f7e73643",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.75,
+          0.15,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.75,
+          0.15
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 466.19999999999993
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false
+  },
+  "bne_aflsig_yellow7": {
+    "name": "bne_aflsig_yellow7",
+    "mapTo": "bne_aflsig_yellow7",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "a9768bb2-fa0b-561d-aba7-12ccffc9e382",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          0.75,
+          0.15,
+          1.0
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "emissiveFactor": [
+          1.0,
+          0.75,
+          0.15
+        ],
+        "emissive": true,
+        "emissiveIntensityNits": 182.0
       },
       {},
       {},

@@ -15,13 +15,17 @@ import blockworker  # noqa: E402
 import geotiles  # noqa: E402
 import roads  # noqa: E402
 
+def _airports(snapshot="oa-1", revision=1):
+    return types.SimpleNamespace(cache_key=lambda: (snapshot, revision))
+
+
 BASE = dict(md=None, grading=True, widths=object(), surface=None, sea=object(), airports=None, lids=object(),
             cache_dir=None)
 # one setting changed at a time: what the server's command line turns on or off
 CHANGES = {"--grading off": dict(grading=False), "--road-widths off": dict(widths=None),
            "--surface on": dict(surface=types.SimpleNamespace(gas_pads=False, bus_pads=False, extra_pads=None)),
            "--sea off": dict(sea=None),
-           "--airports on": dict(airports=types.SimpleNamespace(db=types.SimpleNamespace(snapshot="oa-1"))),
+           "--airports on": dict(airports=_airports()),
            "tunnel lids off": dict(lids=None)}
 
 
@@ -53,13 +57,16 @@ class GroundRulesTest(unittest.TestCase):
             self.assertNotIn(got[3], seen, f"{name}: its own fingerprint")
             seen.add(got[3])
 
-    def test_roads_in_the_ground_and_the_airports_snapshot(self):
+    def test_roads_in_the_ground_and_the_airport_cache_key(self):
         base = _keys()
         with mock.patch.object(roads, "ROADS_IN_GROUND", not roads.ROADS_IN_GROUND):
             self.assertNotEqual(_keys()[0], base[0])
-        a = _keys(airports=types.SimpleNamespace(db=types.SimpleNamespace(snapshot="oa-1")))
-        b = _keys(airports=types.SimpleNamespace(db=types.SimpleNamespace(snapshot="oa-2")))
-        self.assertNotEqual(a[0], b[0], "another OurAirports snapshot: other runway grading")
+        a = _keys(airports=_airports())
+        snapshot_changed = _keys(airports=_airports(snapshot="oa-2"))
+        revision_changed = _keys(airports=_airports(revision=2))
+        for index in range(len(a)):
+            self.assertNotEqual(a[index], snapshot_changed[index], "another OurAirports snapshot")
+            self.assertNotEqual(a[index], revision_changed[index], "another runway level revision")
 
     def test_the_pad_switches_are_not_ground_rules(self):
         # (they come on with a session's first pads: the blocks' own keys hold the pads themselves)

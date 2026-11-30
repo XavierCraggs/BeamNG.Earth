@@ -912,7 +912,7 @@ def stale_probe(aid, lat, lon, hm_zoom, q, cx, cy, size, gens, fuel_pads=None):
         bc = blockcache.begin(_s.cache_dir, geodesy.EnuFrame(lat, lon), hm_zoom, cx, cy, size, q,
                               blockcache.settings(g is not None, getattr(_s, "md", None), _s.widths, _s.surface,
                                                   getattr(_s, "sea", None), _s.airports, getattr(_s, "lids", None)),
-                              getattr(_s, "md", None), _s.surface, heightmap.ChunkCache())
+                              getattr(_s, "md", None), _s.surface, heightmap.ChunkCache(), airports=_s.airports)
         if bc is None:
             return None
         ws = _s.surface is not None
@@ -953,7 +953,7 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
         bc = blockcache.begin(_s.cache_dir, frame, hm_zoom, cx, cy, size, q,
                               blockcache.settings(g is not None, getattr(_s, "md", None), _s.widths, _s.surface,
                                                   getattr(_s, "sea", None), _s.airports, getattr(_s, "lids", None)),
-                              getattr(_s, "md", None), _s.surface, chunks)
+                              getattr(_s, "md", None), _s.surface, chunks, airports=_s.airports)
         got = bc.hit(out_dir, name, ter_name, tuple(ground_at), _s.surface is not None) if bc is not None else None
         if bc is None:
             import revisit
@@ -1003,10 +1003,15 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
             part_s["arch"] = part_s.get("arch", 0.0) + time.perf_counter() - t1
             return z
     l0_st = {}                  # (a provisional block's L0 roads: its painted roads' corridors flattened, l0roads.py)
+    post = l0roads.post_for(frame, _s.surface, cx, cy, size, l0_st) if provisional else None
+    if _s.airports is not None:
+        if provisional:
+            post = _s.airports.protect_block_post(frame, post)
+        else:
+            gen = _s.airports.protect_sampler(gen)
     def heights():
         info = heightmap.generate(frame, gen, os.path.join(out_dir, name), cx, cy, q=q, size=size, keep=keep,
-                                  chunks=chunks, ground_at=tuple(ground_at),
-                                  post=l0roads.post_for(frame, _s.surface, cx, cy, size, l0_st) if provisional else None,
+                                  chunks=chunks, ground_at=tuple(ground_at), post=post,
                                   disk=bc.disk if bc is not None else None)
         stages = {"heights": time.perf_counter() - t0, "grading": grade_s[0], **part_s, "anchor": anchor_s, "plan": plan_s,
                   "newShare": float(keep.get("new_share", 1.0)), **l0_st}
@@ -1394,6 +1399,8 @@ def terrain_patch(aid, lat, lon, zoom, box, path):
     def elev(la, lo):
         z = ground(frame, la, lo, _s.dem.sample(la, lo, zoom), g)
         return g.apply(la, lo, z, gradingmod.ROAD_LIFT) if g is not None else z
+    if _s.airports is not None:
+        elev = _s.airports.protect_sampler(elev)
     return terrainpatch.build(frame, elev, box, path)
 
 
@@ -1503,6 +1510,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
     if de_junctions:
         import designs
         de = designs.cache_parts(True, geodesy.EnuFrame(lat, lon), designs.tile_reach(roadsmod_tile_bbox(tx, ty)))
+    afl = _far_afl_parts(geodesy.EnuFrame(lat, lon), roadsmod_tile_bbox(tx, ty))
     k = revisit.key("roads", *revisit.frame_parts(lat, lon), zoom, tx, ty, bool(sidewalks), float(lift),
                     bool(buildings), bool(left_hand), bool(mph), None if q is None else float(q), bool(gas_stations),
                     _md_versions(bool(buildings)), float(buried), lamp_region, country, *cliff_settings.cache_parts,
@@ -1510,6 +1518,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     *_radar_key(), bool(towns_on), roadwear.wear_key(wear, lat), bool(roadsmod.ROADS_IN_GROUND),
                     *_surf_tags(geodesy.EnuFrame(lat, lon), *roadsmod_tile_bbox(tx, ty)),
                     _nyc_key(geodesy.EnuFrame(lat, lon), roadsmod_tile_bbox(tx, ty)) if buildings else None,
+                    *afl,
                     bool(de_junctions), *de)     # (the German junction parts last)
     wh = _where_enu(lat, lon, *roadsmod_tile_bbox(tx, ty),
                     sidewalks=bool(sidewalks), lift=float(lift), buildings=bool(buildings),
@@ -1525,7 +1534,7 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                                                                        for la, lo in rs]] for sid, rs in res[2]]},
                          lambda path, extra: (path, int(extra.get("n", 0)),
                                               [(sid, [(np.asarray(la), np.asarray(lo)) for la, lo in rs])
-                                               for sid, rs in extra.get("pads", [])]), wh)
+                                               for sid, rs in extra.get("pads", [])]), wh, airport_extent=bool(afl))
 
 
 def _md_versions(buildings=False):
@@ -1598,14 +1607,15 @@ def _where_enu(lat, lon, x0, y0, x1, y1, **settings):
         return None
 
 
-def _revisit_tile(kind, k, aid, tx, ty, out_dir, vfs_dir, name, build, extra_of, result_of, where=None, files_of=None):
+def _revisit_tile(kind, k, aid, tx, ty, out_dir, vfs_dir, name, build, extra_of, result_of, where=None,
+                  files_of=None, *, airport_extent=False):
     """A tile written to out_dir as name (a JSON pointing to its shapes in vfs_dir) from the revisit cache (key k), or
     built (build() -> its result) and kept there when complete (its revisit.scope clean). extra_of(result): JSON data
     kept with it; result_of(vfs path of name, that data): the result again on a hit. The session's names (vfs_dir, the
     anchor id) are taken out of the kept files and put back."""
     import revisit
     mine = [(f"{vfs_dir}/", "@V@/"), (f"_{aid}_{tx}_{ty}", f"_@A@_{tx}_{ty}")]
-    got = revisit.load(_s.cache_dir, kind, k)
+    got = _airport_revisit_load(kind, k, airport_extent)
     if got is not None:
         blobs, extra = got
         back = [(b, a) for a, b in reversed(mine)]
@@ -1917,6 +1927,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     def drawn(la, lo):          # the block's ground: raised over the low arches as the terrain is (_make_heightmap)
         return roadsmod.block_arch_raise(tunnels, cell_fn, frame, la, lo, elev(la, lo),
                                          (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8))
+    if _s.airports is not None:
+        drawn = _s.airports.protect_sampler(drawn)
     P.drawn = drawn
     cover = []                          # the ground carriageways for the decks' parapets (roadmesh.deck ground=)
     marks = []                          # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
@@ -2007,10 +2019,10 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                    records=rail_rec)
     mark("rails")
     if _s.airports is not None:         # runway markings, drawn by the road mesh like the lane lines
-        chunks += _s.airports.tile_chunks(frame, tx, ty, elev, roadsmod.tile_bbox)
+        chunks += _s.airports.tile_chunks(frame, tx, ty, drawn, roadsmod.tile_bbox)
     try:                                # the taxiways' centrelines and runway holding markings (taxiwaymarks)
         chunks += taxiwaymarks.tile_chunks_md(_s.md, roadsmod.cells_of_tile(frame, tx, ty, taxiwaymarks.REACH_M),
-                                              frame, tx, ty, elev, roadsmod.tile_bbox)
+                                              frame, tx, ty, drawn if _s.airports is not None else elev, roadsmod.tile_bbox)
     except Exception as ex:             # (a marking is not worth the tile)
         log.debug("taxiway markings: %s: %s", type(ex).__name__, ex)
     mark("airports")
@@ -2292,15 +2304,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         except Exception as ex:
             log.warning("lights and fans: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         if _s.airports is not None:
-            try:       # (a lit runway's edge / threshold / end lights, the taxiways' blue edge lights: airfieldlights)
-                import airfieldlights
-                db = _s.airports.db
-                props.extend(airfieldlights.tile_rows(frame, box, infra_fn,
-                                                      lambda k: db.in_cell(k, margin_m=airfieldlights.TAXI_REACH_M), elev,
-                                                      roads_fn=lambda k: _s.md.cell(k, layers=("roads",), kind="demand").layers.get("roads"),
-                                                      buildings_fn=bld_fn, reach_m=airfieldlights.CENTRE_REACH_M))
-            except Exception as ex:
-                log.warning("airfield lights: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+            db = _s.airports.db
             try:       # (a windsock near each runway end: windsocks; along the runway, the wind would freeze in the tile)
                 import windsocks
                 props.extend(windsocks.tile_rows(frame, box, infra_fn,
@@ -2340,6 +2344,10 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         garage_sound = (garage_sound + industry.refinery_sound_rows(frame, tx, ty, _s.md, elev)
                         + industry.power_plant_sound_rows(frame, tx, ty, _s.md, elev))
         mark("powerlines")
+    if _s.airports is not None:
+        lights = airfield_near_rows(_s.airports, _s.md, tunnels, cell_fn, frame, elev, box, infra_fn)
+        if lights:
+            props = (props or []) + lights
     import windturbines
     turbine_rows = windturbines.tile_turbines(
         frame, tx, ty, elev, windturbines.worldcover_built_fn(_s.md) if getattr(_s, "md", None) is not None else None)
@@ -2753,7 +2761,7 @@ def _geo_content(gx, gy, zoom, out_dir, vfs_dir, buildings, left_hand, mph, gas_
     names = geo_names(tile.key)
     k = _geo_content_key(tile.key, zoom, buildings, left_hand, mph, gas_stations, buried, lamp_region, country,
                          pole_profile=pole_profile, models_dir=os.path.dirname(out_dir), de_junctions=de_junctions, towns_on=towns_on, wear=wear)
-    got = revisit.load(_s.cache_dir, "roadsg", k)
+    got = _airport_revisit_load("roadsg", k, _far_afl_cells(tile.frame, tile.box))
     if got is not None:
         blobs, extra = got
         for name, data in blobs.items():
@@ -3013,7 +3021,7 @@ def _geo_skin(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, lift, q,
     names = geo_names(tile.key, aid)
     mine = [(f"{vfs_dir}/", "@V@/"), (f"rs_{aid}_", "rs_@A@_")]
     k = _skin_key(ckey, lat, lon, zoom, sidewalks, lift, q, wear)
-    got = revisit.load(_s.cache_dir, "rskin", k)
+    got = _airport_revisit_load("rskin", k, _far_afl_cells(tile.frame, tile.box))
     if got is not None:
         blobs, extra = got
         back = [(b, a) for a, b in reversed(mine)]
@@ -3112,6 +3120,8 @@ def _geo_skin_build(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, li
     def drawn(la, lo):
         return roadsmod.block_arch_raise(tunnels, cell_fn, frame, la, lo, elev(la, lo),
                                          (qx0 - 8, qy0 - 8, qx1 + 8, qy1 + 8))
+    if _s.airports is not None:
+        drawn = _s.airports.protect_sampler(drawn)
     chunks = _map_chunks(tile.frame, frame, inputs.get("chunks") or [])
     ctx = _map_chunks(tile.frame, frame, inputs.get("ctx") or [])
     mark("map")
@@ -3281,6 +3291,9 @@ def _anchor_drawn(aid, lat, lon, zoom, box):
 
     def pre(la, lo):            # (drawn before the road system's cut: the hand-over's lowering is pre - drawn)
         return roadsmod._block_arch_raise(tunnels, cell_fn, frame, la, lo, elev(la, lo), box)
+    if _s.airports is not None:
+        drawn = _s.airports.protect_sampler(drawn)
+        pre = _s.airports.protect_sampler(pre)
     return frame, drawn, cell_fn, pre, tunnels
 
 
@@ -3986,6 +3999,8 @@ def _tunnel_holes(aid, frame, elev, keep, cx, cy, idx, info, g=None):
     under = railunderpass.holes(_s.md, frame, keep, cx, cy, heightmap.SQUARE, elev)
     if under is not None:
         holes = under if holes is None else (holes | under)
+    if _s.airports is not None:
+        holes = _s.airports.without_level_holes(keep["lat"], keep["lon"], holes, heightmap.SQUARE)
     if holes is None or not holes.any():
         return idx
     idx = np.zeros(holes.shape, np.uint8) if idx is None else idx
@@ -4121,30 +4136,50 @@ def far_geo_piece(key, sub, kind="brfar"):
 
 
 def _lamps_by_geotile(frame, lamps, afl=()):
-    """Far lamps [[x, y, z], ...] and airfield lights [[x, y, z, c], ...] (airfieldlights.far_points) of frame's world
-    as {road geotile key: {"pivot": m, "rows": [[x, y, z], ...]}}: each in the geotile (geotiles.FAR_Z) its place lies
-    in, in that tile's own frame (the mod's trees.lua places each group there and with it at a rebase); pivot the
-    median height of its rows. An airfield light's row keeps its c (roads.lua FAR_LAMP_GROUPS), a lamp's has none."""
+    """Regroup far lamps by geotile, preserving static rows and rotating signal bearings."""
     import geotiles
     if not lamps and not len(afl):
         return {}
     p = np.asarray(lamps, np.float64).reshape(-1, 3)
-    c = np.zeros(len(p), np.int64)
-    if len(afl):
-        a = np.asarray(afl, np.float64).reshape(-1, 4)
-        p, c = np.concatenate([p, a[:, :3]]), np.concatenate([c, a[:, 3].astype(np.int64)])
+    ncity = len(p)
+    air = [r for r in afl if len(r) in (4, 9)]
+    if air:
+        import airfieldlights
+        p = np.concatenate([p, np.asarray([r[:3] for r in air], np.float64)])
+    if not len(p):
+        return {}
     la, lo, h = geotiles.world_to_geodetic(frame, p)
     la, lo, h = np.asarray(la, np.float64), np.asarray(lo, np.float64), np.asarray(h, np.float64)
     gx, gy = geotiles.tile_of(la, lo, geotiles.FAR_Z)
     out = {}
     for kx, ky in sorted({(int(a), int(b)) for a, b in zip(gx, gy)}):
-        sel = (gx == kx) & (gy == ky)
-        x, y, z = geotiles.geodetic_to_world(geotiles.frame(kx, ky, geotiles.FAR_Z), la[sel], lo[sel], h[sel])
-        rows = np.round(np.c_[np.asarray(x, np.float64), np.asarray(y, np.float64), np.asarray(z, np.float64)],
-                        FAR_LAMP_ROUND)
-        out[geotiles.key(kx, ky, geotiles.FAR_Z)] = {
-            "pivot": round(float(np.median(rows[:, 2])), 2),
-            "rows": [r + [k] if k else r for r, k in zip(rows.tolist(), c[sel].tolist())]}
+        sel = np.flatnonzero((gx == kx) & (gy == ky))
+        dst = geotiles.frame(kx, ky, geotiles.FAR_Z)
+        xyz = np.column_stack(geotiles.geodetic_to_world(dst, la[sel], lo[sel], h[sel]))
+        rows, signals, rot = [], [], None
+        for i, point, rounded in zip(sel, xyz, np.round(xyz, FAR_LAMP_ROUND).tolist()):
+            if i < ncity:
+                rows.append(rounded)
+                continue
+            r = air[i - ncity]
+            if len(r) == 4:
+                rows.append(rounded + [r[3]])
+                continue
+            c, yaw, signal, arg, fixture, system = r[3:]
+            if not isinstance(c, int) or not (1 <= c <= len(airfieldlights.FAR_GROUPS)):
+                continue
+            if rot is None:
+                rot = dst.rot[:2] @ frame.rot[:2].T
+            yaw = math.radians(yaw)
+            east, north = rot @ [-math.sin(yaw), math.cos(yaw)]
+            facing = airfieldlights._yaw_along(east, north)
+            signals.append([airfieldlights.FAR_GROUPS[c - 1], *np.round(point, 2).tolist(),
+                            round(facing, 3), 1, airfieldlights.GROUP_H, 0, signal, arg, fixture, system])
+        if rows or signals:
+            group = {"pivot": round(float(np.median(xyz[:, 2])), 2), "rows": rows}
+            if signals:
+                group["signals"] = signals
+            out[geotiles.key(kx, ky, geotiles.FAR_Z)] = group
     return out
 
 
@@ -4153,23 +4188,70 @@ def _lamps_by_geotile(frame, lamps, afl=()):
 # not all the taxiways or to the end of the runway": only the road tiles had them.) In the tile's lamps, rows with a
 # fourth number, shown by the mod with the tile (a tile with no buildings too: roads.lua updateFarGeo).
 
+def _airport_revisit_load(kind, key, airport_extent):
+    """Do not show an older installation or ground surface in airport tiles."""
+    import revisit
+    if airport_extent and revisit.stale_gens():
+        if revisit.stale_only():
+            raise revisit.StaleMiss(kind)
+        with revisit.stale(()):
+            return revisit.load(_s.cache_dir, kind, key)
+    return revisit.load(_s.cache_dir, kind, key)
+
+
 def _far_afl_cells(frame, box):
     """The map cells under far geotile box (frame) with a runway in reach of the airfield lights (airfieldlights.
     TAXI_REACH_M; the database keeps each cell's answer): [] without airport data or none near."""
-    if _s.airports is None:
+    airports = getattr(_s, "airports", None)
+    if airports is None:
         return []
     import airfieldlights
-    db = _s.airports.db
-    return [k for k in airfieldlights._keys_of(frame, box)[0] if db.in_cell(k, margin_m=airfieldlights.TAXI_REACH_M)]
+    return [k for k in airfieldlights._keys_of(frame, box)[0]
+            if airports.db.in_cell(k, margin_m=airfieldlights.TAXI_REACH_M)]
 
 
-def _far_afl_key(tile):
+def _far_afl_parts(frame, box):
     """The revisit key's part of far geotile tile for its airfield lights: the rows' format and the airports' snapshot
     where a runway is in reach of it, nothing elsewhere (the other tiles' keys, so their files, as before)."""
-    if not _far_afl_cells(tile.frame, tile.box):
+    if not _far_afl_cells(frame, box):
         return ()
     import airfieldlights
-    return (f"afl={airfieldlights.FAR_FORMAT}", str(getattr(_s.airports.db, "snapshot", "?")))
+    return (f"afl={airfieldlights.FAR_FORMAT}", *_s.airports.cache_key())
+
+
+def airfield_ground(airports, tunnels, cell_fn, frame, elev, box):
+    """Drawn terrain for light installations, including a PAPI row across a tile seam."""
+    import airfieldlights
+    import roads as roadsmod
+    m = 8.0 + (len(airfieldlights.PAPI_ANGLES) - 1) * airfieldlights.PAPI_STEP_M
+    x0, y0, x1, y1 = box
+    reach = (x0 - m, y0 - m, x1 + m, y1 + m)
+
+    def drawn(la, lo):
+        return roadsmod.block_arch_raise(tunnels, cell_fn, frame, la, lo, elev(la, lo), reach)
+
+    return airports.protect_sampler(drawn)
+
+
+def _airfield_buildings(md, key, lane):
+    layers = md.cell(key, layers=("buildings", "building_parts"), kind=lane).layers
+    return [layers.get("buildings"), layers.get("building_parts")]
+
+
+def airfield_near_rows(airports, md, tunnels, cell_fn, frame, elev, box, infra_fn):
+    """Generate airfield props even when 3D building meshes are disabled."""
+    import airfieldlights
+    import revisit
+    try:
+        ground = airfield_ground(airports, tunnels, cell_fn, frame, elev, box)
+        return airfieldlights.tile_rows(frame, box, infra_fn,
+                                        lambda k: airports.db.in_cell(k, margin_m=airfieldlights.TAXI_REACH_M), ground,
+                                        roads_fn=cell_fn, buildings_fn=lambda k: _airfield_buildings(md, k, "demand"),
+                                        reach_m=airfieldlights.CENTRE_REACH_M)
+    except Exception as ex:
+        revisit.fault()
+        log.warning("airfield lights at %s: %s: %s", box, type(ex).__name__, ex)
+        return []
 
 
 def _far_afl(kind, tile, raw, lane="demand"):
@@ -4180,25 +4262,39 @@ def _far_afl(kind, tile, raw, lane="demand"):
     cells = _far_afl_cells(tile.frame, tile.box)
     if not cells:
         return []
-    if not _far_cells_ready(("afl", kind, tile.key), cells, ("infrastructure", "buildings", "building_parts"), lane):
+    if not _far_cells_ready(("afl", kind, tile.key), cells, ("infrastructure", "roads", "buildings", "building_parts"), lane):
         return None
     import airfieldlights
     import airsideprops
+    import revisit
+    frame, box = tile.frame, tile.box
     db = _s.airports.db
-    infra = lambda k: _s.md.cell(k, layers=("infrastructure",), kind="background").layers.get("infrastructure")
+    cell_fn = lambda key: _s.md.cell(key, layers=("roads",), kind=lane).layers.get("roads")
+    g = _frame_grader(frame)
+
+    def elev(la, lo):
+        z = raw(la, lo)
+        return g.apply(la, lo, z, gradingmod.ROAD_LIFT) if g is not None else z
+
+    tunnels = tunnel_profiles(None, frame, elev, g)
+    protected = airfield_ground(_s.airports, tunnels, cell_fn, frame, elev, box)
+    infra = lambda k: _s.md.cell(k, layers=("infrastructure",), kind=lane).layers.get("infrastructure")
+
+    def blds(k):
+        return _airfield_buildings(_s.md, k, lane)
     out = []
     try:
-        out += airfieldlights.far_points(tile.frame, tile.box, infra,
-                                         lambda k: db.in_cell(k, margin_m=airfieldlights.TAXI_REACH_M), raw)
+        out += airfieldlights.far_points(frame, box, infra,
+                                         lambda k: db.in_cell(k, margin_m=airfieldlights.TAXI_REACH_M), protected,
+                                         roads_fn=cell_fn, buildings_fn=blds)
     except Exception as ex:             # (decoration: the far buildings' tile is not lost with it, as the road tiles')
-        log.warning("far airfield lights: tile %s: %s: %s", tile.key, type(ex).__name__, ex)
+        revisit.fault()
+        log.warning("far airfield lights at %s: %s: %s", box, type(ex).__name__, ex)
     try:                                # (the apron masts of an airport in reach: their head glow and ground pool, after the lights)
-        def blds(k):
-            layers = _s.md.cell(k, layers=("buildings", "building_parts"), kind="background").layers
-            return [layers.get("buildings"), layers.get("building_parts")]
-        out += airsideprops.far_points(tile.frame, tile.box, infra, blds, raw)
+        out += airsideprops.far_points(frame, box, infra, blds, protected)
     except Exception as ex:
-        log.warning("far apron masts: tile %s: %s: %s", tile.key, type(ex).__name__, ex)
+        revisit.fault()
+        log.warning("far apron masts at %s: %s: %s", box, type(ex).__name__, ex)
     return out
 
 
@@ -4374,13 +4470,14 @@ def far_geo(kind, gx, gy, gzoom, out_dir, vfs_dir, lamp_region=None):
     tile = geotiles.geobox(gx, gy, z)
     names = far_geo_names(kind, tile.key)
     style = buildingsmod.PACK_STYLE if kind == "bldpack" else "lite"
+    afl = _far_afl_parts(tile.frame, tile.box) if kind in ("bldfar", "bldpack", "bldsky") else ()
     k = revisit.key(kind, "g", tile.key, int(gzoom), _md_versions(kind != "brfar"), lamp_region,
                     _nyc_key(tile.frame, tile.box) if kind in ("bldfar", "bldpack") else None,
                     *((f"style={style}",) if style != "lite" else ()),     # (the lite packs' keys as before)
-                    *(_far_afl_key(tile) if kind in ("bldfar", "bldpack", "bldsky") else ()),   # (airfield lights)
+                    *afl,
                     *(_bldhz_key(gx, gy) if kind == "bldhz" else ()))
     frame_ll = (float(tile.frame.lat0), float(tile.frame.lon0))
-    got = revisit.load(_s.cache_dir, kind, k)
+    got = _airport_revisit_load(kind, k, bool(afl))
     if got is not None:
         blobs, extra = got
         for name, data in blobs.items():
@@ -4436,7 +4533,7 @@ def far_geometry(aid, lat, lon, tile, zoom, q, ref_zoom, with_sink, layout):
     Returns the Built; one built in this anchor's place before comes from the revisit cache."""
     import revisit
     k = revisit.key("fargeo", *_far_key(lat, lon, tile, zoom, q, ref_zoom, with_sink, layout))
-    got = revisit.load(_s.cache_dir, "fargeo", k)
+    got = _airport_revisit_load("fargeo", k, _far_afl_cells(geodesy.EnuFrame(lat, lon), tile.bbox))
     if got is not None:
         return _built_from(got[0]["built.npz"], got[1])
     with revisit.scope() as f0:         # (this build's faults alone: revisit.scope)
@@ -4451,9 +4548,11 @@ def far_geometry(aid, lat, lon, tile, zoom, q, ref_zoom, with_sink, layout):
 def far_global_geometry(z, x, y, zoom, ref_zoom, layout):
     """farfield.build_global here (a global far tile, geotiles phase 3b: in its own frame, the same for every anchor);
     one built before (any anchor, any session) comes from the revisit cache."""
+    import geotiles
     import revisit
+    geo = geotiles.geobox(x, y, z)
     k = revisit.key("fargeo", *_far_global_key(z, x, y, zoom, ref_zoom, layout))
-    got = revisit.load(_s.cache_dir, "fargeo", k)
+    got = _airport_revisit_load("fargeo", k, _far_afl_cells(geo.frame, geo.box) if revisit.stale_gens() else ())
     if got is not None:
         built = _built_from(got[0]["built.npz"], got[1])
         built.fin_base_key = k
@@ -4462,6 +4561,8 @@ def far_global_geometry(z, x, y, zoom, ref_zoom, layout):
         base = _s.airports.wrap(_s.dem) if _s.airports is not None else _s.dem
         if _s.sea is not None:
             base = seacarvemod.SeaDem(base, None)       # (carving stops at seacarve.CARVE_MAX_LEVEL < the global levels)
+        if _s.airports is not None:
+            base = _s.airports.wrap(base, core_only=True)
         built = farfield.build_global(base, z, x, y, zoom, ref_zoom, layout)
     if revisit.ON and f0.complete:
         built.fin_base_key = k
@@ -4476,7 +4577,8 @@ def far_global_geometry(z, x, y, zoom, ref_zoom, layout):
 def _far_global_key(z, x, y, zoom, ref_zoom, layout):
     """What a global far tile's geometry is built from (no anchor: the revisit key any anchor finds)."""
     return ("m", farfield.GLOBAL_GEO_VERSION, int(z), int(x), int(y), zoom, ref_zoom, repr(layout),
-            _s.md.versions() if _s.md is not None else None, _s.sea is not None, _s.airports is not None)
+            _s.md.versions() if _s.md is not None else None, _s.sea is not None,
+            False if _s.airports is None else _s.airports.cache_key())
 
 
 def _far_key(lat, lon, tile, zoom, q, ref_zoom, with_sink, layout):
@@ -4484,7 +4586,8 @@ def _far_key(lat, lon, tile, zoom, q, ref_zoom, with_sink, layout):
     import revisit
     return (*revisit.frame_parts(lat, lon), (tile.level, tile.i, tile.j), zoom,
             None if q is None else float(q), ref_zoom, bool(with_sink), repr(layout),
-            _s.md.versions() if _s.md is not None else None, _s.sea is not None, _s.airports is not None)
+            _s.md.versions() if _s.md is not None else None, _s.sea is not None,
+            False if _s.airports is None else _s.airports.cache_key())
 
 
 def _built_blob(built):
@@ -4519,6 +4622,8 @@ def _far_geometry(aid, lat, lon, tile, zoom, q, ref_zoom, with_sink, layout):
     # (past the graded levels: the bridges the elevation holds under decks taken out where already found, DeckGroundDem)
     src = (gradingmod.GradedDem(base, g) if tile.level <= 0 else gradingmod.DeckGroundDem(base, g)) \
         if g is not None else base
+    if _s.airports is not None:
+        src = _s.airports.wrap(src, core_only=True)
     return farfield.build_tile(frame, src, tile, zoom, q, ref_zoom, with_sink=with_sink,
                                layout=layout)
 
@@ -4738,7 +4843,7 @@ def far_tile(aid, lat, lon, tile, zoom, q, ref_zoom, with_sink, layout, tex):
     import snowcover
     mask = tex.get("mask") if tex.get("mask") and tex["mask"][1] else None
     k = _far_tile_key(lat, lon, tile, zoom, q, ref_zoom, with_sink, layout, tex)
-    got = revisit.load(_s.cache_dir, "far", k)
+    got = _airport_revisit_load("far", k, _far_afl_cells(geodesy.EnuFrame(lat, lon), tile.bbox))
     quick = bool(tex.get("quick"))      # (the 3D map's quick render: never kept, its sharper one comes later)
     if got is not None:
         blobs, extra = got

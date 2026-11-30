@@ -21,12 +21,14 @@ import dem as demmod
 import geodesy
 import geotiles
 import mapcells
+import revisit
 import runwaygeom
 import runwaymarks
 
 log = logging.getLogger("earthd.airportgrade")
 
-PLAN_ZOOM_M = 2.0           # m: the DEM pixels a runway's profile is fitted on (z15 almost everywhere)
+PLAN_ZOOM_M = 2.0           # m: target raw DEM resolution for the plane
+RUNWAY_LEVEL_VERSION = 1
 MAX_CELLS = 64              # a box spanning more map-data cells (a far tile) asks only its corners' cells
 # Markings as road-tile chunks (roads.build_tile's format; the road mesh draws them like the lane lines)
 MARK_PIECE_M = 50.0         # strokes cut into pieces this long, each in the tile of its midpoint
@@ -71,34 +73,60 @@ class AirportGrader:
         for k in keys:
             for g in self.db.groups_in_cell(k):
                 out.setdefault(frozenset(r.id for r in g), g)
-        return [out[k] for k in sorted(out, key=min)]
+        return [land for k in sorted(out, key=min) if (land := [r for r in out[k] if r.ground_model is not None])]
 
     def plans_for(self, group):
+        return self._group_plan(group)[0]
+
+    def _group_plan(self, group):
         key = frozenset(r.id for r in group)
         with self._lock:
             p = self._plans.get(key)
             if p is not None:
-                return p
+                return p, self._surfaces[key]
             lock = self._group_locks.setdefault(key, threading.Lock())
         with lock:                      # one thread plans a group; the others wait for it
             with self._lock:
                 p = self._plans.get(key)
             if p is not None:
-                return p
+                return p, self._surfaces[key]
             return self._plan(key, group)
 
     def _plan(self, key, group):
-        rw0 = min(group, key=lambda r: r.id)
-        zoom = demmod.zoom_for(rw0.center[0], PLAN_ZOOM_M)
+        rw = min(group, key=runwaygeom.order_key)
+        geom = runwaygeom.geometry(rw)
+        frame = geom.frame
+        zoom = demmod.zoom_for(geom.lat_c, PLAN_ZOOM_M)
         raw = lambda la, lo: self.dem.sample(la, lo, zoom)
-        surf = airportsmooth.Surface(group, raw)
-        p = runwaygeom.plan_group(group, lambda la, lo: surf.apply(la, lo, raw(la, lo)))   # (fitted on the smoothed)
-        with self._lock:
-            self._surfaces[key] = surf
-            self._plans[key] = p
-            self.stats["plans"] += 1
-        log.info("airports: planned %s (%d runway(s))", ", ".join(sorted({r.airport_ident for r in group})), len(group))
-        return p
+        with revisit.scope() as build:
+            lat, lon = geom.latlon(np.linspace(0.1, 0.9, 33) * geom.length, 0.0)
+            z = np.asarray(raw(lat, lon), np.float64)
+            good = np.isfinite(z)
+            if good.any():
+                up = float(np.median(frame.geodetic_to_enu(lat[good], lon[good], z[good])[2]))
+            else:
+                up = self._fallback_up(rw, frame)
+            level = runwaygeom.LevelPlane(frame, up)
+            surf = airportsmooth.Surface(group, raw)
+            p = runwaygeom.plan_group(group, lambda la, lo: surf.apply(la, lo, raw(la, lo)), level=level)
+        if build.complete:
+            with self._lock:
+                self._surfaces[key] = surf
+                self._plans[key] = p
+                self.stats["plans"] += 1
+            log.info("airports: planned %s (%d runway(s))", ", ".join(sorted({r.airport_ident for r in group})), len(group))
+        return p, surf
+
+    @staticmethod
+    def _fallback_up(rw, frame):
+        for source in ("data", "airport"):
+            ends = [e for e in (rw.le, rw.he)
+                    if e.elev_source == source and e.elev_m is not None and np.isfinite(e.elev_m)]
+            if ends:
+                if source == "airport":
+                    return float(ends[0].elev_m)
+                return float(np.median([frame.geodetic_to_enu(e.lat, e.lon, e.elev_m)[2] for e in ends]))
+        return 0.0
 
     def apply(self, lat, lon, z):
         """z (the DEM at lat, lon) with the runways near graded in; z itself when there are none."""
@@ -109,13 +137,65 @@ class AirportGrader:
         groups = self._groups(lat, lon)
         if not groups:
             return z
-        plans = [p for g in groups for p in self.plans_for(g)]
+        plans = []
         self.stats["graded_calls"] += 1
         for g in groups:            # (the ground round each airport smoothed first: airportsmooth)
-            surf = self._surfaces.get(frozenset(r.id for r in g))
-            if surf is not None:
-                z = surf.apply(lat, lon, z)
+            p, surf = self._group_plan(g)
+            z = surf.apply(lat, lon, z)
+            plans.extend(p)
         return runwaygeom.apply(plans, lat, lon, z)[0]
+
+    def protect(self, lat, lon, z):
+        return self._protect(lat, lon, z)
+
+    def _protect(self, lat, lon, z, frame=None):
+        """Protect the runway pavement after all other terrain shaping."""
+        lat, lon = np.asarray(lat), np.asarray(lon)
+        if not lat.size:
+            return z
+        groups = sorted(self._groups(lat, lon), key=lambda g: min(map(runwaygeom.order_key, g)))
+        return runwaygeom.apply_level_core((p for g in groups for p in self.plans_for(g)), lat, lon, z, frame=frame)
+
+    def protect_sampler(self, elev):
+        """Finish a geodetic terrain sampler without changing its upstream shaping."""
+        def sample(lat, lon):
+            return self.protect(lat, lon, elev(lat, lon))
+        return sample
+
+    def protect_block_post(self, frame, post):
+        """Compose the provisional height grid's post hook after its L0 road pass."""
+        def finish(u, keep):
+            if post is not None:
+                u = post(u, keep)
+            return self._protect(keep["lat"], keep["lon"], u, frame)
+        return finish
+
+    def _level_geoms(self, lat, lon):
+        return (runwaygeom.geometry(r) for group in self._groups(lat, lon) for r in group)
+
+    def intersects_level(self, lat, lon):
+        """Whether the sampled bounds can touch the protected runway pavement."""
+        la0, lo0, la1, lo1 = np.min(lat), np.min(lon), np.max(lat), np.max(lon)
+        for geom in self._level_geoms(lat, lon):
+            a, b, c, d = runwaygeom.level_bounds(geom)
+            if a <= la1 and c >= la0 and b <= lo1 and d >= lo0:
+                return True
+        return False
+
+    def without_level_holes(self, lat, lon, holes, square):
+        """Suppress terrain holes whose lattice squares can intersect the padded runway."""
+        if holes is None or not holes.any():
+            return holes
+        ids = np.flatnonzero(holes)
+        la, lo = np.asarray(lat).flat[ids], np.asarray(lon).flat[ids]
+        for geom in self._level_geoms(la, lo):
+            # The terrain index can be at a corner of the removed square.
+            covered = runwaygeom.level_pad_dist(geom, la, lo) <= np.sqrt(2.0) * square
+            holes.flat[ids[covered]] = False
+        return holes
+
+    def cache_key(self):
+        return str(getattr(self.db, "snapshot", "?")), RUNWAY_LEVEL_VERSION
 
     def tile_chunks(self, frame, tx, ty, elev, tile_bbox):
         """The runway markings (runwaymarks) inside road tile (tx, ty) of `frame`, as road chunks
@@ -208,19 +288,19 @@ class AirportGrader:
                 self._mark_cache[rw.id] = m
         return m
 
-    def wrap(self, dem):
-        return GradedRunwayDem(dem, self)
+    def wrap(self, dem, *, core_only=False):
+        return GradedRunwayDem(dem, self.protect if core_only else self.apply)
 
 
 class GradedRunwayDem:
     """A dem.Dem-like sampler with the runways graded in (for farfield.build_tile, grading.GradedDem)."""
 
-    def __init__(self, dem, grader):
-        self.dem, self.grader = dem, grader
+    def __init__(self, dem, apply):
+        self.dem, self.apply = dem, apply
 
     def sample(self, lat, lon, zoom, progress=None):
         z = self.dem.sample(lat, lon, zoom, progress) if progress is not None else self.dem.sample(lat, lon, zoom)
-        return self.grader.apply(lat, lon, z)
+        return self.apply(lat, lon, z)
 
     def __getattr__(self, name):        # everything else (zoom limits, stats...) is the DEM's
         return getattr(self.dem, name)

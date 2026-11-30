@@ -25,6 +25,7 @@ local clifftalus = require('beamngEarth/clifftalus')
 local speedtraps = require('beamngEarth/speedtraps')
 
 local M = {}
+M._airfieldSignals = require('beamngEarth/airfieldsignals')
 
 -- Bounded streamed parts, matching server/cliffscene.py. Faces are content;
 -- contact strips follow the anchor's terrain skin through swaps and rebases.
@@ -596,6 +597,7 @@ local function dropTile(key)
   if t.props then require('beamngEarth/trees').dropKey((key:gsub(':', ':p', 1))) end
   if t.guardrails then require('beamngEarth/trees').dropKey((key:gsub(':', ':g', 1))) end
   if t.props then require('beamngEarth/nightlights').dropKey(key) end
+  if t.signalRows then M._airfieldSignals.dropKey(key) end
   if t.talus then require('beamngEarth/trees').dropKey((key:gsub(':', ':t', 1))) end
   if t.park then require('beamngEarth/parking').dropKey(key) end
   if t.speedTraps then speedtraps.dropKey(key) end
@@ -636,8 +638,39 @@ end
 function M.farLampHeight(c)
   return M.farLampCode(c) == M.FAR_HEAD and M.FAR_HEAD_HEIGHT or 1
 end
+
+-- A record with any signal metadata is not a steady lamp, even if its signal cannot be decoded.
+function M._staticFarLamp(p)
+  return type(p) == 'table' and #p <= 4 and p[5] == nil and p[6] == nil and p[7] == nil
+    and p[8] == nil and p[9] == nil
+end
+
+function M._legacyLampSignals(lamps)
+  if type(lamps) ~= 'table' then return end
+  local signals, steady
+  for _, p in ipairs(lamps) do
+    if M._staticFarLamp(p) then
+      steady = true
+    elseif type(p) == 'table' and #p == 9 then
+      local c = p[4]
+      local group = type(c) == 'number' and c >= 1 and c < M.FAR_HEAD - 1 and M.FAR_LAMP_GROUPS[c + 1]
+      if group then
+        local row = { group, p[1], p[2], p[3], p[5], 1, 1, 0, p[6], p[7], p[8], p[9] }
+        if M._airfieldSignals.validRow(row) then
+          signals = signals or {}
+          signals[#signals + 1] = row
+        end
+      end
+    end
+  end
+  return signals, steady
+end
 local function farLamps(key, f, on)
-  if on == (f.lampKeys ~= nil) then return end
+  if f.signalRows and on ~= (f.signalOn == true) then
+    M._setSignalRows('far:' .. key, on and f.signalRows or nil, false)
+    f.signalOn = on or nil
+  end
+  if not f.lamps or on == (f.lampKeys ~= nil) then return end
   local ok, trees = pcall(require, 'beamngEarth/trees')
   if not ok then return end
   if not on then
@@ -647,7 +680,7 @@ local function farLamps(key, f, on)
   end
   local by, tag = {}, 'FL' .. tostring(key):gsub('[^%w]', '') .. '|'
   for i, p in ipairs(f.lamps) do
-    if type(p) == 'table' and p[1] and p[2] and p[3] then
+    if M._staticFarLamp(p) and p[1] and p[2] and p[3] then
       local k = tag .. math.floor(p[1] / 256) .. '_' .. math.floor(p[2] / 256)
       by[k] = by[k] or {}
       by[k][#by[k] + 1] = { M.farLampGroup(p[4]), p[1], p[2], p[3], 0, 1, M.farLampHeight(p[4]), ((i * 7919) % 997) / 997 * 0.19 }
@@ -1016,6 +1049,65 @@ function M.mapRows(pl, rows, xi, yawi, rad)
   end
   return out
 end
+
+function M._setSignalRows(key, rows, near, pl)
+  if rows then
+    M._airfieldSignals.onRows(key, pl and M.mapRows(pl, rows, 2, 5) or rows, near)
+  else
+    M._airfieldSignals.dropKey(key)
+  end
+end
+
+-- Keep the original array for static-only tiles. Split out the extended records before either static consumer.
+function M._splitPropRows(items)
+  if type(items) ~= 'table' or #items == 0 then return end
+  local static, signals
+  for i = 1, #items do
+    local r = items[i]
+    if type(r) == 'table' and (#r > 8 or r[9] ~= nil or r[10] ~= nil or r[11] ~= nil or r[12] ~= nil) then
+      if not static then
+        static = {}
+        for j = 1, i - 1 do
+          if items[j] ~= nil then static[#static + 1] = items[j] end
+        end
+      end
+      if M._airfieldSignals.validRow(r) then
+        signals = signals or {}
+        signals[#signals + 1] = r
+      end
+    elseif static and r ~= nil then
+      static[#static + 1] = r
+    end
+  end
+  static = static or items
+  return #static > 0 and static or nil, signals
+end
+
+function M._geoProps(key, t, data, keeping)
+  local props = type(data.props) == 'table' and data.props or nil
+  local rows, signals = M._splitPropRows(props and props.items)
+  local groups = props and props.groups
+  local pl = t.rowPl.pl
+  if rows then
+    local trees = require('beamngEarth/trees')
+    local tk = 'p' .. t.gkey
+    if not keeping or not trees.hasGeo(tk) then
+      if not keeping and type(data.townsigns) == 'table' then
+        require('beamngEarth/townsigns').register(trees, data.townsigns)
+      end
+      trees.onGeoRows(tk, t.gkey, rows, groups, nil, t.frame, t.rowPivot or 0, t.anchorObj)
+    end
+    if not keeping or not t.props then
+      require('beamngEarth/nightlights').onRows(key, M.mapRows(pl, rows, 2, 5), groups)
+    end
+  elseif t.props then
+    require('beamngEarth/trees').dropKey('g:p' .. t.gkey)
+    require('beamngEarth/nightlights').dropKey(key)
+  end
+  if signals or t.signalRows then M._setSignalRows(key, signals, true, pl) end
+  t.props, t.propRows, t.propGroups, t.signalRows = rows ~= nil or nil, rows, rows and groups, signals
+end
+
 function M.mapFlat(pl, flat, stride, xi, yawi)
   if type(flat) ~= 'table' then return flat end
   local out, dyaw = {}, math.rad(geotile.yawOf(pl))
@@ -1079,18 +1171,14 @@ local function geoRows(key, t, data, replacing)
       t.frame, t.rowPivot or 0, t.anchorObj)
     t.talus = true
   end
-  if type(data.props) == 'table' and type(data.props.items) == 'table' then   -- street lights, poles (trees.lua)
-    -- (at a rebase trees.lua places its own geotiles: trees.transform)
-    if not replacing then
-      -- the town signs' faces: their Materials and shapes first (townsigns.lua)
-      if type(data.townsigns) == 'table' then
-        require('beamngEarth/townsigns').register(require('beamngEarth/trees'), data.townsigns)
-      end
-      require('beamngEarth/trees').onGeoRows('p' .. t.gkey, t.gkey, data.props.items, data.props.groups, nil,
-        t.frame, t.rowPivot or 0, t.anchorObj)
+  if not replacing then
+    M._geoProps(key, t, data, false)
+  else
+    -- Trees re-place their own geotiles; world-space lenses and signals are mapped from their source rows again.
+    if t.propRows then
+      require('beamngEarth/nightlights').onRows(key, M.mapRows(pl, t.propRows, 2, 5), t.propGroups)
     end
-    require('beamngEarth/nightlights').onRows(key, M.mapRows(pl, data.props.items, 2, 5), data.props.groups)
-    t.props = true
+    if t.signalRows then M._setSignalRows(key, t.signalRows, true, pl) end
   end
   if type(data.guardrails) == 'table' and type(data.guardrails.items) == 'table' and #data.guardrails.items > 0 then
     if not replacing then
@@ -1183,10 +1271,7 @@ function M.onGeoTile(msg, currentAnchor, a)
     -- the poles near the car were gone after a server restart, their wires, part of the tile, still up: the Stelvio,
     -- 2026-10-31)
     local T = require('beamngEarth/trees')
-    if type(data.props) == 'table' and type(data.props.items) == 'table' and not T.hasGeo('p' .. old.gkey) then
-      T.onGeoRows('p' .. old.gkey, old.gkey, data.props.items, data.props.groups, nil, old.frame, old.rowPivot or 0,
-        old.anchorObj)
-    end
+    M._geoProps(key, old, data, true)
     if type(data.guardrails) == 'table' and type(data.guardrails.items) == 'table' and #data.guardrails.items > 0
         and not T.hasGeo('g' .. old.gkey) then
       T.onGeoRows('g' .. old.gkey, old.gkey, data.guardrails.items, data.guardrails.groups, 17, old.frame,
@@ -1666,7 +1751,7 @@ function M.replace(a, aid)
       n = n + 1
     end
   end
-  -- the far geotiles: their made parts moved (their lamps are trees.lua geotiles: placed by trees.transform / reanchor)
+  -- The far geotiles: made parts and signals re-placed; trees.lua re-places the steady lamps.
   for _, f in pairs(far) do
     if f.geo then
       f.anchor = aid
@@ -1675,6 +1760,7 @@ function M.replace(a, aid)
         local o = p.id and scenetree.findObjectById(p.id)
         if o then o:setPosRot(p.at[1], p.at[2], p.at[3], p.rot[1], p.rot[2], p.rot[3], p.rot[4]) end
       end
+      if f.lampOn then M._farGeoLamps(f, true, true) end
       M.geoStats.farReplaced = (M.geoStats.farReplaced or 0) + 1
     end
   end
@@ -1786,15 +1872,23 @@ function M.onTile(msg, currentAnchor, a)
     require('beamngEarth/trees').onRows(msg.anchorId, 't'..tostring(msg.key), data.talus.items, data.talus.groups, 17)
     tiles[key].talus = true
   end
-  if type(data.props) == 'table' and type(data.props.items) == 'table' then   -- street lights, poles (trees.lua)
-    if type(data.townsigns) == 'table' then   -- the town signs' faces: their Materials and shapes first (townsigns.lua)
-      local townsigns, trees = require('beamngEarth/townsigns'), require('beamngEarth/trees')
-      townsigns.register(trees, data.townsigns)
-      townsigns.addSigns(trees, msg.anchorId, data.props.items, data.props.groups)   -- (the trees in front: hidden)
+  if type(data.props) == 'table' then
+    local rows, signals = M._splitPropRows(data.props.items)
+    if rows then
+      local trees = require('beamngEarth/trees')
+      if type(data.townsigns) == 'table' then   -- the town signs' faces: their Materials and shapes first (townsigns.lua)
+        local townsigns = require('beamngEarth/townsigns')
+        townsigns.register(trees, data.townsigns)
+        townsigns.addSigns(trees, msg.anchorId, rows, data.props.groups)   -- (the trees in front: hidden)
+      end
+      trees.onRows(msg.anchorId, 'p' .. tostring(msg.key), rows, data.props.groups)
+      require('beamngEarth/nightlights').onRows(key, rows, data.props.groups)
+      tiles[key].props = true
     end
-    require('beamngEarth/trees').onRows(msg.anchorId, 'p' .. tostring(msg.key), data.props.items, data.props.groups)
-    require('beamngEarth/nightlights').onRows(key, data.props.items, data.props.groups)   -- (the lamps' light)
-    tiles[key].props = true
+    if signals then
+      tiles[key].signalRows = signals   -- legacy rows are already in the current anchor's world
+      M._setSignalRows(key, signals, true)
+    end
   end
   if type(data.guardrails) == 'table' and type(data.guardrails.items) == 'table' and #data.guardrails.items > 0 then
     require('beamngEarth/trees').onRows(msg.anchorId, 'g' .. tostring(msg.key),
@@ -1898,16 +1992,17 @@ function M.onFarTile(msg, currentAnchor, kind)
   if old then slotDrop(old.slot) end
   far[key] = nil
   local sl = msgSlot(msg, 'shape')
-  if data.shape and type(data.pos) == 'table' then
+  local shape = type(data.pos) == 'table' and data.shape or nil
+  if not shape then slotDrop(sl); sl = nil end
+  local signals, steady = M._legacyLampSignals(data.lamps)
+  if shape or signals then
     local ux, uy = nil, nil
     if sky then ux, uy = string.match(tostring(msg.key), '^(-?%d+)_(-?%d+)$') end
-    far[key] = { anchor = msg.anchorId, shape = sl and sl.path or data.shape, pos = data.pos, slot = sl,
+    far[key] = { anchor = msg.anchorId, shape = sl and sl.path or shape, pos = data.pos, slot = sl,
                  sky = sky and { tonumber(ux), tonumber(uy) } or nil,
                  deckOf = kind == 'B' and tileKey(msg.anchorId, msg.key) or nil,
-                 lamps = type(data.lamps) == 'table' and #data.lamps > 0 and data.lamps or nil }
-    farQ[#farQ + 1] = key
-  else
-    slotDrop(sl)
+                 lamps = steady and data.lamps or nil, signalRows = signals, meshless = not shape or nil }
+    if shape then farQ[#farQ + 1] = key end
   end
   return true
 end
@@ -2046,53 +2141,72 @@ local function farPartPlace(f, p, a)
 end
 M._farPartPlace = farPartPlace
 
--- Pure: a far geotile's lamps {key: {pivot, rows {{x, y, z [, c]}, ...}}} as {key: {pivot, flat {x, y, z, i, c, ...}}}
--- (nil: none): one table a road geotile key instead of one a lamp (78k lamp tables in the 1,400 far tiles of LA, the most
--- of the mod's live Lua tables, which every collection goes through, 2026-11-02); i: the lamp's index in its rows (its
--- phase); c: its code (farLampCode: its group's number, or a mast head's)
+-- Pure: keep static lamps packed (x, y, z, original index for the phase, group code), with signal records separate.
+-- The road geotile key's pivot applies to both lists; a key with only signals needs no packed array.
 M.FLAT_STRIDE = 5
 function M.flatLamps(lamps)
-  local out = nil
-  for k17, g in pairs(type(lamps) == 'table' and lamps or {}) do
-    local flat, n = {}, 0
-    for i, pt in ipairs(type(g) == 'table' and type(g.rows) == 'table' and g.rows or {}) do
-      local x, y, z = type(pt) == 'table' and tonumber(pt[1]), type(pt) == 'table' and tonumber(pt[2]),
-        type(pt) == 'table' and tonumber(pt[3])
-      if x and y and z then
-        flat[n + 1], flat[n + 2], flat[n + 3], flat[n + 4], flat[n + 5] = x, y, z, i, M.farLampCode(pt[4])
-        n = n + M.FLAT_STRIDE
+  if type(lamps) ~= 'table' then return nil end
+  local out
+  for k17, g in pairs(lamps) do
+    if type(g) == 'table' then
+      local flat, signals, n = nil, nil, 0
+      if type(g.rows) == 'table' then
+        for i, pt in ipairs(g.rows) do
+          if M._staticFarLamp(pt) then
+            local x, y, z = tonumber(pt[1]), tonumber(pt[2]), tonumber(pt[3])
+            if x and y and z then
+              flat = flat or {}
+              flat[n + 1], flat[n + 2], flat[n + 3], flat[n + 4], flat[n + 5] = x, y, z, i, M.farLampCode(pt[4])
+              n = n + M.FLAT_STRIDE
+            end
+          end
+        end
       end
-    end
-    if n > 0 then
-      out = out or {}
-      out[k17] = { pivot = g.pivot, flat = flat }
+      if type(g.signals) == 'table' then
+        for _, row in ipairs(g.signals) do
+          if M._airfieldSignals.validRow(row) then
+            signals = signals or {}
+            signals[#signals + 1] = row
+          end
+        end
+      end
+      if flat or signals then
+        out = out or {}
+        out[k17] = { pivot = g.pivot, flat = flat, signals = signals }
+      end
     end
   end
   return out
 end
 
--- A far geotile's lamps on / off: each road geotile key's rows a trees.lua geotile 'FL<kind><key>' (lampglow).
-local function farGeoLamps(f, on)
+-- Apply the tile's visibility to both kinds of lamps. Only signals need remapping here on rebase.
+function M._farGeoLamps(f, on, replacing)
   on = on and f.lamps ~= nil and anchorObj ~= nil
-  if on == (f.lampOn == true) then return end
-  local ok, trees = pcall(require, 'beamngEarth/trees')
-  if not ok then return end
+  if not replacing and on == (f.lampOn == true) then return end
   f.lampOn = on or nil
+  local trees
   for k17, g in pairs(f.lamps or {}) do
-    local tk = 'FL' .. f.kind .. tostring(k17)
-    if on then
-      local rows, flat = {}, g.flat
-      for j = 1, #flat, M.FLAT_STRIDE do
-        local i = flat[j + 3]
-        rows[#rows + 1] = { M.farLampGroup(flat[j + 4]), flat[j], flat[j + 1], flat[j + 2], 0, 1, M.farLampHeight(flat[j + 4]),
-                            ((i * 7919) % 997) / 997 * 0.19 }
-      end
-      local fr = geotile.frameOf(k17)
-      if #rows > 0 and fr then
+    local flat = not replacing and g.flat
+    local fr = on and (flat or g.signals) and geotile.frameOf(k17)
+    if g.signals then
+      local sk = 'far:' .. f.key .. ':' .. tostring(k17)
+      local pl = fr and geotile.placement(fr, anchorObj, 0, 0, tonumber(g.pivot) or 0)
+      M._setSignalRows(sk, pl and g.signals or nil, false, pl)
+    end
+    if flat then
+      trees = trees or require('beamngEarth/trees')
+      local tk = 'FL' .. f.kind .. tostring(k17)
+      if fr then
+        local rows = {}
+        for j = 1, #flat, M.FLAT_STRIDE do
+          local i, code = flat[j + 3], flat[j + 4]
+          rows[#rows + 1] = { M.farLampGroup(code), flat[j], flat[j + 1], flat[j + 2], 0, 1, M.farLampHeight(code),
+                              ((i * 7919) % 997) / 997 * 0.19 }
+        end
         trees.onGeoRows(tk, k17, rows, M.FAR_LAMP_GROUPS, nil, fr, tonumber(g.pivot) or 0, anchorObj)
+      elseif not on then
+        trees.dropKey('g:' .. tk)
       end
-    else
-      trees.dropKey('g:' .. tk)
     end
   end
 end
@@ -2101,7 +2215,7 @@ end
 function M.dropFarGeo(key)
   local f = far[key]
   if not f or not f.geo then return false end
-  farGeoLamps(f, false)
+  M._farGeoLamps(f, false)
   for _, p in pairs(f.parts) do
     if p.id then retireFar(p.id) end
     slotDrop(p.slot)
@@ -2113,7 +2227,7 @@ function M.dropFarGeo(key)
 end
 
 -- Server messages `bldfar_tile` / `bldsky_tile` / `brfar_tile` with a geotile key (kind nil / 'S' / 'B'): {key, frame,
--- path / data {shape, pos, pivot, lamps {key: {pivot, rows}}; brfar: parts {key: {shape, pos, pivot}}, h}, slots}.
+-- path / data {shape, pos, pivot, lamps {key: {pivot, rows, signals}}; brfar: parts {key: {shape, pos, pivot}}, h}, slots}.
 -- The same content again (h: a server restart, a tile dropped and wanted again) keeps its objects.
 function M.onFarGeo(msg, currentAnchor, kind)
   local k = kind or 'F'
@@ -2349,10 +2463,11 @@ function M.farGeoHidden(f, sub, nearOnly)
   return not nearOnly and M.coarserShown(f)
 end
 
--- Pure: do these flat lamps (flatLamps) hold an airfield light (a row with a group beyond lampglow)?
+-- Pure: do these lamp groups hold a signal or a steady airfield light (a group beyond lampglow)?
 function M.hasAirfield(flat)
   for _, g in pairs(flat or {}) do
-    for j = M.FLAT_STRIDE, #g.flat, M.FLAT_STRIDE do
+    if g.signals and g.signals[1] then return true end
+    for j = M.FLAT_STRIDE, g.flat and #g.flat or 0, M.FLAT_STRIDE do
       if g.flat[j] > 0 then return true end
     end
   end
@@ -2529,7 +2644,7 @@ local function updateFarGeo(key, f)
     -- the rule its mesh would have followed: the road geotile of its key not showing its own buildings, its square's
     -- far tiles not all here ...; the street lamps of a tile with no mesh stay unseen as before)
     if not shown and f.airfield and next(f.parts) == nil then shown = not M.farGeoMeshlessHidden(f) end
-    farGeoLamps(f, shown)
+    M._farGeoLamps(f, shown)
   end
 end
 
@@ -2545,7 +2660,7 @@ local farCursor = nil
 local function updateFarOne(key, f)
     if f.geo then
       updateFarGeo(key, f)
-    elseif f.id then
+    elseif f.id or f.meshless then
       local hide
       if f.sky then
         hide = M.skyCovered(farSeen, f.anchor, f.sky[1], f.sky[2])
@@ -2561,12 +2676,12 @@ local function updateFarOne(key, f)
       end
       hide = hide or M._nearOwns(key, f)
       if hide ~= (f.hidden or false) then
-        local o = scenetree.findObjectById(f.id)
+        local o = f.id and scenetree.findObjectById(f.id)
         if o then o:setHidden(hide) end
         f.hidden = hide
       end
+      farLamps(key, f, not hide)
     end
-    if f.lamps and not f.geo then farLamps(key, f, f.id ~= nil and not f.hidden) end
 end
 -- The far entries marked since the last flush (markFar), coarse kinds first: a pack's state is set before the skyline
 -- and the far tiles that read it, a skyline's before the horizon pieces. A drop or a re-mark while flushing waits for
@@ -2633,7 +2748,7 @@ local function updateFar(gov)
       local ms = now() - t0
       gov:charge(farKind(), ms, 'mid')
       noteUnit('far' .. f.kind, ms, p.shape)
-    elseif f and not f.geo and not f.id then
+    elseif f and not f.geo and f.shape and not f.id then
       local t0 = now()
       loadMaterials()
       local ok, id = pcall(createWalk, { shape = f.shape, pos = f.pos }, false)
@@ -2729,6 +2844,11 @@ function M.transform(xf, geodesy)
     local x, y, z, w = geodesy.quatMul(q[1], q[2], q[3], q[4], bx, by, bz, bw)
     return { x, y, z, w }
   end
+  local rigid
+  local function moveSignals(rows)
+    rigid = rigid or { r = xf.r, t = xf.t, c = { 0, 0, 0 }, pz = 0 }
+    return M.mapRows(rigid, rows, 2, 5)
+  end
   local any = false
   for key, t in pairs(tiles) do
     if t.geo then goto continue end        -- (placed again by M.replace)
@@ -2737,14 +2857,24 @@ function M.transform(xf, geodesy)
     for _, id in ipairs(t.objs) do deleteQ[#deleteQ + 1] = id end
     t.objs, t.queued, t.cq = {}, 0, nil
     if t.cx then t.cx, t.cy = xf:apply(t.cx, t.cy, 0) end
+    if t.signalRows then
+      t.signalRows = moveSignals(t.signalRows)
+      M._setSignalRows(key, t.signalRows, true)
+    end
     t.ghost = true
     any = true
     ::continue::
   end
-  for _, f in pairs(far) do
-    if f.id and not f.geo then          -- (far geotiles: placed again by M.replace)
-      f.q = newQ(f.q or { 0, 0, 0, 1 })
-      moveObj(f.id, f.q)
+  for key, f in pairs(far) do
+    if not f.geo and (f.id or f.meshless) then          -- (far geotiles: placed again by M.replace)
+      if f.id then
+        f.q = newQ(f.q or { 0, 0, 0, 1 })
+        moveObj(f.id, f.q)
+      end
+      if f.signalRows then
+        f.signalRows = moveSignals(f.signalRows)
+        if f.signalOn then M._setSignalRows('far:' .. key, f.signalRows, false) end
+      end
       f.ghost = true
       any = true
     end
@@ -3749,7 +3879,7 @@ function M.clear()
   M._dropRetiring()         -- (everything goes now: no hand-over)
   speedtraps.clear()
   for key, f in pairs(far) do
-    if f.geo then M.dropFarGeo(key) end
+    if f.geo then M.dropFarGeo(key) else farLamps(key, f, false) end
     if f.id then retireFar(f.id) end
     slotDrop(f.slot)
   end
@@ -3772,6 +3902,7 @@ end
 -- The level ended: its objects are gone with it.
 function M.reset()
   M._resetBuildings()
+  M._airfieldSignals.reset()
   M._contentObjs = {}
   M.swapCancel()            -- (a generation swap's tiles and parts go with the level)
   for _, t in pairs(tiles) do sea.release(t.waterguard) end
@@ -3975,11 +4106,13 @@ function M.newSession()
       if f.id then retireFar(f.id) end
       slotDrop(f.slot)
       if f.geo then
-        farGeoLamps(f, false)
+        M._farGeoLamps(f, false)
         for _, p in pairs(f.parts) do
           if p.id then retireFar(p.id) end
           slotDrop(p.slot)
         end
+      else
+        farLamps(key, f, false)
       end
     end
   end

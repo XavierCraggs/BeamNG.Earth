@@ -62,6 +62,56 @@ class FakeDem:
         return np.full(np.shape(lat), 10.0)
 
 
+class RunwayTerrainTest(unittest.TestCase):
+    def test_runway_survives_road_arch_water_and_tunnel_cut(self):
+        import airportfixtures
+        import airportgrade
+        import geodesy
+        import grading
+        import heightmap
+        import l0roads
+        import railunderpass
+        import runwaygeom
+
+        db, dem = airportfixtures.db(), FakeDem()
+        ag = airportgrade.AirportGrader(db, dem)
+        g = runwaygeom.geometry(db.runways_of("KTST")[0])
+        level = ag.plans_for(db.group(db.runways_of("KTST")[0]))[0].level
+        frame = geodesy.EnuFrame(g.lat_c, g.lon_c)
+        state = SimpleNamespace(cache_dir=None, dem=dem, md=SimpleNamespace(), widths=None, surface=None,
+                                airports=ag, sea=SimpleNamespace(carve=lambda la, lo, z: z - 18.0))
+        road = SimpleNamespace(apply=lambda la, lo, z, lift: z + 15.0)
+        size = heightmap.CHUNK
+        xs, ys = heightmap.sample_coords(0.0, 0.0, size)
+        lat, lon, _ = frame.enu_to_geodetic(xs, ys[:, None], 0.0)
+        core = runwaygeom.level_pad_dist(g, lat, lon) == 0
+        # The engine's outer guard ring is not a generated tunnel hole.
+        core[[0, -1], :] = False
+        core[:, [0, -1]] = False
+        expected = frame.geodetic_to_enu(lat, lon, level.height(lat, lon))[2]
+        with (tempfile.TemporaryDirectory() as d, mock.patch.object(blockworker, "_s", state),
+              mock.patch.object(blockworker, "tunnel_profiles", return_value=object()),
+              mock.patch.object(grading, "terrain_bumps", return_value=0.0),
+              mock.patch.object(roads, "block_arch_raise", side_effect=lambda a, b, f, la, lo, z, box: z + 25.0),
+              mock.patch.object(roads, "block_tunnel_holes", side_effect=lambda *a, **k: np.ones(core.shape, bool)),
+              mock.patch.object(railunderpass, "holes", return_value=None)):
+            for enabled in (True, False):
+                state.airports = ag if enabled else None
+                chunks = heightmap.ChunkCache()
+                state.anchor = lambda *a: (road, chunks)
+                info = blockworker.build(1, g.lat_c, g.lon_c, 15, heightmap.Q_DEFAULT, 0.0, 0.0, size,
+                                         d, "block.png", "block.ter")
+                heights, layers, _ = l0roads.read_ter(str(Path(d) / "block.ter"))
+                z = heights * info["q"] + info["zBase"]
+                if enabled:
+                    np.testing.assert_allclose(z[core], expected[core], atol=info["q"] + 0.01, rtol=0)
+                    self.assertFalse((layers[core] == heightmap.TER_HOLE).any())
+                    self.assertEqual(layers[1, 1], heightmap.TER_HOLE)
+                else:
+                    self.assertGreater(np.min(z[core] - expected[core]), 15.0)
+                    self.assertTrue((layers[core] == heightmap.TER_HOLE).all())
+
+
 class RoadsTileTest(unittest.TestCase):
     def test_same_as_in_process(self):
         f = features([[(-300, 100), (300, 100)], [(120, -100), (120, 300)]], ["secondary", "residential"])
