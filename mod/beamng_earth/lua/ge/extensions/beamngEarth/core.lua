@@ -79,6 +79,7 @@ local trees = require('beamngEarth/trees') -- trees, bushes, rocks (server veget
 local ambience = require('beamngEarth/ambience') -- forest wind and room tone (the stock core_audioForest)
 local pumpjacks = require('beamngEarth/pumpjacks') -- oil wells' pump jacks (server oilwells.py)
 local nightlights = require('beamngEarth/nightlights') -- the buildings' windows lit at night
+M._airfieldSignals = require('beamngEarth/airfieldsignals')
 pumpjacks.onCollide = roads.markCollisionDirty
 require('beamngEarth/windturbines').onCollide = roads.markCollisionDirty
 local parking = require('beamngEarth/parking') -- parked cars on the road tiles' spots (stock gameplay_parking)
@@ -3346,6 +3347,7 @@ local function onUpdate(dtReal, dtSim)
     pcall(ambience.update, st.anchorId, sea)      -- (sound never stops the world's updates)
     pcall(pumpjacks.update)
     pcall(nightlights.update)
+    pcall(M._airfieldSignals.update, dtReal, st.cam, nightlights.isNight())
     t = mark('sea+trees', t)
     local pb = nil
     if st.block then
@@ -3657,6 +3659,7 @@ local function onExtensionUnloaded()
   M._swapTeardown()     -- (a generation swap under way: its hold released, nothing of it left)
   M._restartTeardown()  -- (a world server restart's hold released)
   roads.clear()
+  M._airfieldSignals.reset()
   sea.clear()
   trees.clear()
   ambience.clear()

@@ -2900,6 +2900,8 @@ class Server:
             def elev(la, lo):
                 z = self.ground(anchor.frame, la, lo, self.dem.sample(la, lo, zoom), g)
                 return g.apply(la, lo, z, gradingmod.ROAD_LIFT) if g is not None else z
+            if self.airports is not None:
+                elev = self.airports.protect_sampler(elev)
             parts, n = terrainpatchmod.build(anchor.frame, elev, box, path)
         return [(f"{self.vfs_dir}/{os.path.basename(p)}", c) for p, c in parts], n
 
@@ -3107,7 +3109,8 @@ class Server:
                                                  blockcachemod.settings(g is not None, self.mapdata, self.road_widths,
                                                                         self.surface, self.sea, self.airports,
                                                                         getattr(self, "lids", None)),
-                                                 self.mapdata, self.surface, heightmap.ChunkCache())
+                                                 self.mapdata, self.surface, heightmap.ChunkCache(),
+                                                 airports=self.airports)
                         ws = self.surface is not None
                         if bc is not None and not bc.latest_is_current() \
                                 and bc._read(bc.block_key, None, bc.disk, ws) is None:
@@ -3529,6 +3532,8 @@ class Server:
         def drawn(la, lo):      # the block's ground: raised over the low arches as the terrain is (_make_heightmap_here)
             return roadsmod.block_arch_raise(anchor.tunnels, cell_fn, anchor.frame, la, lo, elev(la, lo),
                                              (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8))
+        if self.airports is not None:
+            drawn = self.airports.protect_sampler(drawn)
         cover = []                      # the ground carriageways for the decks' parapets (roadmesh.deck ground=)
         marks = []                  # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
         near_roads = []             # the ground carriageways near the tile (the median barriers': medians.tile_rows)
@@ -3605,11 +3610,11 @@ class Server:
                                                    if _bridge_fps else None), records=rail_rec)
         chunks += railsmod.tile_chunks(anchor.frame, tx, ty, cells, self.country(anchor), urban, records=rail_rec)
         if self.airports is not None:   # runway markings, drawn by the road mesh like the lane lines
-            chunks += self.airports.tile_chunks(anchor.frame, tx, ty, elev, roadsmod.tile_bbox)
+            chunks += self.airports.tile_chunks(anchor.frame, tx, ty, drawn, roadsmod.tile_bbox)
         try:                            # the taxiways' centrelines and runway holding markings (taxiwaymarks)
             chunks += taxiwaymarksmod.tile_chunks_md(
                 self.mapdata, roadsmod.cells_of_tile(anchor.frame, tx, ty, taxiwaymarksmod.REACH_M),
-                anchor.frame, tx, ty, elev, roadsmod.tile_bbox)
+                anchor.frame, tx, ty, drawn if self.airports is not None else elev, roadsmod.tile_bbox)
         except Exception as ex:         # (a marking is not worth the tile)
             log.debug("taxiway markings: %s: %s", type(ex).__name__, ex)
         x0, y0, _, _ = roadsmod.tile_bbox(tx, ty)
@@ -3812,15 +3817,8 @@ class Server:
             except Exception as ex:
                 log.warning("lights and fans: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             if self.airports is not None:
-                try:   # (a lit runway's edge / threshold / end lights, the taxiways' blue edge lights: airfieldlights)
-                    import airfieldlights
-                    db = self.airports.db
-                    props.extend(airfieldlights.tile_rows(anchor.frame, box, infra_fn,
-                                                          lambda k: db.in_cell(k, margin_m=airfieldlights.TAXI_REACH_M), elev,
-                                                          roads_fn=lambda k: self.mapdata.cell(k, layers=("roads",), kind="demand").layers.get("roads"),
-                                                          buildings_fn=bld_fn, reach_m=airfieldlights.CENTRE_REACH_M))
-                except Exception as ex:
-                    log.warning("airfield lights: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+                import airfieldlights
+                db = self.airports.db
                 try:   # (a windsock near each runway end: windsocks; along the runway, the wind would freeze in the tile)
                     import windsocks
                     props.extend(windsocks.tile_rows(anchor.frame, box, infra_fn,
@@ -3862,6 +3860,11 @@ class Server:
             import industry
             garage_sound = (garage_sound + industry.refinery_sound_rows(anchor.frame, tx, ty, self.mapdata, elev)
                             + industry.power_plant_sound_rows(anchor.frame, tx, ty, self.mapdata, elev))
+        if self.airports is not None:
+            lights = blockworker.airfield_near_rows(self.airports, self.mapdata, anchor.tunnels, cell_fn,
+                                                   anchor.frame, elev, box, infra_fn)
+            if lights:
+                props = (props or []) + lights
         import windturbines
         turbine_rows = windturbines.tile_turbines(
             anchor.frame, tx, ty, elev,
@@ -4882,7 +4885,7 @@ class Server:
             bc = blockcachemod.begin(self.cache_dir, anchor.frame, anchor.hm_zoom, cx, cy, self.layout.block, q,
                                      blockcachemod.settings(g is not None, self.mapdata, self.road_widths, self.surface,
                                                             self.sea, self.airports, getattr(self, "lids", None)),
-                                     self.mapdata, self.surface, anchor.chunks)
+                                     self.mapdata, self.surface, anchor.chunks, airports=self.airports)
             got = (bc.hit(self.out_dir, name, ter_name,
                           ground_at, self.surface is not None) if bc is not None else None)
             if bc is None and revisitmod.stale_only():      # (an older version's block alone was asked for)
@@ -4927,13 +4930,18 @@ class Server:
                 return roadsmod.block_arch_raise(tun, cell_fn, anchor.frame, la, lo, elev(la, lo),
                                                  (cx - half, cy - half, cx + half, cy + half))
         l0_st = {}              # (a provisional block's L0 roads: its painted roads' corridors flattened, l0roads.py)
+        post = l0roads.post_for(anchor.frame, self.surface, cx, cy, self.layout.block, l0_st) if provisional else None
+        if self.airports is not None:
+            if provisional:
+                post = self.airports.protect_block_post(anchor.frame, post)
+            else:
+                gen = self.airports.protect_sampler(gen)
+
         def heights():
             info = heightmap.generate(anchor.frame, gen,
                                       os.path.join(self.out_dir, name), cx, cy, q=q,
                                       size=self.layout.block, keep=keep, chunks=None if provisional else anchor.chunks,
-                                      ground_at=ground_at,
-                                      post=l0roads.post_for(anchor.frame, self.surface, cx, cy, self.layout.block, l0_st)
-                                      if provisional else None, disk=bc.disk if bc is not None else None)
+                                      ground_at=ground_at, post=post, disk=bc.disk if bc is not None else None)
             stages = {"heights": time.perf_counter() - t0, "grading": grade_s[0], "gradingCpu": grade_s[1],
                       "heightsCpu": time.thread_time() - c0, **part_s, **l0_st}
             return info, stages
@@ -5054,6 +5062,8 @@ class Server:
         under = railunderpass.holes(self.mapdata, anchor.frame, keep, cx, cy, heightmap.SQUARE, elev)
         if under is not None:
             holes = under if holes is None else (holes | under)
+        if self.airports is not None:
+            holes = self.airports.without_level_holes(keep["lat"], keep["lon"], holes, heightmap.SQUARE)
         if holes is None or not holes.any():
             return idx
         idx = np.zeros(holes.shape, np.uint8) if idx is None else idx
@@ -7508,6 +7518,8 @@ class Server:
                                             zoom, ref, self.layout).result()
             if self.sea is not None:
                 base = seacarvemod.SeaDem(base, None)
+            if self.airports is not None:
+                base = self.airports.wrap(base, core_only=True)
             return farfield.build_global(base, tile.z, tile.x, tile.y, zoom, ref, self.layout)
         node = tile.base if isinstance(tile, farfield.Piece) else tile
         lvl = node.level
@@ -7523,6 +7535,8 @@ class Server:
             grader = self.grader_for(anchor)
             src = (gradingmod.GradedDem(base, grader) if lvl <= 0 else gradingmod.DeckGroundDem(base, grader)) \
                 if grader is not None else base
+            if self.airports is not None:
+                src = self.airports.wrap(src, core_only=True)
             built = farfield.build_tile(anchor.frame, src, node, zoom, q, ref,
                                         with_sink=self.near_visual in BLOCK_DRAWN, layout=self.layout)
         return farfield.clip_built(built, tile.quad) if node is not tile else built

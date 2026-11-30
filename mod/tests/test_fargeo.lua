@@ -20,6 +20,14 @@ for _, m in ipairs({ 'trees', 'nightlights', 'parking', 'gasstations', 'pumpjack
   package.loaded['beamngEarth/' .. m] = rec(m)
 end
 rawset(package.loaded['beamngEarth/gasstations'], 'MATERIAL_FILES', {})
+local signals = require('beamngEarth/airfieldsignals')
+for _, fn in ipairs({ 'onRows', 'dropKey', 'reset' }) do
+  local real = signals[fn]
+  signals[fn] = function(...)
+    calls[#calls + 1] = { 'airfieldsignals', fn, ... }
+    return real(...)
+  end
+end
 local function called(mod, fn, arg1)
   local out = {}
   for _, c in ipairs(calls) do
@@ -281,6 +289,150 @@ do
   for _ = 1, 5 do run(1, B) end
   T.check(roads.nearShowsBuildings(K3) and #called('trees', 'dropKey', 'g:FLF' .. K3) > drops,
     'its road geotile shows its own buildings: the far tile lights dropped')
+end
+
+local function lastCall(mod, fn, key)
+  local c = called(mod, fn, key)
+  return c[#c]
+end
+
+local function signalRow(group, id)
+  return { group, 17, 23, 120, 38, 1, 1, 0, 'papi', 3.5, id, 'runway:end:papi' }
+end
+
+local function checkSignal(key, source, near, x, y, z, yaw)
+  local c = lastCall('airfieldsignals', 'onRows', key)
+  T.check(c ~= nil and c[5] == near and #c[4] == 1, 'one signal registered in its LOD: ' .. key)
+  local row = c[4][1]
+  T.check(row[1] == source[1] and row[9] == source[9] and row[10] == source[10]
+    and row[11] == source[11] and row[12] == source[12], 'the base group, signal and identities are preserved')
+  T.near(row[2], x, 1e-9, 'signal x: ' .. key)
+  T.near(row[3], y, 1e-9, 'signal y: ' .. key)
+  T.near(row[4], z, 1e-9, 'signal z: ' .. key)
+  T.near(row[5], yaw, 1e-9, 'signal yaw: ' .. key)
+end
+
+do
+  local k, gk = geotile.key(gx + 8, gy + 8), geotile.key(gx + 9, gy + 8)
+  local kframe = { geotile.centre(17, gx + 8, gy + 8) }
+  local fk, nk = 'far:' .. roads.farGeoKey('F', k) .. ':' .. gk, roads.geoKey(k)
+  local signal = signalRow('afl_white', 'runway:end:papi:1')
+  local unknown, malformed = signalRow('afl_white', 'unknown'), signalRow('afl_white', 'malformed')
+  unknown[9], malformed[9] = 'future', nil
+  local group = { pivot = 85, signals = { signal, unknown, malformed },
+    rows = { { 1, 2, 3, 1, 34, 'papi', 3.5, 'misplaced', 'runway' } } }
+  local far = { key = k, frame = kframe, h = 'signal-only', lamps = { [gk] = group } }
+  local function placed(key, row, near, frame, anchor, pivot)
+    local pl = geotile.placement(frame, anchor, 0, 0, pivot)
+    local x, y, z = geotile.apply(pl, row[2], row[3], row[4])
+    checkSignal(key, row, near, x, y, z, row[5] + geotile.yawOf(pl))
+  end
+  local packed = roads.flatLamps(far.lamps)
+  T.check(packed[gk].flat == nil and #packed[gk].signals == 1 and roads.hasAirfield(packed),
+    'flatLamps admits only the valid signal, with no static fallback or packed array')
+  roads.onFarTile(farMsg(k, nil, far), 1)
+  run(1, B)
+  placed(fk, signal, false, geotile.frameOf(gk), B, group.pivot)
+  T.check(#called('trees', 'onGeoRows', 'FLF' .. gk) == 0, 'a signal-only meshless far group makes no Forest')
+
+  roads.transform(B:worldTransformTo(A, 0, 0, 0), geodesy)
+  roads.replace(A, 2)
+  run(2, A)
+  placed(fk, signal, false, geotile.frameOf(gk), A, group.pivot)
+  T.check(#called('airfieldsignals', 'onRows', fk) == 2, 'a visible far signal is re-placed once at rebase')
+
+  local near, steady = signalRow(1, signal[11]), { 0, 4, 5, 8, 17, 1, 1, 0 }
+  local props = { groups = { 'lampglow', 'afl_white' }, items = { unknown, steady, near, malformed } }
+  local msg = { anchorId = 2, key = k, data = { frame = kframe, h = 'near', props = props } }
+  roads.onTile(msg, 2, A)
+  run(2, A)
+  placed(nk, near, true, geotile.frameOf(k), A, 0)
+  T.check(#called('airfieldsignals', 'dropKey', fk) == 1, 'near content hides its meshless far signals')
+  local function checkStatic()
+    local t = lastCall('trees', 'onGeoRows', 'p' .. k)
+    local n = lastCall('nightlights', 'onRows', nk)
+    T.check(#t[5] == 1 and t[5][1] == steady and #n[4] == 1 and n[4][1][1] == steady[1],
+      'neither static prop consumer receives a dynamic record')
+  end
+  checkStatic()
+  roads.onTile(msg, 2, A)   -- same hash; the Forest stub reports its content missing, as on reconnect
+  checkStatic()
+  T.check(#called('trees', 'onGeoRows', 'p' .. k) == 2 and #called('airfieldsignals', 'onRows', nk) == 2,
+    'same-content ingest reinstates signals and sends only steady props to Forest')
+  roads.replace(B, 3)
+  run(3, B)
+  placed(nk, near, true, geotile.frameOf(k), B, 0)
+  T.check(#called('airfieldsignals', 'onRows', fk) == 2, 'hidden far signals stay off through a rebase')
+
+  msg.anchorId, props.items = 3, {}
+  roads.onTile(msg, 3, B)
+  T.check(#called('airfieldsignals', 'dropKey', nk) == 1, 'an empty replacement clears the previous near signals')
+  roads.onDrop(msg)
+  run(3, B)
+  placed(fk, signal, false, geotile.frameOf(gk), B, group.pivot)
+  roads.onFarTile(farMsg(k, nil, { frame = kframe, h = 'empty' }), 3)
+  T.check(#called('airfieldsignals', 'dropKey', fk) == 2, 'an empty replacement clears the previous far signals')
+  roads.onFarTile(farMsg(k, nil, far), 3)
+  run(3, B)
+  roads.onFarDrop({ anchorId = 3, key = k })
+  T.check(#called('airfieldsignals', 'dropKey', fk) == 3, 'a meshless far drop clears signals immediately')
+end
+
+do
+  roads.clear()
+  roads.setGeo(false)
+  roads.setFarGeo(false)
+  local k, nk = '4_6', '3:4_6'
+  local fk = 'far:' .. nk
+  local near, far = signalRow(1, 'legacy-fixture'), signalRow('afl_white', 'legacy-fixture')
+  local raw = { far[2], far[3], far[4], 1, far[5], far[9], far[10], far[11], far[12] }
+  local bad = { 7, 8, 9, 1, 21, 'future', 0, 'bad', 'runway' }
+  local sparse = { 7, 8, 9, 1, [7] = 0, [8] = 'bad', [9] = 'runway' }
+  local legacy = { anchorId = 3, key = k, data = { lamps = { raw, bad, sparse } } }
+  local static = #called('trees', 'onRows')
+  roads.onFarTile(legacy, 3)
+  run(3, B)
+  checkSignal(fk, far, false, far[2], far[3], far[4], far[5])
+  T.check(#called('trees', 'onRows') == static, 'legacy meshless signals and malformed far rows make no Forest')
+
+  local props = { groups = { 'lampglow', 'afl_white' }, items = { near, { 0, 1, 2, 3, 0, 1, 1, 0 } } }
+  local road = { anchorId = 3, key = k, data = { chunks = {}, props = props } }
+  roads.onTile(road, 3, B)
+  checkSignal(nk, near, true, near[2], near[3], near[4], near[5])
+  T.check(#lastCall('trees', 'onRows', 3)[5] == 1 and #lastCall('nightlights', 'onRows', nk)[4] == 1,
+    'legacy near props split before both static consumers')
+
+  local shift = B:worldTransformTo(A, 40, 50, 120)
+  roads.transform(shift, geodesy)
+  roads.replace(A, 4)
+  run(4, A)
+  local x, y, z = shift:apply(far[2], far[3], far[4])
+  local yaw = far[5] + geotile.yawOf(shift)
+  checkSignal(fk, far, false, x, y, z, yaw)
+  checkSignal(nk, near, true, x, y, z, yaw)
+  roads.onFarDrop(legacy)
+  roads.onDrop(road)
+  T.check(not lastCall('airfieldsignals', 'dropKey', fk) and not lastCall('airfieldsignals', 'dropKey', nk),
+    'an old-frame drop leaves the legacy ghosts for handover')
+  local ghostMax = roads.GHOST_MAX_S
+  roads.GHOST_MAX_S = -1
+  run(4, A)
+  roads.GHOST_MAX_S = ghostMax
+  T.check(lastCall('airfieldsignals', 'dropKey', fk) and lastCall('airfieldsignals', 'dropKey', nk),
+    'legacy ghost expiry removes both registrations')
+
+  local mixed = { anchorId = 4, key = k, data = {
+    shape = '/s/legacy_far.cdae', pos = { 0, 0, 0 }, lamps = { raw, bad, sparse, { 7, 8, 9 } } } }
+  roads.onFarTile(mixed, 4)
+  run(4, A)
+  checkSignal('far:4:' .. k, far, false, far[2], far[3], far[4], far[5])
+  local t = lastCall('trees', 'onRows', 4)
+  T.check(t and #t[5] == 1 and t[5][1][1] == 0 and t[5][1][2] == 7,
+    'a mixed legacy far tile registers its ordinary street lamp and no modern fallback')
+  roads.clear()
+  T.check(lastCall('airfieldsignals', 'dropKey', 'far:4:' .. k), 'clear removes legacy far signals')
+  roads.reset()
+  T.check(lastCall('airfieldsignals', 'reset') ~= nil, 'level reset clears the signal rig')
 end
 
 T.done('test_fargeo')

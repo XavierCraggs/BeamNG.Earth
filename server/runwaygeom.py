@@ -81,6 +81,8 @@ GRADE_MARGIN = 0.0025       # a standard runway's local grade may exceed |overal
 BLEND_SLOPE = 0.25          # 1:4: the blend ramp's steepest added slope
 B_MIN, B_MAX = 20.0, 250.0  # m, blend width range
 PROTECT_M = 30.0            # m: a later runway fades out over this distance around an earlier one's pavement
+LEVEL_PAD_M = 3.0           # protect the physics lattice around the pavement
+LEVEL_FADE_M = 8.0
 MAX_REACH = max(l.strip_half for l in LIMITS.values()) + B_MAX + 10.0   # m beyond the runway: footprints
 TARGET_TOL = (10.0, 0.03)   # data end elevations agree with the DEM: |difference| <= max(10 m, 3 % L)
 TARGET_BIAS = 60.0          # m: larger data-DEM offsets are a datum or data error: DEM ends
@@ -206,6 +208,18 @@ def _smooth(r, ds, lam):
 
 
 @dataclass(frozen=True)
+class LevelPlane:
+    """A single physical runway surface in the reference runway's tangent frame."""
+    frame: geodesy.EnuFrame
+    up: float
+
+    def height(self, lat, lon):
+        _, _, u0 = self.frame.geodetic_to_enu(lat, lon, 0.0)
+        _, _, u1 = self.frame.geodetic_to_enu(lat, lon, 1.0)
+        return (self.up - u0) / (u1 - u0)
+
+
+@dataclass(frozen=True)
 class Plan:
     """A runway's graded surface: its Geometry, the fitted centreline profile and the blend width."""
     geom: Geometry
@@ -220,6 +234,7 @@ class Plan:
     stats: dict
     order: int = 0
     end_grades: tuple = (0.0, 0.0)               # dz/ds at le and he, continued beyond the ends
+    level: LevelPlane | None = None
 
     @property
     def key(self):
@@ -249,12 +264,20 @@ def _end_level(s, d, at_le, span):
     return float(ym - k * xm)
 
 
-def plan(rw, elev_fn, order=0, dem_res=None):
+def plan(rw, elev_fn, order=0, dem_res=None, *, level=None):
     """The Plan of one runway over the elevation sampler elev_fn(lat, lon) (the DEM, or the field
     already graded by the runways before it: plan_group). dem_res: the DEM's native pixel size there
     (m; None = fine): above COARSE_DEM_M a steep runway's profile is kept stiffer, since the DEM's
     shape there is mostly resampling steps."""
     g = geometry(rw)
+    if level is not None:
+        s = np.array([0.0, g.length])
+        lat, lon = g.latlon(s, 0.0)
+        z = level.height(lat, lon)
+        d = np.asarray(elev_fn(lat, lon), np.float64)
+        p = Plan(g, s, z, d, tuple(z), "level", False, 0.0, B_MIN, {}, order=order, level=level)
+        blend, edge_max = _blend_width(p, elev_fn)
+        return replace(p, blend=blend, stats={"strip_edge_max_m": edge_max, "blend_m": blend})
     lim = g.limits
     L = g.length
     ds = min(15.0, max(3.0, L / 300.0))
@@ -360,8 +383,9 @@ def _blend_width(p, elev_fn):
     tt = np.concatenate([np.full(ns, -th), np.full(ns, th), np.linspace(-th, th, nt), np.linspace(-th, th, nt)])
     lat, lon = g.latlon(ss, tt)
     dem = np.asarray(elev_fn(lat, lon), np.float64)
-    zg = _strip(p, ss, tt, dem)
-    m = float(np.abs(zg - dem).max())
+    zg = _strip(p, ss, tt, dem, lat, lon)
+    delta = np.abs(zg - dem)
+    m = float(delta[np.isfinite(delta)].max(initial=0.0))
     return float(np.clip(1.5 * m / BLEND_SLOPE, B_MIN, B_MAX)), m
 
 
@@ -382,11 +406,15 @@ def _paved_dist(g, s, t):
     return dnp.hypot(np.maximum(np.abs(t) - g.paved_half, 0.0), np.maximum(np.maximum(-s, s - g.length), 0.0))
 
 
-def _strip(p, s, t, dem):
+def _strip(p, s, t, dem, lat=None, lon=None):
     """The graded strip's height: the terrain clamped to within strip_slope * d of the pavement."""
     g = p.geom
     d = _paved_dist(g, s, t)
-    zc = _core(p, s, t) + p.extension(s)
+    if p.level is None:
+        zc = _core(p, s, t) + p.extension(s)
+    else:
+        zc = p.level.height(lat, lon)
+        dem = np.where(np.isfinite(dem), dem, zc)
     k = g.limits.strip_slope * d
     return np.clip(dem, zc - k, zc + k)
 
@@ -444,7 +472,7 @@ def apply(plans, lat, lon, elev):
         hit = w > 0
         if not hit.any():
             continue
-        zg = _strip(p, s, t, prev)
+        zg = _strip(p, s, t, prev, la, lo)
         earlier = [q for q in plans[:k] if _overlaps(q, p)]
         if earlier:
             w = w * (1.0 - _protect(earlier, la, lo))
@@ -452,6 +480,59 @@ def apply(plans, lat, lon, elev):
         wout[m] = np.maximum(wout[m], w)
         zone[m] = np.maximum(zone[m], np.where(w > 0, zn, 0))
     return z, wout, zone
+
+
+def level_bounds(g, pad=LEVEL_PAD_M):
+    """Bounding box of the padded runway pavement."""
+    s0, s1, t = -pad, g.length + pad, g.paved_half + pad
+    lat, lon = g.latlon([s0, s1, s1, s0], [-t, -t, t, t])
+    # The extrema of the geographic rectangle need not lie exactly at its corners.
+    eps = 1e-5
+    return lat.min() - eps, lon.min() - eps, lat.max() + eps, lon.max() + eps
+
+
+def level_pad_dist(g, lat, lon):
+    """Horizontal distance from the protected rectangle, zero inside."""
+    s, t = g.st(lat, lon)
+    return dnp.hypot(np.maximum(np.abs(t) - g.paved_half - LEVEL_PAD_M, 0.0),
+                     np.maximum(np.maximum(-s, s - g.length) - LEVEL_PAD_M, 0.0))
+
+
+def apply_level_core(plans, lat, lon, z, *, frame=None):
+    """Apply the exact plane inside each padded runway; fade only outside the pad.
+
+    Plans arrive in grading order. An earlier pad wins over a later pad and
+    any pad wins over a fade, regardless of input heights.
+    """
+    lat, lon = np.asarray(lat), np.asarray(lon)
+    out = z
+    best = None
+    for p in plans:
+        if p.level is None:
+            continue
+        la0, lo0, la1, lo1 = level_bounds(p.geom, LEVEL_PAD_M + LEVEL_FADE_M)
+        ids = np.flatnonzero((lat >= la0) & (lat <= la1) & (lon >= lo0) & (lon <= lo1))
+        if not ids.size:
+            continue
+        x = level_pad_dist(p.geom, lat.flat[ids], lon.flat[ids]) / LEVEL_FADE_M
+        w = 1.0 - x * x * (3.0 - 2.0 * x)
+        m = x < 1.0
+        if best is not None:
+            m &= w > best.flat[ids]
+        ids, w = ids[m], w[m]
+        if not ids.size:
+            continue
+        if best is None:
+            best = np.zeros(lat.shape)
+            out = np.array(z, dtype=np.float64, copy=True)
+        la, lo = lat.flat[ids], lon.flat[ids]
+        exact = p.level.height(la, lo)
+        if frame is not None:
+            exact = np.asarray(frame.geodetic_to_enu(la, lo, exact)[2])
+        prev = np.asarray(z).flat[ids]
+        out.flat[ids] = np.where((w == 1.0) | ~np.isfinite(prev), exact, prev + w * (exact - prev))
+        best.flat[ids] = w
+    return out
 
 
 def _overlaps(a, b):
@@ -465,14 +546,14 @@ def order_key(rw):
     return (-round(float(rw.length_m), 3), rw.id)
 
 
-def plan_group(runways, elev_fn, dem_res=None):
+def plan_group(runways, elev_fn, dem_res=None, *, level=None):
     """Plans for runways whose fields may overlap, in grading order: each fitted on the field graded
     by the ones before it."""
     plans = []
     for i, rw in enumerate(sorted(runways, key=order_key)):
         done = tuple(plans)
-        fn = elev_fn if not done else (lambda la, lo, done=done: apply(done, la, lo, elev_fn(la, lo))[0])
-        plans.append(plan(rw, fn, order=i, dem_res=dem_res))
+        fn = elev_fn if not done or level is not None else (lambda la, lo, done=done: apply(done, la, lo, elev_fn(la, lo))[0])
+        plans.append(plan(rw, fn, order=i, dem_res=dem_res, level=level))
     return plans
 
 

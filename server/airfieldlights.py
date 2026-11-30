@@ -1,70 +1,16 @@
-"""Airfield lights: a lit runway's edge, threshold and end lights and an airport's blue taxiway edge lights, as points
-of light for the mod's glow items (the street lamps' lampglow mechanism: one forest item per light, a glowing ball,
-night only; GROUPS names the group of each colour). Pure: lat / lon points, no heights (tile_rows takes the ground).
+"""Generate airport light fixtures from runway data and mapped taxiways.
 
-runway_lights(rw) -> Lights: only a runway with lighted set and not closed (nor on water). In the runway's frame
-(runwaygeom: s along it from the low-numbered end, t across): white edge lights every EDGE_SPACING_M (a whole number of
-equal steps, a light at each end) EDGE_OUT_M outside the edge both sides, the last min(CAUTION_M, a third) of each end
-yellow (ICAO Annex 14's caution zone); a green threshold bar across the runway at each threshold (the
-displaced one, when the data has it) and a red end bar BAR_OUT_M beyond each end, a light every BAR_SPACING_M across.
-Approach lights and PAPI (kinds "approach", "papi", in runway_lights): before each end of a lit paved runway at a large
-airport or over APPROACH_MIN_RUNWAY_M, a white centreline row from APPROACH_STEP_M out every APPROACH_STEP_M to
-APPROACH_LEN_M (a 900 m line; below: barrettes) with crossbars of APPROACH_BAR_W_M at APPROACH_BAR2_AT_M and APPROACH_BAR_AT_M; at every lit paved runway of
-PAPI_MIN_RUNWAY_M or more a PAPI at each landing end: four lights PAPI_STEP_M apart, the first PAPI_OFF_M left of the
-runway edge (as the landing aircraft sees it) PAPI_AT_M past the threshold, the two nearer the runway red and the two
-outer white (the on-slope look). The lights stand on the ground (the extended centreline is not checked for water,
-roads or buildings by runway_lights: tile_rows leaves out what stands on them, below).
-ils_masts(rw) -> [Mast]: the ILS aerials of a paved open runway over ILS_MIN_RUNWAY_M, forest rows of the mod's static
-groups ils_loc (a localizer array, a 30 m wide, 3 m high row of dipoles on a frame) and ils_gs (a 15 m glide-slope lattice
-mast): the localizer of each approach LOC_AT_M past the far end on the centreline (between the approach lights' rows)
-facing down the runway, the glide-slope mast GS_OFF_M off the centreline GS_AT_M past the threshold, on the side opposite
-the PAPI, facing the approach. Shapes: tools/build_ils.py, trees.lua CATALOG (origin on the ground, front local +Y).
-Approach barrettes, red side rows, touchdown zone lights and wing bars (the user, 2026-11-17: the lights read thin beside the
-photographs, fork/refs/lights l1, l2; ICAO Annex 14 5.3 and FAA AC 150/5340-30 for the layout): the approach line is a white
-barrette (APPROACH_BARRETTE_N lights APPROACH_BARRETTE_STEP_M apart across the centreline) every APPROACH_STEP_M to
-APPROACH_LEN_M with crossbars at APPROACH_BAR2_AT_M and APPROACH_BAR_AT_M. On a CAT II / III runway (over CAT_MIN_RUNWAY_M or at a
-large airport) red side-row barrettes (SIDE_ROW_N lights, SIDE_ROW_OFF_M off the centreline) over the last SIDE_ROW_LEN_M before
-the threshold, and white touchdown zone barrettes (kind "tdz": TDZ_N lights, TDZ_OFF_M off the centreline) every TDZ_STEP_M over
-the first min(TDZ_LEN_M, half the runway) of each end. A green wing bar (kind "wing": WING_N lights WING_STEP_M apart outward from
-the edge lights' line) each side of every threshold of a lit runway. runway_lights(rw, far=True): each barrette its middle light
-(the far tiles).
-taxiway_lights(feats, runways) -> Lights: blue lights TAXI_SPACING_M apart along both edges (TAXI_OUT_M outside) of the
-paved taxiways (infrastructure Features: subtype "airport", class "taxiway"; the width, the unpaved test and the
-defaults are aeroways') at airports whose nearest open runway (within TAXI_REACH_M) is lighted; none inside an apron,
-inside a runway's half width + RUNWAY_CLEAR_M, nor within another taxiway's or taxilane's pavement (a junction's, the
-inner side of a tight bend) nor on a way tagged lit=no.
-tile_rows(frame, box, infra_fn, runways_fn, elev, keys=None, roads_fn=None, buildings_fn=None, masts=True, skip=(),
-far=False) -> forest rows
-[group, x, y, z, yaw, scale, height, rank] of the lights a road tile owns (the group's shape is 1 m high: height 1), as
-areaprops' rows, and of the ILS masts (their own groups, the catalogue's height, the yaw the server's, as windsocks').
-The tile's own clearance (_cleared, from the data of the cells round the equipment: aeroways.pads without the runways'
-strips, the buildings' footprints, windsocks.road_lines): an approach light, a PAPI unit or an ILS aerial that falls on
-an apron or taxiway pad, inside a building (an aerial's own half width round it too) or within CLEAR_ROAD_M of a road
-line is left out, and the approach row of that end with it from that light out (a localizer array stood on Brisbane's
-domestic apron, 315 m past a runway end). No approach lights nor ILS aerials for a runway of a closed airport.
+OurAirports gives a runway lighting flag, not a fixture inventory. These
+layouts are simulation approximations. See the FAA AIM, Chapter 2, Section 1,
+for the signal indications, and FAA AC 150/5345-46F for guard light fixtures.
 
-far_points(frame, box, infra_fn, runways_fn, elev) -> [x, y, z, c] of the same lights for the far and skyline tiles (no ILS
-aerials, one light a barrette, none of the FAR_SKIP kinds: the counts), which carry them as glow points beside their street lamps
-(blockworker._lamps_by_geotile; the mod's roads.lua draws them in these groups, to the street lamps' distance).
-lights_of_cells(keys, la, lo, infra_fn, runways_fn, ...) -> (Lights, [Mast]): tile_rows' lights before they are rows (tools/airport_map.py
---lights draws them).
+Runway layouts are cached by runway data. Taxiway centreline and guard lights
+use the same airport scene as the markings. Clearance checks use the map cells
+around the fixtures so adjacent tiles can make the same decision.
 
-taxiway_centre_lights(feats_list, runways) -> Lights: the lights of the taxiways' centrelines as PAINTED (taxiwaymarks._mapped_runs:
-smoothed, cut at the runways) at the airports the blue edge lights are at (a taxiway, not a taxilane, not lit=no, its nearest open
-runway lit; the user, 2026-11-17: "taxiway centreline lights"). Green centre lights (kind "taxicl"), 30 m apart on the straights
-and TAXI_CURVE_STEP_M where the line turns (ICAO Annex 14 5.3: at most 30 m, closer on curves); none on a stand's lead-in (those
-are standpaths', not mapped ways) nor on a runway but the lead-on / lead-off part: where a line meets a runway, from the runway's
-end of it back to the way's runway holding position (LEAD_DEFAULT_M without one) lights LEAD_SPACING_M apart, alternately green
-and yellow, the first (at the runway) green (kind "lead"). At each holding position (taxiwaymarks' sites, where the marking is
-painted) a red stop bar (kind "stopbar": a light every STOPBAR_STEP_M across the taxiway) and runway guard lights (kind "guard": a
-yellow pair GUARD_PAIR_M apart each side, GUARD_OUT_M outside the edge, GUARD_LIFT_M higher than the rest as the elevated units are;
-steady: the glow balls do not flash). The lights of a list of Features are kept on its taxiwaymarks Scene. A tile takes them from
-the whole airport's Scene (airportscene: every cell of the airport, made once and cut to the tile; the user, 2026-11-17: "build each
-airport's scene once"; airport_centre_lights), from its own cells' only where the airport could not be read whole.
-
-Every light is a pure function of its runway's data or its Features, kept: a runway's by its data's signature (a bounded
-module cache), a Features' on the Features by the runways it was asked with (so every tile of a cell shares them). A
-cell with no airport costs one membership test; a Features of anywhere else gives nothing.
+The owning tile sets the fixture heights. Ordinary glows and ILS masts keep
+their forest rows. Directional and flashing signals have extra fields for the
+renderer, which determines their appearance from the camera and elapsed time.
 """
 import logging
 import math
@@ -75,7 +21,9 @@ import aeroways
 import dmath
 import dnp
 import geotiles
+import geodesy
 import polygon
+import revisit
 import runwaygeom
 
 log = logging.getLogger(__name__)
@@ -83,9 +31,8 @@ log = logging.getLogger(__name__)
 WHITE, GREEN, RED, BLUE, YELLOW = "white", "green", "red", "blue", "yellow"
 COLOURS = (WHITE, GREEN, RED, BLUE, YELLOW)
 EDGE, THRESHOLD, END, TAXI, APPROACH, PAPI, CENTRE = "edge", "threshold", "end", "taxi", "approach", "papi", "centre"
-TAXICL, LEAD, STOPBAR, GUARD, TDZ, WING = "taxicl", "lead", "stopbar", "guard", "tdz", "wing"
-KINDS = (EDGE, THRESHOLD, END, TAXI, APPROACH, PAPI, CENTRE, TAXICL, LEAD, STOPBAR, GUARD, TDZ, WING)   # (new kinds last:
-                                                                                  # the rows' kind numbers stay)
+TAXICL, LEAD, GUARD, TDZ, WING, CHASE, REIL = "taxicl", "lead", "guard", "tdz", "wing", "chase", "reil"
+KINDS = (EDGE, THRESHOLD, END, TAXI, APPROACH, PAPI, CENTRE, TAXICL, LEAD, GUARD, TDZ, WING, CHASE, REIL)
 # The mod's group per colour: one glow ball shape + tinted night materials each (tools/build_lamp_glow.py's balls in the
 # colour: nightlights.lua MATERIALS / trees.lua CATALOG, GROUP_MAX_M, groupOff, setGroupEnabled at dusk).
 GROUPS = {c: "afl_" + c for c in COLOURS}
@@ -98,14 +45,12 @@ EDGE_SPACING_M = 60.0           # runway edge lights (FAA AC 150/5340-30 / ICAO:
 EDGE_OUT_M = 1.0                # m outside the runway edge
 CAUTION_M = 600.0               # the yellow end zone of the edge lights (or a third of the runway: the shorter)
 APPROACH_MIN_RUNWAY_M = 1800.0  # approach lights on a runway longer than this (or at a large airport)
-CENTRE_SPACING_M = 30.0         # runway centreline lights (ICAO 5.3.12: 15 m on the precision runways, 30 m on the others;
-                                # 15 m read too dense in game, the user, 2026-11-17: "twice as spaced out"), on the runways
-                                # with approach lights, white threshold to threshold (the user, 2026-11-17: "no center
-                                # runway line"; the balls shine every way, so not the ICAO red / white end coding, which
-                                # would show red at the end a landing aircraft touches down at)
+CENTRE_SPACING_M = 30.0         # m between centreline lights on a paved runway with approach lights
+CENTRE_RED_M = 300.0            # m from the physical departure end with steady red lights
+CENTRE_ALTERNATE_M = 900.0      # m from the physical departure end where red and white begin to alternate
 CAT_MIN_RUNWAY_M = 2400.0       # the CAT II / III extras (red side rows, touchdown zone lights): a runway longer than this or at a
                                 # large airport (the user, 2026-11-17)
-APPROACH_LEN_M = 900.0          # m: the approach lights' line (from the runway's end out)
+APPROACH_LEN_M = 900.0          # m from the landing threshold to the outermost approach barrette
 APPROACH_STEP_M = 30.0          # m between the barrettes (ICAO Annex 14: one every 30 m, the CAT I to III centreline)
 APPROACH_BARRETTE_N = 5         # a barrette: this many white lights across the centreline, 1 m apart (the photographs, l1 / l2)
 APPROACH_BARRETTE_STEP_M = 1.0
@@ -113,6 +58,9 @@ APPROACH_BAR_AT_M = 300.0       # the crossbar's distance from the end
 APPROACH_BAR2_AT_M = 150.0      # the second crossbar (CAT II / III: crossbars at 150 m and 300 m)
 APPROACH_BAR_W_M = 30.0         # their width, a light every APPROACH_BAR_STEP_M
 APPROACH_BAR_STEP_M = 3.0
+CHASE_IN_M = 330.0              # m from the threshold to the innermost flasher
+CHASE_LIFT_M = 0.5              # m above the steady lens
+REIL_OUT_M = 12.0               # m outside each runway edge at the threshold
 SIDE_ROW_LEN_M = 270.0          # the red side-row barrettes: over the last 270 m before the threshold (ICAO: 270 m of the CAT II / III
 SIDE_ROW_N = 3                  # ... system), SIDE_ROW_N lights across (1 m apart), their middle SIDE_ROW_OFF_M either side of the centre
 SIDE_ROW_OFF_M = 9.0            # ... (in line with the touchdown zone barrettes); none where the 150 m crossbar stands
@@ -122,11 +70,12 @@ TDZ_N = 3                       # ... TDZ_OFF_M either side of the centreline
 TDZ_OFF_M = 9.0
 WING_N = 5                      # threshold wing bars (Annex 14: at least five lights, 10 m, outward from the edge lights' line):
 WING_STEP_M = 2.5               # ... green, each side of the threshold, the innermost WING_IN_M outside the edge lights' line (the
-WING_IN_M = 1.0                 # ... edge light that stands at the threshold is not one of them: lights are one a half metre)
+WING_IN_M = 1.0                 # m between the edge light line and the innermost wing light
 PAPI_MIN_RUNWAY_M = 900.0       # a PAPI on a lit paved runway this long (300 m past each threshold: the units clear)
 PAPI_AT_M = 300.0               # m past the threshold
 PAPI_OFF_M = 15.0               # the first unit this far outside the runway's edge, on the landing aircraft's left
 PAPI_STEP_M = 9.0               # m between the four units
+PAPI_ANGLES = (3.5, 19 / 6, 17 / 6, 2.5)  # degrees, from the innermost unit outward
 ILS_MIN_RUNWAY_M = 1800.0       # the ILS aerials on a runway longer than this
 LOC_AT_M = 315.0                # m past the far end: the localizer (between the approach lights' 300 m and 330 m rows)
 GS_AT_M = 300.0                 # m past the threshold: the glide-slope mast
@@ -149,13 +98,12 @@ LEAD_NEAR_M = 2.5               # ... the end of a painted run within this of a 
                                 # ... RUNWAY_GAP_M = 1 m outside the edge, or runs it on to the centreline)
 LEAD_HOLD_NEAR_M = 2.0          # ... a holding position within this of the run is on it
 LEAD_HOLD_MAX_M = 160.0         # ... and within this of the runway's end of it (taxiwaymarks.HOLD_MAX_M and the run's end)
-STOPBAR_STEP_M = 3.0            # stop bar: red lights across the taxiway at most this far apart (ICAO Annex 14: 3 m)
 GUARD_OUT_M = 3.0               # runway guard lights: a pair each side, this far outside the taxiway's edge ...
-GUARD_PAIR_M = 1.5              # ... the pair this far apart along the taxiway (the wig-wag's two lamps)
+GUARD_PAIR_M = 1.5              # ... lateral spacing between the two lamps in a pair
 GUARD_LIFT_M = 1.0              # ... on their posts: this far over the other lights (LIFT_KIND_M)
 CENTRE_REACH_M = 280.0           # the cells a road tile's centre lights are made from: those its painted markings read (taxiwaymarks.REACH_M)
 DEDUP_M = 6.0                   # two centre lights this near each other (two pieces at a junction) are one
-LIFT_KIND_M = {GUARD: GUARD_LIFT_M}         # m a kind stands over the others' LIFT_M
+LIFT_KIND_M = {GUARD: GUARD_LIFT_M, CHASE: CHASE_LIFT_M, REIL: 0.5}  # REIL above the outer wing lens
 TAXI_REACH_M = 5000.0           # the nearest open runway is further than this: no airport here
 RUNWAY_CLEAR_M = 3.0            # m beyond a runway's half width / ends where a taxiway's lights are left out
 PAVEMENT_CLEAR_M = 0.5          # m beyond another way's half width
@@ -165,15 +113,29 @@ _CELL_M = 150.0                 # m: the squares the pavement test groups candid
 _RUNWAYS = {}
 
 
-class Lights:
-    """Light points: lat, lon (float64 (n,)), colour and kind (int8 (n,): indexes of COLOURS and KINDS)."""
-    __slots__ = ("lat", "lon", "colour", "kind")
+def _object_column(values, n):
+    if values is None or np.isscalar(values) or isinstance(values, np.ndarray):
+        return np.broadcast_to(np.asarray(values, dtype=object), (n,))
+    return np.fromiter(values, dtype=object, count=n)
 
-    def __init__(self, lat=(), lon=(), colour=(), kind=()):
+
+class Lights:
+    """Light points and optional signal fields. Facing vectors are in ECEF."""
+    __slots__ = ("lat", "lon", "colour", "kind", "facing", "signal", "arg", "fixture_id", "system_id", "far_keep")
+
+    def __init__(self, lat=(), lon=(), colour=(), kind=(), facing=0.0, signal="", arg=None,
+                 fixture_id="", system_id="", far_keep=True):
         self.lat = np.asarray(lat, np.float64).reshape(-1)
         self.lon = np.asarray(lon, np.float64).reshape(-1)
-        self.colour = np.asarray(colour, np.int8).reshape(-1)
-        self.kind = np.asarray(kind, np.int8).reshape(-1)
+        n = len(self.lat)
+        self.colour = np.broadcast_to(np.asarray(colour, np.int8).reshape(-1), (n,))
+        self.kind = np.broadcast_to(np.asarray(kind, np.int8).reshape(-1), (n,))
+        self.facing = np.broadcast_to(np.asarray(facing, np.float64), (n, 3))
+        self.signal = _object_column(signal, n)
+        self.arg = _object_column(arg, n)
+        self.fixture_id = _object_column(fixture_id, n)
+        self.system_id = _object_column(system_id, n)
+        self.far_keep = np.broadcast_to(np.asarray(far_keep, bool), (n,))
 
     def __len__(self):
         return len(self.lat)
@@ -185,13 +147,15 @@ class Lights:
 
     def select(self, mask):
         """The lights where the boolean mask is true."""
-        return Lights(self.lat[mask], self.lon[mask], self.colour[mask], self.kind[mask])
+        return Lights(*(getattr(self, f)[mask] for f in Lights.__slots__))
 
     @staticmethod
     def join(parts):
         parts = [p for p in parts if len(p)]
         if not parts:
             return Lights()
+        if len(parts) == 1:
+            return parts[0]
         return Lights(*(np.concatenate([getattr(p, f) for p in parts]) for f in Lights.__slots__))
 
 
@@ -206,23 +170,22 @@ def _on(rw):
     return bool(rw.lighted) and not rw.closed and rw.surface != "water"
 
 
-def _bar(s, width, colour, kind):
-    """Lights across the runway at s: BAR_SPACING_M apart from edge to edge, as (s, t, colour, kind) lists."""
-    t = np.linspace(-width / 2.0, width / 2.0, max(1, math.ceil(width / BAR_SPACING_M)) + 1)
-    return np.full(len(t), s), t, np.full(len(t), COLOURS.index(colour)), np.full(len(t), KINDS.index(kind))
-
-
 def _displaced(end, L):
     """An end's displaced threshold length (0 when the data has none or a doubtful one)."""
     d = float(end.displaced_m or 0.0)
     return d if 0.0 < d <= L * DISPLACED_MAX else 0.0
 
 
-def _row(s, t, colour, kind):
-    """Lights at (s, t) (arrays or numbers) of one colour and kind, as (s, t, colour, kind) lists."""
-    s, t = np.atleast_1d(np.asarray(s, np.float64)), np.atleast_1d(np.asarray(t, np.float64))
-    s, t = np.broadcast_arrays(s, t)
-    return s.copy(), t.copy(), np.full(len(s), COLOURS.index(colour)), np.full(len(s), KINDS.index(kind))
+def _runway_row(g, s, t, colour, kind, *, far_keep=True, signal="", end="both", facing=0.0, arg=0, indices=None):
+    s, t = np.broadcast_arrays(np.atleast_1d(s), np.atleast_1d(t))
+    lat, lon = g.latlon(s, t)
+    if not signal:
+        return Lights(lat, lon, COLOURS.index(colour), KINDS.index(kind), far_keep=far_keep)
+    system = f"{g.key}:{end}:{signal}"
+    if indices is None:
+        indices = range(len(lat))
+    ids = (f"{system}:{i}" for i in indices)
+    return Lights(lat, lon, COLOURS.index(colour), KINDS.index(kind), facing, signal, arg, ids, system, far_keep)
 
 
 def _has_approach(rw, L):
@@ -241,109 +204,129 @@ def _across(n, step):
     return (np.arange(n, dtype=np.float64) - (n - 1) / 2.0) * step
 
 
-def _approach_parts(rw, L, far=False):
-    """The approach lights before each end, the PAPIs at each landing end, as (s, t, colour, kind) lists. The approach: a white barrette
-    (APPROACH_BARRETTE_N lights across, the middle one on the centreline: so the old single row's light is still there) every
-    APPROACH_STEP_M to APPROACH_LEN_M, crossbars at APPROACH_BAR2_AT_M and APPROACH_BAR_AT_M (ICAO Annex 14 / FAA AC 150/5340-30: the
-    CAT II / III pattern of the photographs); on a CAT runway red side-row barrettes either side over the last SIDE_ROW_LEN_M."""
+def _approach_parts(rw, g, ends, axis):
+    """Build the steady approach layout, separate flashers, and the PAPI rows."""
+    L = g.length
+    approach = _has_approach(rw, L)
     parts = []
-    if _has_approach(rw, L):
+    if approach:
         k = np.arange(1, int(round(APPROACH_LEN_M / APPROACH_STEP_M)) + 1) * APPROACH_STEP_M
-        barrette = _across(1 if far else APPROACH_BARRETTE_N, APPROACH_BARRETTE_STEP_M)
+        barrette = _across(APPROACH_BARRETTE_N, APPROACH_BARRETTE_STEP_M)
+        t = np.tile(barrette, len(k))
         n_bar = int(round(APPROACH_BAR_W_M / APPROACH_BAR_STEP_M))
         bar = np.linspace(-APPROACH_BAR_W_M / 2.0, APPROACH_BAR_W_M / 2.0, n_bar + 1)
-        bar = bar[np.abs(bar) > float(np.abs(barrette).max()) + 1e-6]      # (the barrette at the middle of the bar stands there)
+        bar = bar[np.abs(bar) > float(np.abs(barrette).max()) + 1e-6]
         rows = k[(k <= SIDE_ROW_LEN_M + 1e-6) & (np.abs(k - APPROACH_BAR2_AT_M) > 1e-6)] if _is_cat(rw, L) else k[:0]
-        side = np.concatenate([sgn * SIDE_ROW_OFF_M + _across(1 if far else SIDE_ROW_N, APPROACH_BARRETTE_STEP_M)
+        side = np.concatenate([sgn * SIDE_ROW_OFF_M + _across(SIDE_ROW_N, APPROACH_BARRETTE_STEP_M)
                                for sgn in (-1.0, 1.0)])
-        for sign, base in ((-1.0, 0.0), (1.0, L)):
-            parts.append(_row(np.repeat(base + sign * k, len(barrette)), np.tile(barrette, len(k)), WHITE, APPROACH))
+        flashes = k[k >= CHASE_IN_M][::-1]
+    for end, threshold, inward in ends:
+        facing = -inward * axis
+        if approach:
+            parts.append(_runway_row(g, np.repeat(threshold - inward * k, len(barrette)), t, WHITE, APPROACH, far_keep=t == 0.0))
             for at in (APPROACH_BAR2_AT_M, APPROACH_BAR_AT_M):
-                parts.append(_row(base + sign * at, bar, WHITE, APPROACH))
+                parts.append(_runway_row(g, threshold - inward * at, bar, WHITE, APPROACH))
             if len(rows):
-                parts.append(_row(np.repeat(base + sign * rows, len(side)), np.tile(side, len(rows)), RED, APPROACH))
-    if rw.paved and L >= PAPI_MIN_RUNWAY_M:
-        # (the landing aircraft's left: +t flying toward the high end, -t flying back)
-        for at, side in ((_displaced(rw.le, L) + PAPI_AT_M, 1.0), (L - _displaced(rw.he, L) - PAPI_AT_M, -1.0)):
-            for i in range(4):
-                parts.append(_row(at, side * (rw.width_m / 2.0 + PAPI_OFF_M + i * PAPI_STEP_M), RED if i < 2 else WHITE, PAPI))
+                lateral = np.tile(side, len(rows))
+                parts.append(_runway_row(g, np.repeat(threshold - inward * rows, len(side)), lateral, RED, APPROACH,
+                                         far_keep=np.abs(lateral) == SIDE_ROW_OFF_M))
+            parts.append(_runway_row(g, threshold - inward * flashes, 0.0, WHITE, CHASE,
+                                     signal=APPROACH, end=end, facing=facing, arg=range(len(flashes))))
+        elif rw.paved:
+            out = g.width / 2.0 + REIL_OUT_M
+            parts.append(_runway_row(g, threshold, [-out, out], WHITE, REIL, signal=REIL, end=end, facing=facing))
+        if rw.paved and L >= PAPI_MIN_RUNWAY_M:
+            # Positive t is to the pilot's left when landing from the low end.
+            lateral = inward * (g.width / 2.0 + PAPI_OFF_M + np.arange(len(PAPI_ANGLES)) * PAPI_STEP_M)
+            parts.append(_runway_row(g, threshold + inward * PAPI_AT_M, lateral, WHITE, PAPI,
+                                     signal=PAPI, end=end, facing=facing, arg=PAPI_ANGLES))
     return parts
 
 
-def _tdz_parts(rw, L, far=False):
-    """The touchdown zone lights of a CAT runway: white barrettes (TDZ_N lights, the middle TDZ_OFF_M either side of the centreline)
-    every TDZ_STEP_M from the (displaced) threshold over min(TDZ_LEN_M, half the runway) of each end (Annex 14: not past the middle
-    of a runway under 1800 m, so the two ends' do not overlap), as (s, t, colour, kind) lists."""
-    if not _is_cat(rw, L):
+def _tdz_parts(rw, g, ends):
+    """Touchdown zone barrettes extend from each threshold, no farther than the runway midpoint."""
+    if not _is_cat(rw, g.length):
         return []
     parts = []
-    side = np.concatenate([sgn * TDZ_OFF_M + _across(1 if far else TDZ_N, APPROACH_BARRETTE_STEP_M) for sgn in (-1.0, 1.0)])
-    for at_le, end in ((True, rw.le), (False, rw.he)):
-        d = _displaced(end, L)
-        reach = min(TDZ_LEN_M, L / 2.0 - d)
+    side = np.concatenate([sgn * TDZ_OFF_M + _across(TDZ_N, APPROACH_BARRETTE_STEP_M) for sgn in (-1.0, 1.0)])
+    for _, threshold, inward in ends:
+        reach = min(TDZ_LEN_M, inward * (g.length / 2.0 - threshold))
         k = np.arange(1, int(math.floor(reach / TDZ_STEP_M + 1e-9)) + 1) * TDZ_STEP_M
         if len(k):
-            s = d + k if at_le else L - d - k
-            parts.append(_row(np.repeat(s, len(side)), np.tile(side, len(k)), WHITE, TDZ))
+            t = np.tile(side, len(k))
+            parts.append(_runway_row(g, np.repeat(threshold + inward * k, len(side)), t, WHITE, TDZ,
+                                     far_keep=np.abs(t) == TDZ_OFF_M))
     return parts
 
 
-def _wing_parts(rw, L):
-    """The threshold wing bars: WING_N green lights WING_STEP_M apart outward from the runway edge lights' line (the first WING_IN_M
-    outside it), each side of each (displaced) threshold, as (s, t, colour, kind) lists."""
-    out = np.arange(WING_N) * WING_STEP_M + rw.width_m / 2.0 + EDGE_OUT_M + WING_IN_M
-    t = np.r_[-out, out]
-    return [_row(np.repeat([_displaced(rw.le, L), L - _displaced(rw.he, L)], len(t)), np.tile(t, 2), GREEN, WING)]
+def _edge_parts(rw, g, axis):
+    n = max(1, math.ceil(g.length / EDGE_SPACING_M))
+    s = np.tile(np.linspace(0.0, g.length, n + 1), 2)
+    out = g.width / 2.0 + EDGE_OUT_M
+    t = np.repeat([-out, out], n + 1)
+    if not _has_approach(rw, g.length):
+        return [_runway_row(g, s, t, WHITE, EDGE)]
+    zone = min(CAUTION_M, g.length / 3.0)
+    low, high = s < zone, g.length - s < zone
+    change = low | high
+    colours = ((YELLOW if a else WHITE, YELLOW if b else WHITE) for a, b in zip(low[change], high[change]))
+    return [_runway_row(g, s[~change], t[~change], WHITE, EDGE),
+            _runway_row(g, s[change], t[change], WHITE, EDGE, signal=EDGE, facing=axis, arg=colours,
+                        indices=np.flatnonzero(change))]
 
 
-def _centre_parts(rw, L):
-    """The runway centreline lights, every CENTRE_SPACING_M between the (displaced) thresholds on a paved runway with
-    approach lights, as (s, t, colour, kind) lists."""
-    if not _has_approach(rw, L):
+def _centre_colour(distance, i):
+    return RED if distance < CENTRE_RED_M or (distance < CENTRE_ALTERNATE_M and i % 2 == 0) else WHITE
+
+
+def _centre_parts(rw, g, ends, axis):
+    """Use the existing centreline stations. Count to each physical end, not its threshold."""
+    if not _has_approach(rw, g.length):
         return []
-    a, b = _displaced(rw.le, L), L - _displaced(rw.he, L)
+    a, b = ends[0][1], ends[1][1]
     n = max(1, int(math.floor((b - a) / CENTRE_SPACING_M + 1e-9)))
-    s = a + (b - a - n * CENTRE_SPACING_M) / 2.0 + np.arange(n + 1) * CENTRE_SPACING_M     # (centred: even at both ends)
-    return [_row(s, 0.0, WHITE, CENTRE)]
+    s = a + (b - a - n * CENTRE_SPACING_M) / 2.0 + np.arange(n + 1) * CENTRE_SPACING_M
+    # The front faces the high end, so an observer on that side looks toward the low end.
+    colours = ((_centre_colour(d, i), _centre_colour(g.length - d, i)) for i, d in enumerate(s))
+    return [_runway_row(g, s, 0.0, WHITE, CENTRE, signal=CENTRE, facing=axis, arg=colours)]
 
 
-def _lights_of(rw, far=False):
+def _lights_of(rw):
     g = runwaygeom.geometry(rw)
     L, W = g.length, g.width
-    n = max(1, math.ceil(L / EDGE_SPACING_M))
-    s = np.linspace(0.0, L, n + 1)
-    zone = min(CAUTION_M, L / 3.0)
-    colour = np.where((s < zone - 1e-6) | (s > L - zone + 1e-6), COLOURS.index(YELLOW), COLOURS.index(WHITE))
-    parts = [(np.r_[s, s], np.r_[np.full(len(s), -(W / 2.0 + EDGE_OUT_M)), np.full(len(s), W / 2.0 + EDGE_OUT_M)],
-              np.r_[colour, colour], np.full(2 * len(s), KINDS.index(EDGE)))]
-    for at_le, end in ((True, rw.le), (False, rw.he)):
-        d = _displaced(end, L)
-        sign = 1.0 if at_le else -1.0
-        base = 0.0 if at_le else L
-        parts.append(_bar(base + sign * d, W, GREEN, THRESHOLD))
-        parts.append(_bar(base - sign * BAR_OUT_M, W, RED, END))
-    parts += _approach_parts(rw, L, far)
-    parts += _centre_parts(rw, L)
-    parts += _tdz_parts(rw, L, far)
-    parts += _wing_parts(rw, L)
-    ss, tt, cc, kk = (np.concatenate(p) for p in zip(*parts))
-    lat, lon = g.latlon(ss, tt)
-    return Lights(lat, lon, cc, kk)
+    rot = g.frame.rot
+    axis = g.ue * rot[0] + g.un * rot[1]
+    ends = (("le", _displaced(rw.le, L), 1.0), ("he", L - _displaced(rw.he, L), -1.0))
+    bar = np.linspace(-W / 2.0, W / 2.0, max(1, math.ceil(W / BAR_SPACING_M)) + 1)
+    out = np.arange(WING_N) * WING_STEP_M + W / 2.0 + EDGE_OUT_M + WING_IN_M
+    wing = np.r_[-out, out]
+    parts = _edge_parts(rw, g, axis)
+    for end, threshold, inward in ends:
+        facing = -inward * axis
+        parts.append(_runway_row(g, threshold, bar, GREEN, THRESHOLD, signal=THRESHOLD, end=end, facing=facing))
+        parts.append(_runway_row(g, threshold, wing, GREEN, WING, signal=THRESHOLD, end=end, facing=facing,
+                                 indices=range(len(bar), len(bar) + len(wing))))
+        beyond = -BAR_OUT_M if end == "le" else L + BAR_OUT_M
+        parts.append(_runway_row(g, beyond, bar, RED, END, signal=END, end=end, facing=-facing))
+    parts += _approach_parts(rw, g, ends, axis)
+    parts += _centre_parts(rw, g, ends, axis)
+    parts += _tdz_parts(rw, g, ends)
+    return Lights.join(parts)
 
 
 def runway_lights(rw, far=False):
-    """The Lights of a runway (airports.Runway), none unless lighted and open; memoised by its data. far: for the far tiles, each
-    barrette (approach, side row, touchdown zone) one light, its middle one (the far tiles carry every light as a point, and a
-    barrette's lights are a metre apart: from kilometres off it is one)."""
+    """Return cached runway fixtures. The far layout keeps only the centre of each barrette."""
     if not _on(rw):
         return Lights()
-    key = _signature(rw) + (bool(far),)
+    key = _signature(rw)
     got = _RUNWAYS.get(key)
     if got is None:
         if len(_RUNWAYS) >= CACHE_MAX:
             _RUNWAYS.clear()
-        got = _RUNWAYS[key] = _lights_of(rw, far)
-    return got
+        got = _RUNWAYS[key] = [_lights_of(rw), None]
+    if far and got[1] is None:
+        got[1] = got[0].select(got[0].far_keep)
+    return got[bool(far)]
 
 
 # ------------------------------------------------------------------------------------------------- the ILS aerials
@@ -658,9 +641,8 @@ def _lead_length(sc, wi, xy, cum, at_end):
     return min(LEAD_DEFAULT_M if best is None else best, total / 2.0)
 
 
-def _centre_points(sc, lit):
-    """([(x, y, colour index, kind index)] of the centre and lead-on / lead-off lights, the same of the stop bars and guard
-    lights) of the Scene sc's lit ways (a flag per way), in its plane."""
+def _centre_points(sc, lit, ids):
+    """Return steady centre and lead-on points in scene coordinates, and the guard fixtures."""
     import taxiwaymarks
     runs = [r for r in taxiwaymarks._mapped_runs(sc) if lit[r[2]] and len(r[0]) >= 2]
     first = np.array([r[0][0] for r in runs], np.float64).reshape(-1, 2)
@@ -704,21 +686,27 @@ def _centre_points(sc, lit):
         if free(x, y):
             grid.setdefault((int(math.floor(x / DEDUP_M)), int(math.floor(y / DEDUP_M))), []).append((x, y))
             out.append((x, y, col, KINDS.index(kind)))
-    bars = []
-    red, amber = COLOURS.index(RED), COLOURS.index(YELLOW)
-    for _ri, wi, c, u in sc.sites:                       # (a runway holding position: where taxiwaymarks paints its marking)
+    guards = []
+    for _ri, wi, c, u in sc.sites:
         if not lit[wi]:
             continue
         width = sc.ways[wi][1]
+        # The hold tangent points away from the runway, toward approaching taxi traffic.
         nv = np.array([-u[1], u[0]])
-        for t in np.linspace(-width / 2.0, width / 2.0, int(math.ceil(width / STOPBAR_STEP_M)) + 1):
-            q = c + nv * t
-            bars.append((float(q[0]), float(q[1]), red, KINDS.index(STOPBAR)))
-        for side in (-1.0, 1.0):
-            for along in (-GUARD_PAIR_M / 2.0, GUARD_PAIR_M / 2.0):
-                q = c + u * along + nv * (side * (width / 2.0 + GUARD_OUT_M))
-                bars.append((float(q[0]), float(q[1]), amber, KINDS.index(GUARD)))
-    return out, bars
+        facing = dnp.matmul(u, sc.frame.rot[:2])
+        la, lo, _ = sc.frame.enu_to_geodetic(*c, 0.0)
+        la, lo = round(float(la), 7) + 0.0, round(float(lo), 7) + 0.0
+        system = f"way:{ids[wi]}:guard:{la:.7f}:{lo:.7f}"
+        for side_index, side in enumerate((-1.0, 1.0)):
+            for phase, offset in enumerate((-GUARD_PAIR_M / 2.0, GUARD_PAIR_M / 2.0)):
+                q = c + nv * (side * (width / 2.0 + GUARD_OUT_M) + offset)
+                guards.append((q, facing, phase, f"{system}:{side_index}:{phase}", system))
+    if not guards:
+        return out, Lights()
+    xy, facing, phase, fixtures, systems = zip(*guards)
+    e, n = np.asarray(xy).T
+    la, lo, _ = sc.frame.enu_to_geodetic(e, n, 0.0)
+    return out, Lights(la, lo, yellow, KINDS.index(GUARD), facing, GUARD, phase, fixtures, systems)
 
 
 def _taxi_centre(feats, runways, sc=None):
@@ -733,12 +721,12 @@ def _taxi_centre(feats, runways, sc=None):
     m = len(open_)
     rend = [(np.array([[e[i], n[i]], [e[m + i], n[m + i]]]), rw) for i, rw in enumerate(open_)]
     ids = _way_ids(feats)
-    unlit = set().union(*(_unlit_ids(f) for f in feats)) if len(ids) == len(sc.ways) else set()
-    lit = [cls == "taxiway" and (not unlit or ids[wi] not in unlit) and _lit_at(xy, rend)
+    unlit = set().union(*(_unlit_ids(f) for f in feats))
+    lit = [cls == "taxiway" and ids[wi] not in unlit and _lit_at(xy, rend)
            for wi, (xy, _w, _ref, cls) in enumerate(sc.ways)]
     if not any(lit):
         return Lights()
-    centre, bars = _centre_points(sc, lit)
+    centre, guards = _centre_points(sc, lit, ids)
     # (no ordinary centre light on a runway, though the mapped line of a taxiway runs over a runway the data does not draw: the
     # lead-on and lead-off lights, the runway's own, are the ones on it)
     taxicl = KINDS.index(TAXICL)
@@ -751,19 +739,18 @@ def _taxi_centre(feats, runways, sc=None):
         centre = [p for p in centre if p[3] != taxicl or not (
             -LEAD_NEAR_M < float((p[0] - e0[0][0]) * u[0] + (p[1] - e0[0][1]) * u[1]) < length + LEAD_NEAR_M
             and abs(float(-(p[0] - e0[0][0]) * u[1] + (p[1] - e0[0][1]) * u[0])) < rw.width_m / 2.0 + 0.5)]
-    pts = centre + bars
-    if not pts:
-        return Lights()
-    arr = np.array([[p[0], p[1]] for p in pts], np.float64)
-    la, lo, _ = sc.frame.enu_to_geodetic(arr[:, 0], arr[:, 1], np.zeros(len(arr)))
-    return Lights(la, lo, [p[2] for p in pts], [p[3] for p in pts])
+    if not centre:
+        return guards
+    arr = np.array(centre, np.float64)
+    la, lo, _ = sc.frame.enu_to_geodetic(arr[:, 0], arr[:, 1], 0.0)
+    return Lights.join((Lights(la, lo, arr[:, 2], arr[:, 3]), guards))
 
 
 def taxiway_centre_lights(feats_list, runways, sc=None):
-    """The Lights of the taxiways' centrelines, stop bars and runway guard lights (see the module docstring) of the Features
-    list feats_list (the infrastructure Features of the cells round a tile, or of a whole airport: airportscene); runways: the
-    airports.Runways around (their lighting and distance decide, as for taxiway_lights). Kept on the Features' taxiwaymarks
-    Scene by the runways' data. sc: that Scene where the caller holds it (an Airport's)."""
+    """Taxiway centreline and guard lights from the marking scene of feats_list.
+
+    The supplied scene, if any, must come from the same Features.
+    """
     runways = list(runways or ())
     feats = [f for f in (feats_list or ()) if f is not None and len(f)]
     if not feats or not runways:
@@ -851,12 +838,19 @@ def _centre_lights(cells, all_cells, infra_fn, runways_fn, la, lo):
 
 def lights_of_cells(keys, la, lo, infra_fn, runways_fn, roads_fn=None, buildings_fn=None, masts=True, skip=(), far=False,
                     centre_keys=None):
-    """(Lights, [Mast]) of the cells keys (tile_rows' arguments; la, lo: the corners' lat / lon of the area they are for, which the
-    clearance of the equipment is looked at in): the runways' lights (cleared), the taxiways' edge and centre lights, stop bars
-    and guard lights. skip: the kinds (names of KINDS) left out. far: the far tiles' (runway_lights). centre_keys: the cells whose
-    Features the centre lights are made from together (a list of cells with every Features of them, as the painted markings read
-    them: taxiwaymarks shares the Scene); default: keys, those of them with a runway in reach."""
+    """Return cleared fixtures and ILS masts for the cells near the given corners.
+
+    centre_keys can extend the centreline search beyond the tile, as for the markings.
+    """
     parts, aerials, seen = [], [], {}
+
+    def infra(k):
+        try:
+            return infra_fn(k)
+        except Exception:
+            revisit.fault()
+            raise
+
     for k in keys:
         runways = list(runways_fn(k) or ())
         if not runways:
@@ -864,15 +858,18 @@ def lights_of_cells(keys, la, lo, infra_fn, runways_fn, roads_fn=None, buildings
         for rw in runways:
             if rw.key not in seen:
                 seen[rw.key] = True
-                lights, ms = _cleared(rw, runway_lights(rw, far), ils_masts(rw) if masts else [], la, lo, infra_fn, roads_fn,
+                lights, ms = _cleared(rw, runway_lights(rw), ils_masts(rw) if masts else [], la, lo, infra, roads_fn,
                                       buildings_fn)
+                if far:
+                    lights = lights.select(lights.far_keep)
                 parts.append(lights)
                 aerials += ms
-        parts.append(taxiway_lights(infra_fn(k), runways))
+        parts.append(taxiway_lights(infra(k), runways))
     try:                    # (the painted centrelines' lights: the edge lights are worth more than them)
-        parts.append(_centre_lights(keys if centre_keys is None else centre_keys, centre_keys is not None, infra_fn, runways_fn,
+        parts.append(_centre_lights(keys if centre_keys is None else centre_keys, centre_keys is not None, infra, runways_fn,
                                     la, lo))
     except Exception as ex:
+        revisit.fault()
         log.warning("taxiway centre lights: %s: %s", type(ex).__name__, ex)
     lights = Lights.join(parts)
     if skip and len(lights):
@@ -882,15 +879,11 @@ def lights_of_cells(keys, la, lo, infra_fn, runways_fn, roads_fn=None, buildings
 
 def tile_rows(frame, box, infra_fn, runways_fn, elev, keys=None, roads_fn=None, buildings_fn=None, masts=True, skip=(), far=False,
               reach_m=0.0):
-    """Forest rows [group, x, y, z, yaw, 1, GROUP_H, 0] of the airfield lights a tile (box: x0, y0, x1, y1 in frame, or
-    a geotile's OwnedBox) owns (each light in one tile). infra_fn(key) -> the cell's infrastructure Features (or None),
-    runways_fn(key) -> the airports.Runways to light it by (AirportDB.in_cell(key, margin_m=TAXI_REACH_M)), elev(lat,
-    lon) -> the (graded) ground in metres (arrays). keys: the box's cells (default: those under it). roads_fn(key) ->
-    the cell's roads Features, buildings_fn(key) -> its buildings Features, or a list of them (or None; None for the
-    function: no road, no building is kept clear of: the clearance of the equipment is the pavement of infra_fn's).
-    masts=False: the lights alone (far_points: no ILS aerial is seen from kilometres off). skip: kinds left out. far: see runway_lights.
-    The taxiways' centre lights are made from the Features of all the cells under the box (and reach_m round it, CENTRE_REACH_M for a
-    road tile: the cells its painted markings read, whose Scene they share) together: a junction's fillet is the paint's."""
+    """Return the forest and signal rows that the box owns.
+
+    The providers read map cells. elev(lat, lon) supplies final terrain heights.
+    reach_m extends the centreline search to the cells used by the markings.
+    """
     got = _keys_of(frame, box)
     if keys is None:
         keys = got[0]
@@ -900,23 +893,25 @@ def tile_rows(frame, box, infra_fn, runways_fn, elev, keys=None, roads_fn=None, 
     return _light_rows(frame, box, lights, elev, la, lo) + _mast_rows(frame, box, aerials, elev, la, lo)
 
 
-# The airfield lights in the far and skyline tiles (the user, 2026-11-17, at night: "what lets me see city lights all
-# the way in the distance, but not all the taxiways or to the end of the runway": the street lamps' far glow came with
-# the far tiles, these only with the road tiles' props): [x, y, z, c] points of the same lights (tile_rows' own, without
-# the ILS aerials), c the glow group's number in roads.lua's FAR_LAMP_GROUPS (1 + the colour's index in COLOURS; 0 is the
-# lamps' lampglow), as buildings.far_lamps' [x, y, z] beside them (blockworker._lamps_by_geotile).
-FAR_FORMAT = 3                  # the rows' format, in the key of a far tile that carries them (blockworker.far_geo)
-FAR_GROUPS = tuple(GROUPS[c] for c in COLOURS)      # (roads.lua FAR_LAMP_GROUPS[1:], in this order)
-FAR_SKIP = (GUARD, TDZ)         # the far tiles' lights without these kinds (their count: a guard light pair and the touchdown zone
-                                # barrettes are lost in the runway's own edge and centre lights from kilometres off)
+# Group zero is reserved for street lamps in roads.lua. The airfield group numbers
+# follow the order of COLOURS. Dynamic rows have the signal fields after the group.
+FAR_FORMAT = 4
+FAR_GROUPS = tuple(GROUPS[c] for c in COLOURS)
+FAR_SKIP = (TDZ,)
 
 
-def far_points(frame, box, infra_fn, runways_fn, elev):
-    """tile_rows' lights of a far tile (box in frame, or a geotile's OwnedBox: each light in one tile) as [x, y, z, c]
-    (see above; z over the ground by LIFT_M, the arguments tile_rows'): no road or building is kept clear of (far
-    away, the equipment's few metres are lost in the glow of its row) but the aprons' and taxiway pads' are."""
+def far_points(frame, box, infra_fn, runways_fn, elev, *, roads_fn=None, buildings_fn=None):
+    """Return [x, y, z, c] rows, with yaw and signal fields appended for dynamic fixtures."""
     num = {g: i + 1 for i, g in enumerate(FAR_GROUPS)}
-    return [[r[1], r[2], r[3], num[r[0]]] for r in tile_rows(frame, box, infra_fn, runways_fn, elev, masts=False, skip=FAR_SKIP, far=True)]
+    rows = tile_rows(frame, box, infra_fn, runways_fn, elev, roads_fn=roads_fn, buildings_fn=buildings_fn,
+                     masts=False, skip=FAR_SKIP, far=True, reach_m=CENTRE_REACH_M)
+    out = []
+    for r in rows:
+        point = [r[1], r[2], r[3], num[r[0]]]
+        if len(r) > 8:
+            point.extend((r[4], *r[8:]))
+        out.append(point)
+    return out
 
 
 _BUILDINGS_KEY = "_airfield_building_outlines"
@@ -947,14 +942,9 @@ def _building_outlines(feats):
 
 
 def _cleared(rw, lights, masts, la, lo, infra_fn, roads_fn, buildings_fn):
-    """(lights, masts) of the runway rw without the equipment (approach lights, PAPI units, ILS aerials) that falls on an
-    apron or taxiway pad, inside a building or within CLEAR_ROAD_M of a road line, and without the approach row of an end
-    from its first centreline light that does (the crossbar's lights too, in line with them): the data of the cells round
-    the equipment, so every tile decides alike. Unchanged where none of the equipment is in the tile (la, lo: its
-    corners' lat / lon)."""
+    """Clear equipment against pavement, buildings and roads around the entire runway layout."""
     import windsocks                        # (here: windsocks imports this module)
-    app = KINDS.index(APPROACH)
-    eq = np.flatnonzero((lights.kind == app) | (lights.kind == KINDS.index(PAPI)))
+    eq = np.flatnonzero(np.isin(lights.kind, [KINDS.index(k) for k in (APPROACH, CHASE, PAPI, REIL)]))
     if not len(eq) and not masts:
         return lights, masts
     elat = np.r_[lights.lat[eq], [m.lat for m in masts]]
@@ -964,59 +954,66 @@ def _cleared(rw, lights, masts, la, lo, infra_fn, roads_fn, buildings_fn):
         return lights, masts
     import mapcells
     cells = list(mapcells.cells_near_points(elat, elon, CLEAR_CELL_PAD_DEG, CLEAR_CELL_PAD_DEG))
-    infra = [f for f in (infra_fn(k) for k in cells) if f is not None]
-    outlines, roads, kept, stamps = list(aeroways.pads(infra, runways=False)), [], list(infra), [tuple(aeroways.stamp(f) for f in infra)]
-    for k in cells:
-        if roads_fn is not None:
-            try:                            # (a cell without its roads or buildings loaded: not kept clear of there)
-                rf = roads_fn(k)
-                roads += windsocks.road_lines(rf)
-                kept.append(rf)
-                stamps.append(aeroways.stamp(rf))
-            except Exception:
-                pass
-        if buildings_fn is not None:
-            try:
-                bf = buildings_fn(k)
-                outlines += _building_outlines(bf)
-                kept.append(bf)
-                stamps.append(tuple(aeroways.stamp(f) for f in (bf if isinstance(bf, (list, tuple)) else [bf])))
-            except Exception:
-                pass
+    with revisit.scope() as build:
+        infra = [f for f in (infra_fn(k) for k in cells) if f is not None]
+        outlines, roads, kept, stamps = list(aeroways.pads(infra, runways=False)), [], list(infra), [tuple(aeroways.stamp(f) for f in infra)]
+        for k in cells:
+            if roads_fn is not None:
+                try:
+                    rf = roads_fn(k)
+                    roads += windsocks.road_lines(rf)
+                    kept.append(rf)
+                    stamps.append(aeroways.stamp(rf))
+                except Exception:
+                    revisit.fault()
+            if buildings_fn is not None:
+                try:
+                    bf = buildings_fn(k)
+                    outlines += _building_outlines(bf)
+                    kept.append(bf)
+                    stamps.append(tuple(aeroways.stamp(f) for f in (bf if isinstance(bf, (list, tuple)) else [bf])))
+                except Exception:
+                    revisit.fault()
     if not (outlines or roads):
         return lights, masts
-    # (the answer is the runway's and the data's, not the tile's: every tile with some of the equipment in it asked for all of it
-    # again, ~30 ms each at Atlanta; kept by the runway's lights and the data round the equipment; the user, 2026-11-17: "build each
-    # airport's scene once")
+    if not build.complete:
+        return _clear(rw, lights, masts, eq, elat, elon, outlines, roads)
+    # Cache the clearance only when all sources were available.
     memo = (id(lights), id(masts) if masts else 0, tuple(stamps))
     got = _CLEARED.get(memo)
     if got is None:
         if len(_CLEARED) >= CLEARED_MAX:
             _CLEARED.clear()
-        got = _CLEARED[memo] = (_clear(rw, lights, masts, eq, elat, elon, app, outlines, roads), lights, masts, kept)
+        got = _CLEARED[memo] = (_clear(rw, lights, masts, eq, elat, elon, outlines, roads), lights, masts, kept)
     return got[0]
 
 
-def _clear(rw, lights, masts, eq, elat, elon, app, outlines, roads):
+def _clear(rw, lights, masts, eq, elat, elon, outlines, roads):
     """_cleared's lights and masts without what falls on the outlines or the road lines."""
     import windsocks
     bad = windsocks._blocked(elat[:len(eq)], elon[:len(eq)], outlines, roads, 0.0, CLEAR_ROAD_M)
     keep = ~bad
-    isapp = lights.kind[eq] == app
-    # (a road drops only the light on it, the row goes on over it as at Heathrow's 27L; an apron or a building ends it)
+    kinds = lights.kind[eq]
+    steady = kinds == KINDS.index(APPROACH)
+    # A road removes its lenses. An apron or building on the centreline truncates the approach.
     hard = windsocks._blocked(elat[:len(eq)], elon[:len(eq)], outlines, [], 0.0, CLEAR_ROAD_M) if roads else bad
-    if (isapp & hard).any():
-        a = np.flatnonzero(isapp)
+    if (steady & hard).any():
+        a = np.flatnonzero(steady | (kinds == KINDS.index(CHASE)))
         g = runwaygeom.geometry(rw)
         s, t = g.st(lights.lat[eq[a]], lights.lon[eq[a]])
-        far = s > g.length / 2.0
-        d = np.where(far, s - g.length, -s)             # (from the end it is before)
-        centre = np.abs(t) < 0.5
-        for end in (False, True):
-            on = far == end
+        high = s > g.length / 2.0
+        d = np.where(high, s - (g.length - _displaced(rw.he, g.length)), _displaced(rw.le, g.length) - s)
+        centre = steady[a] & (np.abs(t) < 0.5)
+        for reciprocal in (False, True):
+            on = high == reciprocal
             cut = d[on & centre & hard[a]]
             if len(cut):
                 keep[a[on & (d >= cut.min() - 0.5)]] = False
+    # Every flasher shares the site of its steady centre lens and the same clearance decision.
+    systems = lights.system_id[eq]
+    paired = np.isin(kinds, (KINDS.index(PAPI), KINDS.index(REIL)))
+    for system in set(systems[paired & ~keep]):
+        keep[systems == system] = False
     keep_all = np.ones(len(lights), bool)
     keep_all[eq] = keep
     mlat, mlon = elat[len(eq):], elon[len(eq):]
@@ -1027,12 +1024,21 @@ def _clear(rw, lights, masts, eq, elat, elon, app, outlines, roads):
             ok[idx] = ~windsocks._blocked(mlat[idx], mlon[idx], outlines, roads, r, CLEAR_ROAD_M)
     if keep_all.all() and ok.all():
         return lights, masts
-    return Lights(lights.lat[keep_all], lights.lon[keep_all], lights.colour[keep_all], lights.kind[keep_all]), \
-        [m for m, o in zip(masts, ok) if o]
+    return lights.select(keep_all), [m for m, o in zip(masts, ok) if o]
+
+
+def _papi_z(frame, lat, lon, elev):
+    """Set all four lenses to one height in a frame fixed to their installation."""
+    datum = geodesy.EnuFrame(lat[0], lon[0])
+    e, n, u = datum.geodetic_to_enu(lat, lon, elev(lat, lon))
+    if not np.isfinite(u).all():
+        revisit.fault()
+        return np.full(len(lat), np.nan)
+    return frame.ecef_to_enu(*datum.enu_to_ecef(e, n, u.max() + LIFT_M))[2]
 
 
 def _light_rows(frame, box, lights, elev, la, lo):
-    """tile_rows' glow rows of the lights the box owns."""
+    """Return signal and glow rows for the fixtures the box owns."""
     if not len(lights):
         return []
     pad = 0.0005                            # (degrees: the box's corners' lat / lon, a little wider)
@@ -1046,19 +1052,46 @@ def _light_rows(frame, box, lights, elev, la, lo):
     own = np.flatnonzero(np.asarray(geotiles.box_owns(box, e, n), bool))
     if not len(own):
         return []
-    # (a Features cut at a cell's edge or listed in two cells gives a light twice: one per half metre)
-    _, first = np.unique(np.round(np.c_[e[own], n[own]] * 2.0).astype(np.int64), axis=0, return_index=True)
-    own = own[np.sort(first)]
+    # Ordinary glows are deduplicated by position. A flasher can share the site
+    # of a steady lens, so signal fixtures must instead be deduplicated by ID.
+    dynamic = lights.signal[near[own]] != ""
+    signals, steady = own[dynamic], own[~dynamic]
+    _, si = np.unique(lights.fixture_id[near[signals]], return_index=True)
+    _, gi = np.unique(np.round(np.c_[e[steady], n[steady]] * 2.0).astype(np.int64), axis=0, return_index=True)
+    own = np.sort(np.r_[signals[si], steady[gi]])
     lat, lon, e, n, near = lat[own], lon[own], e[own], n[own], near[own]
-    h = np.asarray(elev(lat, lon), np.float64)
     kind = lights.kind[near]
-    lift = np.full(len(kind), LIFT_M)
-    for k, m in LIFT_KIND_M.items():
-        lift[kind == KINDS.index(k)] += m
-    z = np.asarray(frame.geodetic_to_enu(lat, lon, h)[2], np.float64) + lift
-    groups = [GROUPS[COLOURS[c]] for c in lights.colour[near].tolist()]
-    return [[g, round(float(x), 2), round(float(y), 2), round(float(h_), 2), 0.0, 1.0, GROUP_H, 0.0]
-            for g, x, y, h_ in zip(groups, e, n, z)]
+    papi = kind == KINDS.index(PAPI)
+    z = np.empty(len(near), np.float64)
+    if (~papi).any():
+        a, o = lat[~papi], lon[~papi]
+        z[~papi] = frame.geodetic_to_enu(a, o, elev(a, o))[2] + LIFT_M
+    for system in set(lights.system_id[near[papi]]):
+        bar = np.flatnonzero(lights.system_id == system)
+        owned = lights.system_id[near] == system
+        heights = _papi_z(frame, lights.lat[bar], lights.lon[bar], elev)
+        z[owned] = heights[np.searchsorted(bar, near[owned])]
+
+    active = lights.signal[near] != ""
+    yaw = np.zeros(len(near), np.float64)
+    if active.any():
+        east, north = dnp.matmul(lights.facing[near[active]], frame.rot[:2].T).T
+        yaw[active] = (np.degrees(dnp.arctan2(north, east)) - 90.0) % 360.0
+    rows = []
+    for j, x, y, zz, yn in zip(near, e, n, z, yaw):
+        if not math.isfinite(zz):
+            continue
+        h = round(float(zz), 2)
+        extra = LIFT_KIND_M.get(KINDS[lights.kind[j]])
+        if extra is not None:
+            h = round(h + extra, 2)
+        row = [GROUPS[COLOURS[lights.colour[j]]], round(float(x), 2), round(float(y), 2), h, float(yn), 1.0, GROUP_H, 0.0]
+        signal = lights.signal[j]
+        if signal:
+            arg = lights.arg[j]
+            row.extend((signal, list(arg) if isinstance(arg, tuple) else arg, lights.fixture_id[j], lights.system_id[j]))
+        rows.append(row)
+    return rows
 
 
 def _yaw_along(east, north):

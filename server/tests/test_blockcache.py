@@ -236,6 +236,73 @@ class BlockCacheTest(unittest.TestCase):
         for k in shared:
             self.assertEqual(base_chunks[k], c2[k])
 
+    def test_runway_level_revision_controls_stale_replay(self):
+        size = heightmap.CHUNK
+        half = heightmap.half_extent(size)
+        # Use the east edge of the chunk, one sample past the last lattice point.
+        lat, lon, _ = self.frame.enu_to_geodetic(2 * half, half)
+        snapshot, level = "oa-1", 1
+
+        def intersects(latitudes, longitudes):
+            return (np.min(latitudes) <= lat <= np.max(latitudes)
+                    and np.min(longitudes) <= lon <= np.max(longitudes))
+
+        airports = mock.Mock(cache_key=lambda: (snapshot, level), intersects_level=intersects)
+        setting = blockcache.settings(True, None, None, None, None, airports, None)
+        chunks = heightmap.ChunkCache
+        for near, old_level, accepts in ((False, None, True), (True, None, False),
+                                         (True, level - 1, False), (True, level, True)):
+            with self.subTest(near=near, old_level=old_level):
+                cx = half if near else half + 1024.0
+                if old_level is None:
+                    old_airports = None
+                    old_setting = setting[:5] + (snapshot,) + setting[6:]
+                else:
+                    old_airports = mock.Mock(cache_key=lambda: (snapshot, old_level), intersects_level=intersects)
+                    old_setting = blockcache.settings(True, None, None, None, None, old_airports, None)
+                with mock.patch.object(blockcache, "_code_id", return_value="old"):
+                    old = blockcache.begin(self.cache, self.frame, 16, cx, half, size, self.q,
+                                           old_setting, None, None, chunks(), airports=old_airports)
+                self.addCleanup(revisit.end, old.scope)
+                u = np.full((1, size, size), 4.0, np.float64)
+                payload = old.block_key, size, None, None, b'{"surface":false}'
+                self.assertTrue(blockcache._writer.write(self.cache, list(old.chunk_keys.values()), u, payload))
+                old.note_latest()
+                self.assertEqual(old.latest().get("airportLevel"), old_level)
+
+                gen = dict(id="old", block=old.parts["code"], plans=old.parts["plans"],
+                           read=dict(block=revisit.READ_FORMAT["block"], mod=revisit.mod_version()))
+                current = blockcache.begin(self.cache, self.frame, 16, cx, half, size, self.q,
+                                           setting, None, None, chunks(), airports=airports)
+                self.addCleanup(revisit.end, current.scope)
+                self.assertEqual(current.airport_level, level if near else None)
+                self.assertNotEqual(current.block_key, old.block_key)
+                self.assertEqual(current._latest_path(), old._latest_path())
+                self.assertEqual(current.stale_hit(gen, False) is not None, accepts)
+                out = self.out("stale")
+                with revisit.stale((gen,)):
+                    info = current.hit(out, "hm.png", "hm.ter", None, False)
+                if accepts:
+                    self.assertEqual(info["stale"], gen["id"])
+                    self.assertEqual(info["minU"], 4.0)
+                    self.assertEqual(revisit.take_stale_hit(), gen["id"])
+                else:
+                    self.assertIsNone(info)
+                    with revisit.stale((gen,), only=True), self.assertRaises(revisit.StaleMiss):
+                        current.hit(out, "hm.png", "hm.ter", None, False)
+
+    def test_runway_level_bounds_wrap_at_antimeridian(self):
+        size = heightmap.CHUNK
+        half = heightmap.half_extent(size)
+        frame = geodesy.EnuFrame(0.0, 179.9999)
+        airports = mock.Mock(cache_key=lambda: ("oa-1", 1),
+                             intersects_level=lambda lat, lon: min(lon) <= -179.9998 <= max(lon))
+        setting = blockcache.settings(True, None, None, None, None, airports, None)
+        build = blockcache.begin(self.cache, frame, 16, half, half, size, self.q, setting, None, None,
+                                 heightmap.ChunkCache(), airports=airports)
+        self.addCleanup(revisit.end, build.scope)
+        self.assertEqual(build.airport_level, 1)
+
     def test_pads_in_keys(self):
         """A bus yard near a chunk changes that chunk's key (it levels the ground) and the block's; one far off changes
         nothing; a fuel pad near the block changes the block's key alone."""

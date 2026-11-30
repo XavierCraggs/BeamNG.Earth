@@ -10,6 +10,8 @@ the lamp glow's at every level (radii and the speck's range both, so the engine'
 every ball spans the same pixels on screen, its fitting switching in nearer). Near the camera the lens-less speck is
 the first ball itself (a lamp's is a 1 cm speck over its lens). Materials: bne_afl_<colour>0 .. 7, nearest first, dark
 by day.
+The bne_aflsig variants use the same shape and the normal night intensity.
+The signal renderer controls visibility directly, independent of time of day.
 
     python3 tools/build_airfield_lights.py
 """
@@ -36,23 +38,30 @@ COLOURS = {                                         # nightlights.lua AFL_COLOUR
 RADII = tuple(r * AFL_SCALE for r in lg.GLOW_R)     # m
 NEAR_M = lg.NEAR_M * AFL_SCALE                      # m: the first ball's own range out (the lamps' speck's)
 MATERIALS_FILE = "airfield_lights.materials.json"
+SIGNAL_NITS_FACTOR = 7.0     # nightlights.lua AFL_NITS_FACTOR × AFL_COLOUR_GAIN for runway lights
 
 
-def material_names(colour):
-    return [f"bne_afl_{colour}{k}" for k in range(len(RADII))]
+def material_names(stem):
+    return [f"{stem}{k}" for k in range(len(RADII))]
 
 
 def main():
     mats = {}
+    nits = lg.glow_nits()
     for colour, rgb in COLOURS.items():
-        names = material_names(colour)
-        for name in names:
-            mats[name] = lg.glow_material(name, rgb)
-        # the speck (nearest level) is the first ball in its material; the others a ball each
-        xml = lg.shape_xml(RADII, RADII[0], NEAR_M, [names[0]] + names, " ".join(f"{c:g}" for c in rgb))
-        out = os.path.join(lg.SHAPES, f"bne_afl_{colour}.dae")
-        lg.write_shape(out, xml)
-        print(out, os.path.getsize(out), "bytes")
+        for variant in ("afl", "aflsig") if colour != "blue" else ("afl",):
+            stem = f"bne_{variant}_{colour}"
+            names = material_names(stem)
+            for i, name in enumerate(names):
+                material = mats[name] = lg.glow_material(name, rgb)
+                if variant == "aflsig":
+                    material["Stages"][0].update(emissive=True, emissiveFactor=list(rgb),
+                                                 emissiveIntensityNits=nits[i] * SIGNAL_NITS_FACTOR)
+            # The nearest detail level uses the first ball and its material.
+            xml = lg.shape_xml(RADII, RADII[0], NEAR_M, [names[0]] + names, " ".join(f"{c:g}" for c in rgb))
+            out = os.path.join(lg.SHAPES, stem + ".dae")
+            lg.write_shape(out, xml)
+            print(out, os.path.getsize(out), "bytes")
     path = os.path.join(lg.SHAPES, MATERIALS_FILE)
     lg.write_json(path, mats)
     print(path, os.path.getsize(path), "bytes;", len(mats), "materials; detail sizes",

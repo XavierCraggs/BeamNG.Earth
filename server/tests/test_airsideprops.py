@@ -3,6 +3,7 @@ covered walkway, any height) by CLEAR_BUILDING_M, as the aircraft do; a gate's o
 import math
 import os
 import sys
+import threading
 import unittest
 
 import numpy as np
@@ -203,6 +204,7 @@ class FarMastsInTheFarTiles(unittest.TestCase):
         import types
         from unittest import mock
         import airfieldlights as al
+        import airportgrade
         import airportfixtures as af
         import airports
         import blockworker as bw
@@ -210,16 +212,17 @@ class FarMastsInTheFarTiles(unittest.TestCase):
         self.bw, self.al = bw, al
         ap_ = af.airport(1, "YBBN", -27.39, 153.118, 5)
         row = af.runway(1, ap_, -27.39, 153.118, 90.0, 1500.0)
-        db = airports.AirportDB.from_csv(af.to_csv([ap_], af.AIRPORT_COLS), af.to_csv([row], af.RUNWAY_COLS))
+        self.db = airports.AirportDB.from_csv(af.to_csv([ap_], af.AIRPORT_COLS), af.to_csv([row], af.RUNWAY_COLS))
         self.f = feats(aerodrome("regional_airport"), (poly(Masts.APRON), "apron", {}))
         md = types.SimpleNamespace(
             has=lambda k, layer: True, warm=lambda need, kind=None: None,
             cell=lambda k, layers=(), kind=None: types.SimpleNamespace(layers={"infrastructure": self.f}))
         flat = types.SimpleNamespace(sample=lambda la, lo, z: np.full(np.shape(la), 12.0))
-        for patch in (mock.patch.object(bw, "_s", types.SimpleNamespace(airports=types.SimpleNamespace(db=db), md=md, dem=flat,
-                                                                        widths=None)),):
-            patch.start()
-            self.addCleanup(patch.stop)
+        state = types.SimpleNamespace(airports=airportgrade.AirportGrader(self.db, flat), md=md, dem=flat,
+                                      grading=False, widths=None, lock=threading.Lock())
+        patch = mock.patch.object(bw, "_s", state)
+        patch.start()
+        self.addCleanup(patch.stop)
         self.addCleanup(bw._far_cells_miss.clear)
         la, lo, _ = FRAME.enu_to_geodetic(0.0, 100.0, 0.0)
         self.tile = geotiles.geobox(*geotiles.tile_of(float(la), float(lo), geotiles.FAR_Z), geotiles.FAR_Z)
@@ -231,17 +234,21 @@ class FarMastsInTheFarTiles(unittest.TestCase):
         heads = [p for p in got if p[3] == ap.FAR_HEAD]
         self.assertGreater(len(pools), 3)
         self.assertEqual(len(pools), len(heads))
-        self.assertTrue(all(len(p) == 4 for p in got))
+        self.assertTrue(all(len(p) == 4 for p in pools + heads))
         self.assertTrue([p for p in got if 1 <= p[3] <= len(self.al.COLOURS)], "the airfield lights too")
         by = self.bw._lamps_by_geotile(self.tile.frame, [], got)
-        rows = by[self.tile.key]["rows"]
-        self.assertEqual(sorted(r[3] for r in rows if len(r) == 4 and r[3] >= ap.FAR_POOL), sorted(p[3] for p in got if p[3] >= ap.FAR_POOL))
+        group = by[self.tile.key]
+        self.assertTrue(all(len(r) == 4 for r in group["rows"]))
+        self.assertCountEqual([r[3] for r in group["rows"] if r[3] >= ap.FAR_POOL], [p[3] for p in pools + heads])
+        self.assertTrue(group["signals"], "Runway signals and apron mast glows share the tile but use separate rows.")
+        self.assertCountEqual([r[10] for r in group["signals"]], [p[7] for p in got if len(p) == 9])
 
     def test_waits_for_the_buildings_too_and_the_key_is_the_airfield_lights(self):
         self.bw._s.md.has = lambda k, layer: layer != "buildings"
         self.assertIsNone(self.bw._far_afl("bldfar", self.tile, self.raw))
         self.bw._far_cells_miss.clear()
-        self.assertEqual(self.bw._far_afl_key(self.tile)[0], f"afl={self.al.FAR_FORMAT}")
+        parts = self.bw._far_afl_parts(self.tile.frame, self.tile.box)
+        self.assertEqual(parts[:3], (f"afl={self.al.FAR_FORMAT}", self.db.snapshot, 1))
 
 
 if __name__ == "__main__":
