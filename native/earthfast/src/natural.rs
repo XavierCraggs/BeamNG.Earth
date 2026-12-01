@@ -44,7 +44,7 @@ pub const S_HOLM_OAK: u8 = 12;
 pub const S_PALM: u8 = 13;
 pub const S_EUCALYPTUS: u8 = 14;
 pub const S_COUNT: usize = 15;
-// Australia's own (natural_tree_info au=true, 680; server natural.AU_SPECIES: Australia's groups, vegetation.py):
+// Australia's own (natural_tree_info au=true, 682; server natural.AU_SPECIES: Australia's groups, vegetation.py):
 // the genera of its street, park and bush trees that no stock slot above stands for
 pub const S_AU_RAINFOREST: u8 = 15;    // figs, lilly pillies, tuckeroos, flame trees, silky oaks ...
 pub const S_AU_SCRUB: u8 = 16;         // wattles, bottlebrushes, banksias, tea trees, small paperbarks
@@ -179,7 +179,7 @@ fn tag<'a>(m: &'a serde_json::Map<String, serde_json::Value>, k: &str) -> &'a st
 /// circumference 0.05-25 m). The slot: the genus's (genus, else species' or taxon's first word) where it has a stock
 /// shape; else the leaf type's (needleleaved: S_CONIFER, broadleaved: S_DECIDUOUS); else S_DECIDUOUS for any other
 /// named genus (every conifer genus has its own slot); else UNKNOWN.
-/// au (680): Australia's genera first (au_genus_slot: S_AU_* slots, natural.AU_SPECIES).
+/// au (682): Australia's genera first (au_genus_slot: S_AU_* slots, natural.AU_SPECIES).
 #[pyfunction]
 #[pyo3(signature = (tags, au=false))]
 pub fn natural_tree_info<'py>(py: Python<'py>, tags: Vec<String>, au: bool)

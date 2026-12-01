@@ -275,8 +275,8 @@ def tree_inputs(feats_list, to3857, au=False):
         pts = np.ascontiguousarray(np.stack([x, y], axis=1))
     else:
         pts = np.zeros((0, 2))
-    if au:                      # (Australia's genera too: AU_SPECIES' slots; natural.rs au_genus_slot, 680)
-        fast.require(680, "natural_tree_info au")
+    if au:                      # (Australia's genera too: AU_SPECIES' slots; natural.rs au_genus_slot, 682)
+        fast.require(682, "natural_tree_info au")
         slot, leaf, h, cr, circ = ef.natural_tree_info(ptags, True)
         rslot, rleaf, rh, rcr, _ = ef.natural_tree_info(rtags, True)
     else:
