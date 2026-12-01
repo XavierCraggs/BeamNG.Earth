@@ -25,6 +25,8 @@ from urllib.parse import quote
 
 import numpy as np
 
+import dmath
+
 log = logging.getLogger("streettrees")
 
 VERSION = 2                 # (the sources or their parsing changed: every covered cell's vegetation built again)
@@ -260,7 +262,7 @@ def _csv_records(text, src):
                     a = b = math.nan
                 if abs(a) > 180.0 or abs(b) > 90.0:         # (Web Mercator metres)
                     a = math.degrees(a / 6378137.0)
-                    b = math.degrees(2.0 * math.atan(math.exp(b / 6378137.0)) - math.pi / 2.0)
+                    b = math.degrees(2.0 * dmath.atan(dmath.exp(b / 6378137.0)) - math.pi / 2.0)
                 x, y = a, b
         if math.isnan(x) or math.isnan(y):
             pt = next((v for k, v in p.items() if k and "geo" in k.lower() and v and "," in v), None)
