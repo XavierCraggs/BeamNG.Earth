@@ -595,8 +595,14 @@ class Vegetation:
             return True
         return False
 
+    @staticmethod
+    def _flags(x, y):
+        """natural.at at cell (x, y)'s middle (z = mapcells.ZOOM): Australia's mapped trees and ground."""
+        n = 2 ** mapcells.ZOOM
+        return natural.at(mapcells._lat_of(y + 0.5, n), mapcells._lon_of(x + 0.5, n))
+
     def _path(self, x, y):
-        rel = f'{getattr(self.md, "release", "x")}{natural.veg_key()}'     # (a switch's cells their own folder)
+        rel = f'{getattr(self.md, "release", "x")}{natural.veg_key(self._flags(x, y))}'  # (a switch's cells their own folder)
         return os.path.join(self.dir, str(rel), str(x), f"{y}.npz") if self.dir else None
 
     def _load(self, x, y):
@@ -633,6 +639,7 @@ class Vegetation:
 
     def _build(self, x, y):
         key = (mapcells.ZOOM, x, y)
+        nf = self._flags(x, y)              # (the natural switches here: natural.at)
         cd = self.md.cell(key, layers=("canopy", "landcover", "buildings", "roads", "water"))
         chm = cd.layers.get("canopy")
         lc = cd.layers.get("landcover")
@@ -683,7 +690,7 @@ class Vegetation:
                 if near_water is not None:
                     _mask_near(c2.layers.get("water"), near_water, chm, RIPARIAN_M)
                 road_cells.append(c2.layers.get("roads"))
-                if natural.VEG_ON and (natural.TREES or (dx, dy) == (0, 0)):
+                if nf.veg_on and (nf.trees or (dx, dy) == (0, 0)):
                     lands[(dx, dy)] = self._land(kk)
         # the rounded corners of curbless junctions (roadcorners.py): no tree, bush or rock on their asphalt
         _mask_corners(road_cells, (road, curb), chm, cd.bounds, getattr(self.surface, "urban", None), self.widths)
@@ -752,14 +759,14 @@ class Vegetation:
                 is_tree[keep]
         own_land = lands.get((0, 0))
         mapped = None
-        if natural.TREES:                   # the mapped trees (natural_trees): the canopy's tops that are them dropped
+        if nf.trees:                        # the mapped trees (natural_trees): the canopy's tops that are them dropped
             mapped, keep = self._mapped_trees(lands, mx[ii], my[jj], hs, solid, road, curb, push, chm,
-                                              (ex0, ey0, ex1, ey1), (lat0 + lat1) / 2)
+                                              (ex0, ey0, ex1, ey1), (lat0 + lat1) / 2, au=nf.au)
             if not keep.all():
                 jj, ii, th, tlon, tlat, lcls, is_tree = jj[keep], ii[keep], th[keep], tlon[keep], tlat[keep], \
                     lcls[keep], is_tree[keep]
         leaf = None
-        if natural.LEAF:                    # the forests' leaf type / cycle on the canopy grid
+        if nf.leaf:                         # the forests' leaf type / cycle on the canopy grid
             leaf = self._leaf_raster(x, y, own_land, chm, h.shape)
         # hashed choices keyed on the global pixel (z17 Web-Mercator index: the CHM grid)
         gx = np.floor((mx[ii] + 20037508.342789244) / chm.dx).astype(np.int64)
@@ -818,7 +825,7 @@ class Vegetation:
         tree = clumps(tree, lcls, (lat0 + lat1) / 2,
                       roads=ClumpRoads(clump_roads, chm, blocked, (ex0, ey0, ex1, ey1)))
         nat_ground = None
-        if natural.GROUND and own_land is not None:     # mapped sand / ice / bare rock for the scatter
+        if nf.ground and own_land is not None:     # mapped sand / ice / bare rock for the scatter
             got = natural.ground_codes([own_land])
             if got:
                 nat_ground = natural.code_raster(got, h.shape, (chm.x0, chm.y0, chm.dx, chm.dy))
@@ -831,10 +838,10 @@ class Vegetation:
         bales = bale_items(lu, chm, blocked, bounds)
         extra = []
         if mapped is not None:
-            extra.append(self._mapped_items(mapped, lc, leaf, chm, near_water, (lat0 + lat1) / 2))
-        if natural.CLIFFS and own_land is not None:
+            extra.append(self._mapped_items(mapped, lc, leaf, chm, near_water, (lat0 + lat1) / 2, au=nf.au))
+        if nf.cliffs and own_land is not None:
             extra.append(self._cliffs(own_land, solid, road, chm, (lat0 + lat1) / 2, (ex0, ey0, ex1, ey1)))
-        if natural.VEG_ON:              # (the sources, natural.S_*: the mapped refine the measured and the inferred)
+        if nf.veg_on:                   # (the sources, natural.S_*: the mapped refine the measured and the inferred)
             S = natural
             gs = S.S_PRIOR
             if leaf is not None and len(tree):      # (a canopy tree's kind: its forest's mapped leaf type, else the region's)
@@ -861,11 +868,13 @@ class Vegetation:
             self._tl.dem_failed = True
             return None
 
-    def _mapped_trees(self, lands, tx, ty, hs, solid, road, curb, push, chm, bounds, lat):
-        """(the cell's mapped trees placed: natural_trees' arrays, the canopy tops (tx, ty) to keep)."""
+    def _mapped_trees(self, lands, tx, ty, hs, solid, road, curb, push, chm, bounds, lat, au=False):
+        """(the cell's mapped trees placed: natural_trees' arrays, the canopy tops (tx, ty) to keep). au: Australia's
+        genera too (natural.AU_SPECIES)."""
         ef = natural.require()
         (pts, slot, hh, cr, circ, tleaf, rows, roff, rslot, rh, rcr, rleaf) = natural.tree_inputs(
-            [lands[k] for k in sorted(lands)], _to3857)
+            [lands[k] for k in sorted(lands)], _to3857, au=au)
+        species = natural.AU_SPECIES if au else natural.SPECIES
         sec = 1.0 / max(0.05, dmath.cos(dmath.radians(min(abs(float(lat)), 85.0))))
         u8 = lambda a: np.ascontiguousarray(a, np.uint8)        # noqa: E731
         f32 = lambda a: np.ascontiguousarray(a, np.float32)     # noqa: E731
@@ -877,7 +886,7 @@ class Vegetation:
             np.ascontiguousarray(np.stack([tx, ty], axis=1), np.float64), float(sec),
             [natural.ROW_SPACING_M, natural.DEDUPE_M, natural.CANOPY_SEARCH_M, natural.TREE_MIN_M,
              natural.WALL_CLEAR_M],
-            [natural.DEFAULT_H[s] for s in natural.SPECIES])
+            [natural.DEFAULT_H[s] for s in species])
         x, y, height, radius, sl, from_row, hsrc, keep = got
         return (x, y, height, radius, sl, from_row, hsrc), np.asarray(keep, bool)
 
@@ -893,9 +902,10 @@ class Vegetation:
             return None
         return natural.code_raster(got, shape, (chm.x0, chm.y0, chm.dx, chm.dy))
 
-    def _mapped_items(self, mapped, lc, leaf, chm, near_water, lat_c):
+    def _mapped_items(self, mapped, lc, leaf, chm, near_water, lat_c, au=False):
         """Items of the placed mapped trees: their species' groups (a generic one by the region's rules, its leaf type
-        or the forest's around), hashed yaw / rank / size."""
+        or the forest's around), hashed yaw / rank / size. au (natural.at's, Australia): AU_SPECIES' slots, each
+        species the group natural.AU_GROUP gives it, the generic ones Australia's mix (australian_trees)."""
         x, y, height, radius, sl, from_row, hsrc = mapped
         n = len(x)
         if not n:
@@ -905,9 +915,10 @@ class Vegetation:
                                        [51, 52, 53, 54, 55]))
         lon, lat = _to4326(x, y)
         sl = np.asarray(sl, np.uint8)
-        names = np.array(natural.SPECIES + ("",), object)
-        known = sl < len(natural.SPECIES)
-        name = names[np.where(known, sl, len(natural.SPECIES))]
+        species = natural.AU_SPECIES if au else natural.SPECIES
+        names = np.array(species + ("",), object)
+        known = sl < len(species)
+        name = names[np.where(known, sl, len(species))]
         code = None
         if leaf is not None:
             c_ = np.floor((x - chm.x0) / chm.dx).astype(np.int64)
@@ -921,6 +932,8 @@ class Vegetation:
             if code is not None:
                 share = _leaf_share(code, share)
             name = np.where(unknown, np.where(u[:, 0] < share, "conifer", "deciduous"), name)
+        if au:
+            name = np.array([natural.AU_GROUP.get(str(v), str(v)) for v in name], object)
         group = np.array([GROUPS.index(str(v)) for v in name], np.uint8)
         generic = np.isin(group, (G_DECIDUOUS, G_CONIFER))
         if generic.any():
@@ -931,6 +944,8 @@ class Vegetation:
                 r_ = np.clip(np.floor((chm.y0 - y) / chm.dy).astype(np.int64), 0, near_water.shape[0] - 1)
                 rip = near_water[r_, c_]
             reg = regional(group, np.asarray(height, np.float64), lat, lon, lcls, u[:, 1], riparian=rip)
+            if au:                  # (Australia's mix for a tree its tags do not name: eucalypts mostly)
+                reg = australian_trees(group, reg, height, lat, lon, lcls, u[:, [1, 2, 4]])
             group = np.where(generic, reg, group).astype(np.uint8)
             if code is not None:
                 group = np.where(generic, _leaf_groups(group, code, lat), group).astype(np.uint8)

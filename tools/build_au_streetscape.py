@@ -1,6 +1,7 @@
 """build_au_streetscape.py: Australia's street furniture models and materials (Queensland):
 
-    mod/.../art/shapes/beamngEarth/bne_au_fence_<kind>.dae   boundary fences, 5.4 m long along x (server buildings.au_fence)
+    mod/.../art/shapes/beamngEarth/bne_au_fence_<kind>.dae   boundary fences, 5.4 m long along x (server buildings.au_fence),
+                                                              waist-high paling and the rural farm fence (fences.au_rows)
     mod/.../art/shapes/beamngEarth/bne_au_pole_conc.dae      a concrete pole with a cross-arm (server furniture.pole_group)
     mod/.../art/shapes/beamngEarth/bne_au_colorbond.png      the sheet's flat ribs (greyscale: the material's colour tints it)
     mod/.../art/shapes/beamngEarth/bne_au_paling.png         timber paling boards with their gaps
@@ -29,6 +30,10 @@ from build_rail_crossing_props import OUT, TEX_DIR, Mesh, write_dae
 
 SEG_M = 5.4                       # buildings.FENCE_SEG_M
 FENCE_H = 1.8                     # the models' height above the ground (trees.lua's catalog height)
+LOW_H = 1.2                       # the waist-high paling's and the farm fence's (trees.lua: 1.2)
+FARM_PICKET_M = 1.8               # star pickets this far apart (three a panel, the middle one a timber strainer)
+FARM_WIRES_Z = (0.3, 0.6, 0.9, 1.15)   # the wires' heights; the top one barbed
+POOL_SEG_M = 2.4                  # a pool fence panel (fences.AU_POOL_SEG_M)
 SINK = 0.1                        # m below the ground
 SHEET_T = 0.03                    # m: the sheet's thickness (a rib's depth)
 POST = 0.075                      # m: a steel post
@@ -51,6 +56,10 @@ COLOURS = {                       # plain materials: (base colour, metallic, rou
     "bne_au_conc": ((0.66, 0.66, 0.63), 0.0, 0.9),             # the poles' concrete
     "bne_au_steel": ((0.55, 0.57, 0.58), 0.7, 0.45),           # galvanised cross-arms
     "bne_au_insulator": ((0.72, 0.74, 0.76), 0.0, 0.3),
+    "bne_au_picket": ((0.08, 0.08, 0.08), 0.3, 0.6),        # star pickets: bitumen-dipped black steel
+    "bne_au_strainer": ((0.42, 0.38, 0.32), 0.0, 0.95),     # a weathered treated-pine strainer post
+    "bne_au_wire": ((0.62, 0.64, 0.65), 0.8, 0.4),          # galvanised wire
+    "bne_au_poolfence": ((0.05, 0.05, 0.05), 0.5, 0.45),    # black powder-coated aluminium
 }
 CHANNEL = ((0.68, 0.68, 0.65), 0.0, 0.88)    # the kerb channel's concrete (bne_au_channel)
 
@@ -119,9 +128,67 @@ def paling(k):
     return m
 
 
-def fence_collision():
+def paling_low(k):
+    """A waist-high timber paling panel (LOW_H, front fences): the boards, one rail, posts, a capping, 5.4 m like the
+    full one (a 1.8 m model scaled down to 1.2 m was 3.6 m long: gaps between the panels)."""
     m = Mesh(4)
-    m.box("bne_au_conc", (0.0, 0.0, (FENCE_H - SINK) / 2), (SEG_M / 2, 0.04, (FENCE_H + SINK) / 2))
+    mat, rail = mat_pal(k), mat_pal(k + "_rail")
+    z0, z1 = -SINK, LOW_H - 0.07
+    h = SEG_M / 2
+    t = 0.0225
+    sheet_face(m, mat, -h, h, -t, z0, z1, True, PAL_REPEAT_M)
+    sheet_face(m, mat, -h, h, t, z0, z1, False, PAL_REPEAT_M)
+    for sx in (-1.0, 1.0):
+        m.face(rail, [(sx * h, -t, z0), (sx * h, t, z0), (sx * h, t, z1), (sx * h, -t, z1)][::1 if sx > 0 else -1],
+               [(0.5, 0.5)] * 4)
+    for z in (0.3, LOW_H - 0.35):
+        flat_box(m, rail, (0.0, t + 0.02, z), (h, 0.02, 0.035))
+    for x in (-h + 0.05, 0.0, h - 0.05):
+        flat_box(m, rail, (x, t + 0.05, (LOW_H - SINK) / 2 - 0.05), (0.05, 0.05, (LOW_H + SINK) / 2 - 0.05))
+    flat_box(m, rail, (0.0, 0.0, LOW_H - 0.035), (h, 0.045, 0.035))
+    return m
+
+
+def farm():
+    """A rural boundary fence: black steel star pickets every FARM_PICKET_M (a Y section), a timber strainer post at the
+    panel's middle, four galvanised wires (the top one barbed) at FARM_WIRES_Z, LOW_H high."""
+    m = Mesh(4)
+    h = SEG_M / 2
+    n = int(round(SEG_M / FARM_PICKET_M))
+    for i in range(n):
+        x = -h + (i + 0.5) * SEG_M / n
+        if abs(x) < 0.3:
+            continue
+        for a in (90.0, 210.0, 330.0):              # (the star picket's three webs)
+            r = math.radians(a)
+            flat_box(m, "bne_au_picket", (x + 0.012 * math.cos(r), 0.012 * math.sin(r), (LOW_H - 0.1 - SINK) / 2),
+                     (0.014 if abs(math.cos(r)) > 0.5 else 0.003, 0.014 if abs(math.sin(r)) > 0.5 else 0.003,
+                      (LOW_H - 0.1 + SINK) / 2))
+    m.cylinder("bne_au_strainer", 0.0, 0.0, -SINK, LOW_H + 0.05, 0.06)
+    for z in FARM_WIRES_Z:
+        flat_box(m, "bne_au_wire", (0.0, 0.0, z), (h, 0.004, 0.004 if z < FARM_WIRES_Z[-1] else 0.007))
+    return m
+
+
+def pool_fence():
+    """A pool fence panel (AS 1926.1: 1.2 m high, gaps under 0.1 m): black aluminium tubular, POOL_SEG_M long, square
+    balusters every 0.1 m between a top and a bottom rail, a post at each end."""
+    m = Mesh(4)
+    h = POOL_SEG_M / 2
+    mat = "bne_au_poolfence"
+    flat_box(m, mat, (0.0, 0.0, 0.12), (h, 0.0125, 0.0125))                 # bottom rail
+    flat_box(m, mat, (0.0, 0.0, LOW_H - 0.0125), (h, 0.0125, 0.0125))       # top rail
+    n = int(round(POOL_SEG_M / 0.1))
+    for i in range(1, n):
+        flat_box(m, mat, (-h + i * POOL_SEG_M / n, 0.0, (0.12 + LOW_H) / 2), (0.008, 0.008, (LOW_H - 0.12) / 2))
+    for x in (-h + 0.025, h - 0.025):
+        flat_box(m, mat, (x, 0.0, (LOW_H + 0.05 - SINK) / 2), (0.025, 0.025, (LOW_H + 0.05 + SINK) / 2))
+    return m
+
+
+def fence_collision(height=FENCE_H, thick=0.04, length=SEG_M):
+    m = Mesh(4)
+    m.box("bne_au_conc", (0.0, 0.0, (height - SINK) / 2), (length / 2, thick, (height + SINK) / 2))
     return m
 
 
@@ -195,7 +262,8 @@ def materials():
                          "metallicFactor": 0.0, "roughnessFactor": 0.9})
         add(mat_pal(k + "_rail"), {"baseColorFactor": [*[c * 0.8 for c in col], 1.0], "metallicFactor": 0.0,
                                    "roughnessFactor": 0.9})
-    for k in ("bne_au_conc", "bne_au_steel", "bne_au_insulator"):
+    for k in ("bne_au_conc", "bne_au_steel", "bne_au_insulator", "bne_au_picket", "bne_au_strainer", "bne_au_wire",
+              "bne_au_poolfence"):
         col, met, rough = COLOURS[k]
         add(k, {"baseColorFactor": [*col, 1.0], "metallicFactor": met, "roughnessFactor": rough})
     with open(os.path.join(OUT, "au_streetscape.materials.json"), "w", encoding="utf-8", newline="\n") as fh:
@@ -215,6 +283,9 @@ def main():
     materials()
     models = {f"bne_au_fence_{k}": (colorbond(k), fence_collision()) for k in COLORBOND}
     models.update({f"bne_au_fence_paling_{k}": (paling(k), fence_collision()) for k in PALING})
+    models.update({f"bne_au_fence_paling_low_{k}": (paling_low(k), fence_collision(LOW_H)) for k in PALING})
+    models["bne_au_fence_farm"] = (farm(), fence_collision(LOW_H, 0.02))
+    models["bne_au_pool_fence"] = (pool_fence(), fence_collision(LOW_H, 0.02, POOL_SEG_M))
     models["bne_au_pole_conc"] = (pole_conc(), pole_collision())
     for name, (m, col) in models.items():
         path = os.path.join(OUT, name + ".dae")

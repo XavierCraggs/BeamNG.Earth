@@ -312,3 +312,96 @@ class PlaceTest(unittest.TestCase):
         self.assertIn("s_concrete_noiseblocker", source)
         self.assertNotIn("M.NO_COLLIDE.chainlink", source)
         self.assertNotIn("M.NO_COLLIDE.noisewall", source)
+
+
+class AustraliaTest(unittest.TestCase):
+    """Australia's mapped fences (fences.au_rows): timber paling in the suburbs, star-picket barbed-wire farm fences in
+    the country (Xavier, 2026-12-01), and a mapped fence wins over a house's inferred one (au_off_mapped)."""
+
+    def setUp(self):
+        self.frame = geodesy.EnuFrame(-27.47, 153.03, 0.0)       # Brisbane
+
+    line = PlaceTest.line
+
+    def rows(self, feats, box=(0.0, 0.0, 400.0, 400.0)):
+        return fences.rows(self.frame, lambda key: feats, box, lambda la, lo: np.full(np.shape(la), 5.0), au=True)
+
+    def test_the_tile_test(self):
+        self.assertTrue(fences.au_tile(self.frame, (0.0, 0.0, 100.0, 100.0)))
+        self.assertFalse(fences.au_tile(geodesy.EnuFrame(39.2834, -76.5934, 0.0), (0.0, 0.0, 100.0, 100.0)))
+
+    def test_a_suburban_fence_is_timber_paling(self):
+        got = self.rows(self.line("fence", {"barrier": "fence"}, [[10.0, 50.0], [60.0, 50.0]]))
+        self.assertGreaterEqual(len(got), 8)
+        self.assertEqual(len({r[0] for r in got}), 1, "one tone a fence")
+        self.assertTrue(got[0][0] in ("au_fence_paling_pine", "au_fence_paling_grey"), got[0][0])
+        self.assertTrue(all(r[6] == 1.8 and abs(r[3] - 5.0) < 0.02 for r in got))
+        xs = np.sort([r[1] for r in got])
+        self.assertAlmostEqual(float(np.median(np.diff(xs))), fences.AU_SEG_M, delta=0.05)
+        low = self.rows(self.line("fence", {"barrier": "fence", "height": "1.1"}, [[10.0, 50.0], [60.0, 50.0]]))
+        self.assertTrue(low and all("_low_" in r[0] and r[6] == 1.2 for r in low))
+
+    def test_a_long_or_wire_fence_is_a_farm_fence(self):
+        long_ = self.rows(self.line("fence", {"barrier": "fence"}, [[10.0, 50.0], [390.0, 50.0]]))
+        self.assertTrue(long_ and all(r[0] == fences.AU_FARM and r[6] == 1.2 for r in long_))
+        wire = self.rows(self.line("fence", {"barrier": "fence", "fence_type": "barbed_wire"}, [[10.0, 50.0], [40.0, 50.0]]))
+        self.assertTrue(wire and all(r[0] == fences.AU_FARM for r in wire))
+        timber = self.rows(self.line("fence", {"barrier": "fence", "fence_type": "wood"}, [[10.0, 50.0], [390.0, 50.0]]))
+        self.assertTrue(timber and all(r[0].startswith("au_fence_paling_") for r in timber), "its tag wins")
+
+    def test_chain_link_stays_chain_link(self):
+        got = self.rows(self.line("fence", {"fence_type": "chain_link"}, [[10.0, 50.0], [90.0, 50.0]]))
+        self.assertTrue(got and all(r[0] == "chainlink" for r in got))
+
+    def test_elsewhere_nothing_changes(self):
+        feats = self.line("fence", {"barrier": "fence"}, [[10.0, 50.0], [60.0, 50.0]])
+        self.assertEqual(fences.rows(self.frame, lambda key: feats, (0.0, 0.0, 400.0, 400.0),
+                                     lambda la, lo: np.full(np.shape(la), 5.0)), [])
+
+    def test_a_mapped_fence_wins_over_the_inferred_one(self):
+        mapped = self.rows(self.line("fence", {"barrier": "fence"}, [[10.0, 50.0], [60.0, 50.0]]))
+        props = [["au_fence_paling_grey", 30.0, 51.0, 5.0, 0.0, 1.0, 1.8, 0.2],      # (on the mapped line)
+                 ["au_fence_paling_grey", 30.0, 80.0, 5.0, 0.0, 1.0, 1.8, 0.2],      # (well clear of it)
+                 ["streetlamp", 30.0, 50.5, 5.0, 0.0, 1.0, 8.0, 0.2]]
+        kept = fences.au_off_mapped(props, mapped)
+        self.assertEqual([r[2] for r in kept], [80.0, 50.5])
+
+
+class AustraliaPoolTest(unittest.TestCase):
+    """A home pool in Australia behind its 1.2 m pool fence (fences.au_pool_rows)."""
+
+    def setUp(self):
+        self.frame = geodesy.EnuFrame(-27.47, 153.03, 0.0)
+
+    def pool(self, xy, tags=None, fid="pool-1"):
+        xy = np.asarray(xy + [xy[0]], np.float64)
+        lat, lon, _ = self.frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
+        attrs = {"subtype": np.array(["human_made"]), "class": np.array(["swimming_pool"]),
+                 "tags": np.array([json.dumps(tags or {"leisure": "swimming_pool"})])}
+        return mapgeom.Features(
+            layer="water", ids=np.array([fid]), kind=np.array([mapgeom.POLYGON], np.uint8),
+            part_off=np.array([0, 1], np.int64), ring_off=np.array([0, 1], np.int64),
+            coord_off=np.array([0, len(xy)], np.int64), lonlat=np.column_stack((lon, lat)), attrs=attrs)
+
+    def rows(self, feats, rings=()):
+        return fences.au_pool_rows(self.frame, lambda key: feats, (0.0, 0.0, 100.0, 100.0),
+                                   lambda la, lo: np.full(np.shape(la), 5.0), rings)
+
+    def test_a_fence_round_the_pool(self):
+        got = self.rows(self.pool([[40.0, 40.0], [48.0, 40.0], [48.0, 44.0], [40.0, 44.0]]))
+        # (8 x 4 m, 1.2 m out: a 10.4 x 6.4 m rectangle, 33.6 m round: 14 panels of 2.4 m)
+        self.assertEqual(len(got), 14)
+        self.assertTrue(all(r[0] == fences.AU_POOL and r[6] == 1.2 for r in got))
+        xs, ys = np.array([r[1] for r in got]), np.array([r[2] for r in got])
+        self.assertAlmostEqual(float(xs.min()), 38.8, delta=0.3)
+        self.assertAlmostEqual(float(xs.max()), 49.2, delta=0.3)
+        self.assertTrue(((ys < 39.5) | (ys > 44.5) | (xs < 39.5) | (xs > 48.5)).all(), "outside the pool")
+
+    def test_none_through_the_house_or_round_an_indoor_or_public_pool(self):
+        house = [np.array([[30.0, 41.0], [39.5, 41.0], [39.5, 60.0], [30.0, 60.0], [30.0, 41.0]])]
+        pool = self.pool([[40.0, 40.0], [48.0, 40.0], [48.0, 44.0], [40.0, 44.0]])
+        self.assertLess(len(self.rows(pool, house)), len(self.rows(pool)))
+        self.assertEqual(self.rows(self.pool([[40.0, 40.0], [48.0, 40.0], [48.0, 44.0], [40.0, 44.0]],
+                                             {"leisure": "swimming_pool", "indoor": "yes"})), [])
+        self.assertEqual(self.rows(self.pool([[10.0, 10.0], [60.0, 10.0], [60.0, 35.0], [10.0, 35.0]])), [],
+                         "a 50 m public pool")

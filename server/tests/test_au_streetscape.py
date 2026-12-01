@@ -27,8 +27,8 @@ class FenceTest(unittest.TestCase):
         d = np.array([1.0, 0.0])
         a = np.array([-6.0, 22.0])
         args = (a, d, 12.0, 0.5, np.array([-40.0, 0.0]), np.array([80.0, 0.0]), 6400.0, 3.5, 10.0, False)
-        for au, want in ((None, {buildings.G_FENCE}), (True, {g for g, _ in buildings.AU_FENCE_COLORBOND
-                                                              + buildings.AU_FENCE_PALING})):
+        for au, want in ((None, {buildings.G_FENCE}), (True, {g.replace("paling_", "paling_low_")
+                                                              for g, _ in buildings.AU_FENCE_PALING})):
             spec = buildings.Spec(seed=("fence", 3), au=au)
             rows = buildings._front_fence(spec, *args)
             self.assertTrue(rows, "a fence")
@@ -79,6 +79,18 @@ class FenceTest(unittest.TestCase):
         self.assertGreater(houses, 10)
         self.assertGreater(tall, 3 * houses)
         self.assertLess(low, tall)
+
+    def test_fences_are_mostly_timber_paling_and_the_front_one_waist_high(self):
+        """Xavier, 2026-12-01: ~95 % of suburban fences are vertical timber paling, at waist or full height."""
+        kinds = [buildings.au_fence(("house", i))[0] for i in range(4000)]
+        paling = sum(k.startswith("au_fence_paling_") for k in kinds) / len(kinds)
+        self.assertAlmostEqual(paling, 0.95, delta=0.015)
+        for i in range(200):
+            low = buildings.au_low_fence(("house", i))
+            self.assertTrue(low.startswith("au_fence_paling_low_"), low)
+            if kinds[i].startswith("au_fence_paling_"):
+                self.assertEqual(low, kinds[i].replace("paling_", "paling_low_"), "the boundary paling's tone")
+        self.assertEqual(buildings.AU_FRONT_H, 1.2)
 
     def test_plan_marks_australian_footprints(self):
         ring = np.array([(0.0, 0.0), (12.0, 0.0), (12.0, 9.0), (0.0, 9.0)])
