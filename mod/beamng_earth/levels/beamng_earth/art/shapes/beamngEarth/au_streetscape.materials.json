@@ -292,5 +292,93 @@
       {},
       {}
     ]
+  },
+  "bne_au_picket": {
+    "name": "bne_au_picket",
+    "mapTo": "bne_au_picket",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "a2e31fe5-5d20-5a17-933c-1ff5fa87833b",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.08,
+          0.08,
+          0.08,
+          1.0
+        ],
+        "metallicFactor": 0.3,
+        "roughnessFactor": 0.6
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_au_strainer": {
+    "name": "bne_au_strainer",
+    "mapTo": "bne_au_strainer",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "3d454d8a-a7c1-5e99-9eb3-c391a8b97deb",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.42,
+          0.38,
+          0.32,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.95
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_au_wire": {
+    "name": "bne_au_wire",
+    "mapTo": "bne_au_wire",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "1ed35a0a-ec88-5c1a-a56c-f86730473ef9",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.62,
+          0.64,
+          0.65,
+          1.0
+        ],
+        "metallicFactor": 0.8,
+        "roughnessFactor": 0.4
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_au_poolfence": {
+    "name": "bne_au_poolfence",
+    "mapTo": "bne_au_poolfence",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "892e7f09-e9a5-5f43-a73d-b67c530d80b4",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.05,
+          0.05,
+          0.05,
+          1.0
+        ],
+        "metallicFactor": 0.5,
+        "roughnessFactor": 0.45
+      },
+      {},
+      {},
+      {}
+    ]
   }
 }

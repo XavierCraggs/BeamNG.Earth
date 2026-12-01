@@ -4371,6 +4371,82 @@ def industrial_rings(frame, land_layers, x0, y0, margin=50.0, size=256.0):
     return out
 
 
+# Australia's rooftop solar from the map (Xavier, 2026-12-01: "mapped wins, AU rules fill gaps, coverage check
+# decides"): OSM's ~640k Australian power=generator generator:source=solar, most of them on house roofs. A house with a
+# mapped rooftop array has its panels (_qld_solar); where the map holds arrays on at least AU_PV_DENSE of the buildings
+# around (the tile's cells) it is taken as complete there, and only the mapped houses have panels; elsewhere the hashed
+# share (QLD_SOLAR) fills in round the mapped ones.
+AU_PV_DENSE = 0.08          # mapped rooftop arrays per building in the tile's cells: the map is complete there
+AU_PV_MIN = 4               # ... and at least this many
+AU_PV_FARM_M2 = 300.0       # a solar generator outline larger than this (untagged location) is a ground array
+AU_PV_ROOF_M = 0.75         # m: a mapped array's point this far outside a footprint still is its roof's
+
+
+def rooftop_solar(frame, infra_layers, bld_layers, x0, y0):
+    """(points (n, 2) relative to (x0, y0), dense) of the mapped rooftop solar arrays in the tile's cells (their
+    outline's middle; a node's place), dense: the map's arrays cover the buildings there (AU_PV_DENSE); None outside
+    Australia (one box test) or without any."""
+    import climate
+    la, lo, _ = frame.enu_to_geodetic(x0 + 128.0, y0 + 128.0, 0.0)
+    la, lo = float(np.asarray(la).ravel()[0]), float(np.asarray(lo).ravel()[0])
+    if not (climate.box_australia(la, lo) and climate.in_australia(la, lo)):
+        return None
+    import json
+    pts, seen = [], set()
+    for f in infra_layers:
+        if f is None or len(f.kind) == 0 or f.attrs.get("tags") is None:
+            continue
+        tags = f.attrs["tags"].astype(str)
+        sub = f.attrs.get("subtype")
+        cand = np.char.find(np.char.lower(tags), "solar") >= 0
+        if sub is not None:
+            cand &= sub.astype(str) == "power"
+        for i in np.flatnonzero(cand):
+            fid = f.ids[i]
+            if fid in seen:
+                continue
+            seen.add(fid)
+            try:
+                td = {str(k).lower(): str(v).lower() for k, v in json.loads(tags[i]).items()}
+            except (ValueError, AttributeError):
+                continue
+            if "solar" not in td.get("generator:source", "") or td.get("power", "generator") != "generator":
+                continue
+            roof = td.get("location", "") in ("roof", "rooftop") or "roof" in td.get("generator:place", "")
+            xy = []
+            for part in f.parts(i):
+                if part and len(part[0]):
+                    e, n = mapgeom.enu_xy(f, frame, np.asarray(part[0], np.float64))
+                    xy.append(np.column_stack((e, n)))
+            if not xy:
+                continue
+            ring = xy[0]
+            if not roof and int(f.kind[i]) == mapgeom.POLYGON and abs(_area2(ring)) / 2 > AU_PV_FARM_M2:
+                continue            # (a ground array: areaprops' solar farms)
+            pts.append(ring.mean(axis=0) - (x0, y0))
+    if not pts:
+        return None
+    n_b = len({fid for f in bld_layers if f is not None and len(f.kind) for fid in f.ids})
+    return np.asarray(pts, np.float64), len(pts) >= max(AU_PV_MIN, AU_PV_DENSE * n_b)
+
+
+def _pv_on(ring, pv):
+    """Whether a mapped array (pv, rooftop_solar's points) lies on the footprint ring (AU_PV_ROOF_M round it)."""
+    r = np.asarray(ring, np.float64)[:, :2]
+    lo_, hi_ = r.min(axis=0) - AU_PV_ROOF_M, r.max(axis=0) + AU_PV_ROOF_M
+    near = pv[np.all((pv >= lo_) & (pv <= hi_), axis=1)]
+    if not len(near):
+        return False
+    x, y = r[:, 0], r[:, 1]
+    xn, yn = np.roll(x, -1), np.roll(y, -1)
+    for px, py in near:             # (even-odd crossings; the bbox's pad stands for the AU_PV_ROOF_M margin)
+        c = ((y > py) != (yn > py)) & (px < (xn - x) * (py - y) / np.where(yn != y, yn - y, 1e-12) + x)
+        if int(np.count_nonzero(c)) % 2 == 1 or not (r.min(axis=0) <= (px, py)).all() or \
+                not ((px, py) <= r.max(axis=0)).all():
+            return True
+    return False
+
+
 def tank_rings(frame, infra_layers, x0, y0, margin=0.0, size=256.0):
     """[(ring (k, 2) relative to (x0, y0), attrs {class, height?})] of the mapped tanks and silos (TANK_INFRA) whose
     outline reaches the tile."""
@@ -6024,7 +6100,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                    ml_roads_xy=None, ways_xy=None, skip=frozenset(), min_size=None, own=None, house_land_layers=(),
                    passage_xy=None, rails_xy=None, roofs=None, photo=None, bag3d=None, tanks=None,
                    industrial=None, parts_min_top=None, nyc=None, carriageways=None, clear_stats=None, years=None,
-                   colours=None, structures=None):
+                   colours=None, structures=None, solar=None):
     """[(Spec, gmin, gmax)] of the buildings whose footprint centroid is in the tile [x0, x1) x [y0, y1) (own: the
     tile's box when it says which points are its own, roads.box_owns: a geotile's)
     (anchor frame), rings relative to (x0, y0). layers: mapgeom.Features of buildings (one per map cell; a
@@ -6512,6 +6588,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                       _fr_residential=bool(house_res[k]) if house_res is not None else False)
         spec = plan(ring, at, int(sh) if look is None else 0, clat, clon, look, town, dense, west_town, alpine,
                     cover < QLD_RURAL_COVER)
+        if solar is not None and spec.qld is not None:      # (Australia's mapped rooftop arrays: rooftop_solar)
+            mapped = _pv_on(ring, solar[0])
+            spec.qld["solar"] = mapped or (not solar[1] and spec.qld["solar"])
         spec.min_h = mh
         # (a building drawn from its parts (the map's, New York's 3-D model's): its tank on its topmost part, the
         # building's storeys from its whole height; without, the setbacks took New York's tanks away)
@@ -7172,7 +7251,7 @@ def _front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=None):
     n = max(1, int(math.ceil((Le + 3.0) / FENCE_SEG_M)))
     group, height = G_FENCE, 1.3
     if au:     # Australia: a Colorbond or timber paling boundary fence, one kind and colour a house; a low one in front
-        group, height = au_fence(spec.seed)[0], AU_FRONT_H
+        group, height = au_low_fence(spec.seed), AU_FRONT_H
     rows = []
     for k in range(n):
         sk = (k - (n - 1) / 2) * FENCE_SEG_M
@@ -7191,20 +7270,22 @@ def _front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=None):
     return rows
 
 
-# Australia's boundary fences (tools/build_au_streetscape.py: 5.4 m models along x, FENCE_SEG_M like the stock one, 1.8 m
-# high): ~60 % Colorbond (flat-ribbed steel sheet) in the muted colours of the range, ~40 % timber paling (weathered grey-brown pine or
-# silver-grey: never orange); one kind and colour per house (hashed on its seed), a quarter of them a lower 1.35 m fence (front fences
-# are often lower than the 1.8 m of the boundaries)
+# Australia's boundary fences (tools/build_au_streetscape.py: 5.4 m models along x, FENCE_SEG_M like the stock one):
+# Xavier, 2026-12-01: "realistically 95% of australian suburban fences are vertical wooden slatted, at either waist or
+# full height". So ~95 % timber paling (weathered grey-brown pine or silver-grey: never orange), the rest Colorbond
+# (flat-ribbed steel sheet, the range's muted colours); one kind and colour per house (hashed on its seed). The side and
+# back boundaries stand at full height (1.8 m); a front fence is waist high (1.2 m), the paling's own low model (a 1.8 m
+# model scaled to 1.2 m was 3.6 m long: gaps between the panels).
 AU_FENCE_COLORBOND = (("au_fence_monument", 3), ("au_fence_woodland", 3), ("au_fence_surfmist", 3),
                       ("au_fence_basalt", 1), ("au_fence_shale", 1), ("au_fence_dune", 1))
 AU_FENCE_PALING = (("au_fence_paling_pine", 1), ("au_fence_paling_grey", 1))
-AU_FENCE_COLORBOND_SHARE = 0.6
+AU_FENCE_COLORBOND_SHARE = 0.05
 AU_FENCE_H = 1.8
-AU_FENCE_LOW_SHARE, AU_FENCE_LOW_H = 0.25, 1.35
+AU_FENCE_LOW_H = 1.2                # (trees.lua's au_fence_paling_low_* and au_fence_farm: 1.2 m models)
 
 
 def au_fence(seed):
-    """(group, height m) of an Australian house's fence, from its seed (stable across runs and machines)."""
+    """(group, height m) of an Australian house's boundary fence, from its seed (stable across runs and machines)."""
     table = AU_FENCE_COLORBOND if _hash01(seed, "au fence kind") < AU_FENCE_COLORBOND_SHARE else AU_FENCE_PALING
     u = _hash01(seed, "au fence colour") * sum(w for _, w in table)
     group = table[-1][0]
@@ -7213,11 +7294,20 @@ def au_fence(seed):
             group = name
             break
         u -= w
-    return group, (AU_FENCE_LOW_H if _hash01(seed, "au fence low") < AU_FENCE_LOW_SHARE else AU_FENCE_H)
+    return group, AU_FENCE_H
 
 
-AU_FRONT_SHARE = 0.12       # houses with any fence along the front (a low one), of those that have the room
-AU_FRONT_H = 1.05           # ... its height
+def au_low_fence(seed):
+    """The group of an Australian house's waist-high front fence: its boundary paling's tone (a Colorbond house's
+    hashed), the low model."""
+    group = au_fence(seed)[0]
+    if not group.startswith("au_fence_paling_"):
+        group = AU_FENCE_PALING[int(_hash01(seed, "au low tone") * len(AU_FENCE_PALING))][0]
+    return group.replace("au_fence_paling_", "au_fence_paling_low_")
+
+
+AU_FRONT_SHARE = 0.3        # houses with a fence along the front (waist high), of those that have the room
+AU_FRONT_H = AU_FENCE_LOW_H  # ... its height
 AU_SIDE_GAP_M = 1.5         # the side boundary's distance from the house's walls (the lot's side setback, half of it)
 AU_REAR_M = 6.0             # the back boundary's distance behind the house
 AU_SIDE_MAX_M = 24.0        # no side fence runs further back than this from the front building line
@@ -7787,6 +7877,8 @@ def road_tile_items(
         carriageways=carriageway_segments(frame, [c.layers.get("roads") for c in cds], x0, y0, x1 - x0,
                                           urban_fn=urban_fn, widths=widths, left_hand=left_hand),
         clear_stats=clear_stats,
+        solar=rooftop_solar(frame, [c.layers.get("infrastructure") for c in cds],
+                            [c.layers.get("buildings") for c in cds], x0, y0),
     )
     custom = []
     if cache_dir is not None:

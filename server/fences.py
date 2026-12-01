@@ -629,7 +629,282 @@ def french_rows(frame, infra_fn, box, elev, carriageways=()):
     return _forest_rows(pending, z), taken
 
 
-def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriageways=None):
+# --- Australia: the mapped fences as its own (Xavier, 2026-12-01: "realistically 95% of australian suburban fences are
+# vertical wooden slatted, at either waist or full height, and almost all rural fences would be barbed wire farm
+# fences"; "mapped wins, AU rules fill gaps"). A mapped barrier=fence that is not chain-link (rows() draws those) is a
+# timber paling fence (buildings.AU_FENCE_PALING, its tone hashed on the way; waist high where its height says under
+# AU_LOW_UNDER_M) where it is a suburban one, a star-picket and barbed-wire farm fence where it is a rural one: its
+# fence_type when tagged (AU_FARM_TYPES / AU_PALING_TYPES / AU_SHEET_TYPES), else its length (a house lot's
+# boundary runs tens of metres, a paddock's hundreds: AU_FARM_MIN_M). The inferred house fences
+# (buildings._au_side_fences, _front_fence) give way to a mapped one near them (au_off_mapped).
+AU_ON = os.environ.get("BNE_AU_FENCES", "on").strip().lower() not in ("off", "0", "false", "no")
+AU_SEG_M = 5.4                  # the AU fence models' length (tools/build_au_streetscape.py SEG_M)
+AU_FARM = "au_fence_farm"
+AU_FARM_TYPES = {"barbed_wire", "wire", "electric", "post_and_wire", "pole", "split_rail", "rail", "farm",
+                 "barbed", "post_and_rail", "rails", "strand", "high_tensile"}
+AU_PALING_TYPES = {"wood", "wooden", "timber", "paling", "palisade", "picket", "board", "boards", "panel",
+                   "lath", "slats", "hit_and_miss", "close_boarded", "privacy"}
+AU_SHEET_TYPES = {"metal_sheet", "sheet", "colorbond", "corrugated", "metal"}
+AU_FARM_MIN_M = 150.0           # an untagged fence this long (its whole way) is a farm's
+AU_LOW_UNDER_M = 1.5            # a mapped height under this: the waist-high paling
+AU_MAPPED_CLEAR_M = 3.0         # an inferred house fence piece this near a mapped fence is left out
+AU_GATE_CLEAR_M = 2.0           # no panel within this of a mapped gate (+ half the panel)
+
+
+def au_tile(frame, box):
+    """Whether road tile box (in frame) lies in Australia (its middle; BNE_AU_FENCES on)."""
+    if not AU_ON:
+        return False
+    import climate
+    la, lo, _ = frame.enu_to_geodetic((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, 0.)
+    la, lo = float(np.asarray(la).ravel()[0]), float(np.asarray(lo).ravel()[0])
+    return bool(climate.box_australia(la, lo) and climate.in_australia(la, lo))
+
+
+def au_fence_group(tags, length_m, fid, height=None):
+    """The AU model group of a mapped fence (not chain-link): farm, paling (full or waist high) or Colorbond."""
+    import buildings
+    ft = tags.get("fence_type") or tags.get("fence:type") or ""
+    ft = ft.split(";")[0].strip()
+    if ft in AU_FARM_TYPES or (not ft and length_m >= AU_FARM_MIN_M):
+        return AU_FARM
+    seed = ("au mapped fence", fid)
+    if ft in AU_SHEET_TYPES:
+        table = buildings.AU_FENCE_COLORBOND
+        u = buildings._hash01(seed, "colour") * sum(w for _, w in table)
+        for name, w in table:
+            if u < w:
+                return name
+            u -= w
+        return table[-1][0]
+    group = buildings.AU_FENCE_PALING[int(buildings._hash01(seed, "tone") * len(buildings.AU_FENCE_PALING))][0]
+    if height is not None and height < AU_LOW_UNDER_M:
+        group = group.replace("au_fence_paling_", "au_fence_paling_low_")
+    return group
+
+
+def _au_height(feats, i, tags):
+    for v in (tags.get("height"), (feats.attrs.get("height")[i] if feats.attrs.get("height") is not None else None)):
+        try:
+            h = float(str(v).split()[0])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if h == h and 0.3 <= h <= 4.0:
+            return h
+    return None
+
+
+def au_rows(frame, infra_fn, box, elev, carriageways=()):
+    """(rows, fids) of Australia's mapped fences in box (au_fence_group's models, AU_SEG_M panels along the line, a
+    panel kept where its centre is in the tile), clear of the carriageways and the mapped gates; fids: the ways drawn
+    so (rows() leaves them out). Chain-link fences, walls, hedges, noise walls and anything on a bridge are left to the
+    other passes."""
+    if infra_fn is None:
+        return [], set()
+    x0, y0, x1, y1 = map(float, box)
+    la, lo, _ = frame.enu_to_geodetic(np.array([x0, x0, x1, x1]), np.array([y0, y1, y0, y1]), np.zeros(4))
+    try:
+        keys = mapcells.cells_for_points(la, lo, pad_lat=0.00005, pad_lon=0.00005, max_cells=64)
+    except (ValueError, OverflowError):
+        return [], set()
+    pending, gates, taken, seen = [], [], set(), set()
+    for key in keys:
+        try:
+            feats = infra_fn(key)
+        except Exception as ex:
+            log.debug("fences: infrastructure cell %s unavailable: %s", key, ex)
+            continue
+        if feats is None or not len(feats) or feats.attrs.get("class") is None and feats.attrs.get("tags") is None:
+            continue
+        boxes = feats.boxes(frame)
+        nearby = ((boxes[:, 2] >= x0 - BBOX_PAD_M) & (boxes[:, 0] <= x1 + BBOX_PAD_M) &
+                  (boxes[:, 3] >= y0 - BBOX_PAD_M) & (boxes[:, 1] <= y1 + BBOX_PAD_M))
+        classes = feats.attrs.get("class")
+        for i in np.flatnonzero(nearby):
+            fid = str(feats.ids[i])
+            if fid in seen:
+                continue
+            seen.add(fid)
+            cls = str(classes[i]).strip().lower() if classes is not None else ""
+            if feats.kind[i] == mapgeom.POINT:
+                if cls in {"gate", "lift_gate", "swing_gate", "kissing_gate", "cattle_grid"}:
+                    gates.append(boxes[i, :2])
+                continue
+            if feats.kind[i] not in (mapgeom.LINE, mapgeom.POLYGON):
+                continue
+            tags = _tags(feats, i)
+            if not (cls == "fence" or tags.get("barrier") == "fence"):
+                continue
+            if kind_of(feats, i, tags) is not None or _deck_level_hint(feats, i):
+                continue            # (chain-link and noise walls: rows(); a fence on a bridge: its deck's pass)
+            try:
+                lv = float(np.asarray(feats.attrs.get("level"))[i])
+            except (TypeError, ValueError, IndexError):
+                lv = 0.0
+            if lv > 0:
+                continue
+            lines = []
+            for part in feats.parts(i):
+                if part and len(part[0]) >= 2:
+                    e, n = mapgeom.enu_xy(feats, frame, np.asarray(part[0], np.float64))
+                    lines.append(np.column_stack((e, n)))
+            if not lines:
+                continue
+            total = sum(float(dnp.hypot(*np.diff(ln, axis=0).T).sum()) for ln in lines)
+            group = au_fence_group(tags, total, fid, _au_height(feats, i, tags))
+            taken.add(fid)
+            for line in lines:
+                if getattr(elev, "content_bands", None) and elev.content_bands.intersects(line, 2.0):
+                    continue
+                for centre, tangent in _centres(line, AU_SEG_M):
+                    if x0 <= centre[0] < x1 and y0 <= centre[1] < y1:
+                        pending.append((group, centre, tangent))
+    if not pending:
+        return [], taken
+    import roads as roadsmod
+    import streetfront
+    centres = np.array([p[1] for p in pending], np.float64)
+    half = np.array([p[2] * (AU_SEG_M / 2) for p in pending], np.float64)
+    keep = np.ones(len(pending), bool)
+    carriageways = list(carriageways or ())
+    if carriageways:
+        bounds = roadsmod._blocker_segments([(np.asarray(line)[:, :2], max(.3, spec.width / 2 - .1))
+                                             for _, spec, line, *_ in carriageways])
+        keep &= ~np.asarray(streetfront._road_overlap(np.stack((centres - half, centres + half), axis=1), bounds), bool)
+    if gates:                   # (a gate is a gap in its fence: no panel over it; gates are few)
+        g = np.asarray(gates, np.float64)
+        d = np.min(dnp.hypot(centres[:, None, 0] - g[None, :, 0], centres[:, None, 1] - g[None, :, 1]), axis=1)
+        keep &= d >= AU_SEG_M / 2 + AU_GATE_CLEAR_M
+    pend = [p for p, k in zip(pending, keep) if k]
+    if not pend:
+        return [], taken
+    xy = np.array([p[1] for p in pend], np.float64)
+    lat, lon, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
+    _, _, z = frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), np.float64))
+    import buildings
+    out = []
+    for (group, c, t), zz in zip(pend, np.asarray(z, np.float64).reshape(-1)):
+        h = buildings.AU_FENCE_LOW_H if group == AU_FARM or "_low_" in group else buildings.AU_FENCE_H
+        out.append([group, round(float(c[0]), 2), round(float(c[1]), 2), round(float(zz), 2),
+                    round(_yaw(float(t[0]), float(t[1])), 1), 1.0, h, 0.0])
+    return out, taken
+
+
+# Australia's backyard pools (OSM leisure=swimming_pool, ~83k mapped; the water layer's class swimming_pool, painted as
+# pool by genground): every one behind a pool fence (AS 1926.1: 1.2 m, required round every home pool), a black tubular
+# aluminium fence (au_pool_fence, AU_POOL_SEG_M panels) round the pool's oriented rectangle AU_POOL_OFFSET_M out from its
+# edge; none through a building (a house wall is often part of the barrier). Indoor, covered and public-sized pools
+# (over AU_POOL_MAX_M2) left out.
+AU_POOL = "au_pool_fence"
+AU_POOL_SEG_M = 2.4
+AU_POOL_OFFSET_M = 1.2
+AU_POOL_MAX_M2 = 150.0
+AU_POOL_MIN_M2 = 4.0
+
+
+def _pool_rect(xy):
+    """The smallest rectangle round the outline xy (along one of its edges), AU_POOL_OFFSET_M out, closed (5, 2)."""
+    xy = np.asarray(xy, np.float64)[:, :2]
+    if len(xy) > 1 and np.allclose(xy[0], xy[-1]):
+        xy = xy[:-1]
+    best = None
+    for k in range(len(xy)):
+        e = xy[(k + 1) % len(xy)] - xy[k]
+        ln = float(dnp.hypot(e[0], e[1]))
+        if ln < 1e-6:
+            continue
+        ax = e / ln
+        ay = np.array([-ax[1], ax[0]])
+        u, t = xy @ ax, xy @ ay
+        area = float((u.max() - u.min()) * (t.max() - t.min()))
+        if best is None or area < best[0] - 1e-9:
+            best = (area, ax, ay, float(u.min()), float(u.max()), float(t.min()), float(t.max()))
+    _, ax, ay, u0, u1, t0, t1 = best
+    o = AU_POOL_OFFSET_M
+    return np.asarray([ax * a + ay * b for a, b in ((u0 - o, t0 - o), (u1 + o, t0 - o), (u1 + o, t1 + o),
+                                                    (u0 - o, t1 + o), (u0 - o, t0 - o))], np.float64)
+
+
+def au_pool_rows(frame, water_fn, box, elev, rings=()):
+    """Forest rows of the pool fences round Australia's mapped home pools whose fence panel centre is in box (the
+    water layer by cell: water_fn(key)); rings: the building footprints near the tile in the frame (near_rings)."""
+    if water_fn is None:
+        return []
+    x0, y0, x1, y1 = map(float, box)
+    la, lo, _ = frame.enu_to_geodetic(np.array([x0, x0, x1, x1]), np.array([y0, y1, y0, y1]), np.zeros(4))
+    try:
+        keys = mapcells.cells_for_points(la, lo, pad_lat=0.00005, pad_lon=0.00005, max_cells=64)
+    except (ValueError, OverflowError):
+        return []
+    pending, seen = [], set()
+    for key in keys:
+        try:
+            feats = water_fn(key)
+        except Exception as ex:
+            log.debug("fences: water cell %s unavailable: %s", key, ex)
+            continue
+        if feats is None or not len(feats) or feats.attrs.get("class") is None:
+            continue
+        cls = feats.attrs["class"].astype(str)
+        for i in np.flatnonzero((cls == "swimming_pool") & (feats.kind == mapgeom.POLYGON)):
+            fid = str(feats.ids[i])
+            if fid in seen:
+                continue
+            seen.add(fid)
+            tags = _tags(feats, i)
+            if tags.get("indoor") in ("yes", "room") or tags.get("covered") == "yes" or \
+                    tags.get("location") in ("indoor", "underground", "roof", "rooftop") or tags.get("access") == "public":
+                continue
+            part = feats.parts(i)[0] if feats.parts(i) else None
+            if not part or len(part[0]) < 4:
+                continue
+            e, n = mapgeom.enu_xy(feats, frame, np.asarray(part[0], np.float64))
+            xy = np.column_stack((e, n))
+            if xy[:, 0].max() < x0 - 20 or xy[:, 0].min() > x1 + 20 or xy[:, 1].max() < y0 - 20 or xy[:, 1].min() > y1 + 20:
+                continue
+            area = abs(float(dnp.dot(xy[:, 0], np.roll(xy[:, 1], -1)) - dnp.dot(xy[:, 1], np.roll(xy[:, 0], -1)))) / 2
+            if not AU_POOL_MIN_M2 <= area <= AU_POOL_MAX_M2:
+                continue
+            for centre, tangent in _centres(_pool_rect(xy), AU_POOL_SEG_M):
+                if x0 <= centre[0] < x1 and y0 <= centre[1] < y1:
+                    pending.append((centre, tangent))
+    if not pending:
+        return []
+    xy = np.array([p[0] for p in pending], np.float64)
+    lat, lon, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
+    _, _, z = frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), np.float64))
+    out = [[AU_POOL, round(float(c[0]), 2), round(float(c[1]), 2), round(float(zz), 2),
+            round(_yaw(float(t[0]), float(t[1])), 1), 1.0, 1.2, 0.0]
+           for (c, t), zz in zip(pending, np.asarray(z, np.float64).reshape(-1))]
+    if rings:
+        import furniture
+        out = furniture.off_buildings(out, rings, groups=(AU_POOL,), clear=0.3)
+    return out
+
+
+def au_off_mapped(props, mapped):
+    """props without the inferred AU house fence pieces (buildings' au_fence_* rows) within AU_MAPPED_CLEAR_M of a
+    mapped fence panel (au_rows' rows): the mapped fence stands there."""
+    if not mapped:
+        return props
+    pick = [i for i, r in enumerate(props) if str(r[0]).startswith("au_fence_")]
+    if not pick:
+        return props
+    import fast
+    c = np.array([[r[1], r[2]] for r in mapped], np.float64)
+    ang = np.radians([r[4] for r in mapped])
+    t = np.stack([dnp.cos(ang), dnp.sin(ang)], axis=1) * (AU_SEG_M / 2)
+    q = np.ascontiguousarray(np.array([props[i][1:3] for i in pick], np.float64))
+    fast.require(0, "points_near_segments")
+    hit = np.asarray(fast._ef.points_near_segments(q, np.ascontiguousarray(c - t), np.ascontiguousarray(c + t),
+                                                   np.full(len(c), AU_MAPPED_CLEAR_M)), bool)
+    if not hit.any():
+        return props
+    drop = {pick[j] for j in np.flatnonzero(hit)}
+    return [r for k, r in enumerate(props) if k not in drop]
+
+
+def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriageways=None, au=False):
     """Forest rows [group, x, y, z, yaw, scale, height, rank] of the chain-link fences and noise walls whose
     centre is inside box (x0, y0, x1, y1). decks ([{"n": (k, 3) XYZ, "w": road width}], as guardrails.forest_rows
     takes them): a wall or fence on a bridge stands on its deck, not on the ground under it (GitHub #775: a noise
@@ -650,7 +925,8 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
         return []
     if carriageways is not None and not roads:      # (PR #505's name for the same roads_out rows)
         roads = carriageways
-    fr_rows, fr_taken = french_rows(frame, infra_fn, box, elev, roads) if french else ([], set())
+    fr_rows, fr_taken = french_rows(frame, infra_fn, box, elev, roads) if french else \
+        au_rows(frame, infra_fn, box, elev, roads) if au else ([], set())
     x0, y0, x1, y1 = map(float, box)
     la, lo, _ = frame.enu_to_geodetic(np.array([x0, x0, x1, x1]), np.array([y0, y1, y0, y1]), np.zeros(4))
     try:

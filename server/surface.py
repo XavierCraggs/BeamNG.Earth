@@ -1571,13 +1571,15 @@ def _plazas(feats):
     return (sub.astype(str) == "pedestrian") & np.isin(cls.astype(str), list(PLAZA_CLASSES))
 
 
-def paint_natural(idx, lat, lon, land):
+def paint_natural(idx, lat, lon, land, fl=None):
     """The mapped natural ground (natural.py, BNE_NATURAL_GROUND: rock, scree, sand, beach, dune, glacier, wetland) and
     the cliffs' rock bands (BNE_NATURAL_CLIFFS) on a block's material map; land: the land Features of its cells."""
     import natural
     mats = {"rock": ROCK, "loose": LOOSE, "sand": SAND, "snow": SNOW, "mud": MUD, "grass": GRASS, "forest": FOREST,
             "bare": (DIRT, DUSTY, LOOSE, ROCK, SAND)}     # (the land cover's open ground: no vegetation, snow or water)
-    return natural.paint_ground(idx, lat, lon, land, mats, grid_affine_coef(lat, lon))
+    fl = fl or natural.flags()       # (the switches at the block, natural.at)
+    return natural.paint_ground(idx, lat, lon, land, mats, grid_affine_coef(lat, lon), cliffs=fl.cliffs,
+                                ground=fl.ground)
 
 
 def _paint(idx, lat, lon, feats_list, select, material):
