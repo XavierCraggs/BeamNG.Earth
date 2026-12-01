@@ -38,6 +38,7 @@ import fast
 import dnp
 
 import colormatch as colormatchmod
+import streettrees as streettreesmod
 import dem as demmod
 import polardem
 import weather as weathermod
@@ -166,6 +167,10 @@ LONG = {
 }
 SHORT.update(FEATURES)
 SHORT["veg:nvis"] = "NVIS 7.0 (DCCEEW, CC BY 4.0)"        # (the overlay trims; the wording of record is full_label)
+# the council tree inventories (streettrees.SOURCES; credit_features adds "veg:council-<name>" where one covers)
+for _src in streettreesmod.SOURCES:
+    FEATURES[f"veg:council-{_src.name}"] = f"{_src.title}, {_src.licence}"
+    SHORT[f"veg:council-{_src.name}"] = _src.attribution.partition(": ")[2] or _src.attribution
 GROUPS = [("img", "Imagery", "Far imagery"), ("dem", "Elevation", "Far elevation"), ("map", "Map", "Far map"),
           ("land", "Land cover", "Far land cover"), ("canopy", "Trees", "Far trees"), ("sea", "Sea depth", "Far sea"),
           ("bridge", "Bridges", "Far bridges"), ("model", "3D models", "Far 3D models"),

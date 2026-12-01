@@ -458,6 +458,7 @@ def _crown_clear(it, road, mx, my, chm):
 class Vegetation:
     def __init__(self, md, cache_dir=None):
         self.md = md
+        self.cache_dir = cache_dir
         self.dem = None                 # (set by the server: rocks on bare ground by slope, ROCK_SLOPE)
         self.surface = self.widths = None   # (set by the server: the roads' drawn widths, roads.road_specs)
         self.dir = os.path.join(cache_dir, "vegetation", f"v{VERSION}") if cache_dir else None
@@ -761,7 +762,8 @@ class Vegetation:
         mapped = None
         if nf.trees:                        # the mapped trees (natural_trees): the canopy's tops that are them dropped
             mapped, keep = self._mapped_trees(lands, mx[ii], my[jj], hs, solid, road, curb, push, chm,
-                                              (ex0, ey0, ex1, ey1), (lat0 + lat1) / 2, au=nf.au)
+                                              (ex0, ey0, ex1, ey1), (lat0 + lat1) / 2, au=nf.au,
+                                              council=(x, y) if nf.council else None)
             if not keep.all():
                 jj, ii, th, tlon, tlat, lcls, is_tree = jj[keep], ii[keep], th[keep], tlon[keep], tlat[keep], \
                     lcls[keep], is_tree[keep]
@@ -868,14 +870,24 @@ class Vegetation:
             self._tl.dem_failed = True
             return None
 
-    def _mapped_trees(self, lands, tx, ty, hs, solid, road, curb, push, chm, bounds, lat, au=False):
+    def _mapped_trees(self, lands, tx, ty, hs, solid, road, curb, push, chm, bounds, lat, au=False, council=None):
         """(the cell's mapped trees placed: natural_trees' arrays, the canopy tops (tx, ty) to keep). au: Australia's
-        genera too (natural.AU_SPECIES)."""
+        genera too (natural.AU_SPECIES). council: the cell's (x, y) where a council's tree inventory covers it
+        (streettrees: its trees mapped ones too, the OSM ones first)."""
         ef = natural.require()
-        (pts, slot, hh, cr, circ, tleaf, rows, roff, rslot, rh, rcr, rleaf) = natural.tree_inputs(
-            [lands[k] for k in sorted(lands)], _to3857, au=au)
-        species = natural.AU_SPECIES if au else natural.SPECIES
         sec = 1.0 / max(0.05, dmath.cos(dmath.radians(min(abs(float(lat)), 85.0))))
+        extra = None
+        net = getattr(self.dem, "fetcher", None) if self.dem is not None else None
+        if council is not None and net is not None:     # (the DEM's fetcher: --offline holds; no DEM, no requests)
+            import streettrees
+            elon, elat, etags, complete = streettrees.cell_trees(council[0], council[1], mapcells.ZOOM,
+                                                                 getattr(self, "cache_dir", None), net)
+            if not complete:            # (a source did not answer: the cell serves this session, not kept)
+                self._tl.dem_failed = True
+            extra = (elon, elat, etags)
+        (pts, slot, hh, cr, circ, tleaf, rows, roff, rslot, rh, rcr, rleaf) = natural.tree_inputs(
+            [lands[k] for k in sorted(lands)], _to3857, au=au, extra=extra, sec=sec)
+        species = natural.AU_SPECIES if au else natural.SPECIES
         u8 = lambda a: np.ascontiguousarray(a, np.uint8)        # noqa: E731
         f32 = lambda a: np.ascontiguousarray(a, np.float32)     # noqa: E731
         got = ef.natural_trees(

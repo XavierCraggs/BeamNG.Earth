@@ -206,6 +206,14 @@ impl<'py> Sources<'py> {
             if let Ok(cl) = py.import("climate") {
                 if cl.call_method1("in_australia", (lat, lon)).and_then(|v| v.is_truthy()).unwrap_or(false) {
                     ids.insert("veg:nvis".into());
+                    // a council's tree inventory where it covers the place (streettrees.credit_id: "" none)
+                    if let Ok(stm) = py.import("streettrees") {
+                        if let Ok(s) = stm.call_method1("credit_id", (lat, lon)).and_then(|v| v.extract::<String>()) {
+                            if !s.is_empty() {
+                                ids.insert(s);
+                            }
+                        }
+                    }
                 }
             }
         }

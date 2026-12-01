@@ -65,6 +65,7 @@ class Flags(NamedTuple):
     ground: bool
     cliffs: bool
     au: bool = False        # (on by BNE_NATURAL_AU: Australia's mapped trees take its groups, vegetation._mapped_items)
+    council: bool = False   # (a council's tree inventory covers the place: streettrees, BNE_STREET_TREES)
 
     @property
     def veg_on(self):
@@ -92,7 +93,8 @@ def at(lat, lon):
     import climate
     lat, lon = float(lat), float(lon)
     if climate.box_australia(lat, lon) and climate.in_australia(lat, lon):
-        return Flags(True, LEAF, SEASON, True, CLIFFS, True)
+        import streettrees
+        return Flags(True, LEAF, SEASON, True, CLIFFS, True, streettrees.covers(lat, lon))
     return flags()
 
 # the evidence model's source ranks (~/bnge-tests/adaptiveplan/PLAN.md 2.1): each vegetation item carries the rank of
@@ -184,6 +186,9 @@ def veg_key(fl=None):
         return ""
     on = "".join(c for c, v in (("t", fl.trees), ("l", fl.leaf), ("w", fl.season), ("g", fl.ground),
                                      ("c", fl.cliffs), ("a", fl.au)) if v)
+    if fl.council:              # (the council trees: their own folder, its version theirs)
+        import streettrees
+        on += f"s{streettrees.VERSION}"
     return f"-nat{VERSION}{on}"
 
 
@@ -234,10 +239,12 @@ def _line_xy(f, sel, to3857):
     return (np.concatenate(pts) if pts else np.zeros((0, 2)), np.asarray(off, np.int64))
 
 
-def tree_inputs(feats_list, to3857, au=False):
+def tree_inputs(feats_list, to3857, au=False, extra=None, sec=1.0):
     """The mapped single trees (points) and tree rows (lines) of the land Features in feats_list (the cell's and its
     neighbours'), for natural_trees: (pts (m, 2) Web Mercator, slot, height, crown, circumference, leaf, rows (k, 2),
-    row_off, row_slot, row_height, row_crown, row_leaf)."""
+    row_off, row_slot, row_height, row_crown, row_leaf). extra: (lon, lat, tags) more single trees (a council's,
+    streettrees.cell_trees), each one within streettrees.DEDUPE_M (ground m; sec: Web Mercator m per ground m) of a
+    mapped tree or an earlier one of them left out (the mapped one wins)."""
     ef = require()
     pxy, ptags, rtags = [], [], []
     rpts, roff = [], [0]
@@ -275,6 +282,13 @@ def tree_inputs(feats_list, to3857, au=False):
         pts = np.ascontiguousarray(np.stack([x, y], axis=1))
     else:
         pts = np.zeros((0, 2))
+    if extra is not None and len(extra[0]):
+        import streettrees
+        ex, ey = to3857(np.asarray(extra[0], np.float64), np.asarray(extra[1], np.float64))
+        exy = np.stack([np.asarray(ex, np.float64), np.asarray(ey, np.float64)], axis=1)
+        keep = streettrees.dedupe(pts, exy, streettrees.DEDUPE_M * sec)
+        pts = np.ascontiguousarray(np.concatenate([pts.reshape(-1, 2), exy[keep]]))
+        ptags = ptags + [t for t, k in zip(extra[2], keep) if k]
     if au:                      # (Australia's genera too: AU_SPECIES' slots; natural.rs au_genus_slot, 680)
         fast.require(680, "natural_tree_info au")
         slot, leaf, h, cr, circ = ef.natural_tree_info(ptags, True)
