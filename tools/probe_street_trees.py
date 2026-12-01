@@ -23,8 +23,13 @@ CKAN = ("https://data.gov.au/data", "https://data.nsw.gov.au/data", "https://dat
         "https://www.data.qld.gov.au", "https://catalogue.data.wa.gov.au")
 
 
+# each source's city centre (a box's middle can be bush: the ACT's is south of Tuggeranong)
+CENTRE = {"act": (-35.281, 149.129), "melbourne": (-37.814, 144.963), "sydney": (-33.870, 151.207),
+          "adelaide": (-34.925, 138.600), "perth": (-31.953, 115.857), "goldcoast": (-28.002, 153.430)}
+
+
 def mid_cell(src, z=14):
-    lat, lon = (src.box[0] + src.box[1]) / 2, (src.box[2] + src.box[3]) / 2
+    lat, lon = CENTRE.get(src.name, ((src.box[0] + src.box[1]) / 2, (src.box[2] + src.box[3]) / 2))
     n = 2 ** z
     lr = math.radians(lat)
     return int((lon + 180.0) / 360.0 * n), int((1.0 - math.log(math.tan(lr) + 1.0 / math.cos(lr)) / math.pi) / 2.0 * n)

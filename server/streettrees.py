@@ -27,7 +27,7 @@ import numpy as np
 
 log = logging.getLogger("streettrees")
 
-VERSION = 1                 # (the sources or their parsing changed: every covered cell's vegetation built again)
+VERSION = 2                 # (the sources or their parsing changed: every covered cell's vegetation built again)
 ON = os.environ.get("BNE_STREET_TREES", "on").strip().lower() in ("on", "1", "true", "yes")
 DEDUPE_M = 4.0              # a council tree this near a mapped (OSM) tree, or an earlier source's, is that tree
 PAGE = 2000                 # ArcGIS records a request (its servers' usual maxRecordCount)
@@ -54,6 +54,7 @@ class Source(NamedTuple):
     height: Optional[str] = None
     dbh: Optional[str] = None
     crown: Optional[str] = None
+    dbh_scale: float = 1.0          # (the dbh field's unit to cm: 100 when it is in metres)
 
 
 # (endpoints checked by tools/probe_street_trees.py; a source that stops answering is logged once a session and its
@@ -69,20 +70,23 @@ SOURCES = (
            geo="geolocation", sci="scientific_name", genus="genus", dbh="diameter_breast_height"),
     Source("sydney", "City of Sydney street and park trees", "arcgis",
            "https://services1.arcgis.com/cNVyNtjGVZybOQWZ/ArcGIS/rest/services/Trees/FeatureServer/0",
-           (-33.93, -33.85, 151.17, 151.24), "CC BY 4.0", "Trees: City of Sydney, CC BY 4.0"),
+           (-33.93, -33.85, 151.17, 151.24), "CC BY 4.0", "Trees: City of Sydney, CC BY 4.0",
+           dbh="DBH_in_cm", crown="TreeCanopyNS"),
+    # (data.sa.gov.au's resource only redirects here; Geometry is a Web Mercator WKT point; the girth is a band)
     Source("adelaide", "City of Adelaide street trees", "file",
-           "https://data.sa.gov.au/data/dataset/1a36b15d-7f2a-4ef9-8c71-1f1da954da36/resource/"
-           "8925530e-f8e2-4424-8ea2-bcb8874c5c61/download/street-trees.csv",
-           (-34.96, -34.89, 138.56, 138.64), "CC BY 4.0", "Trees: City of Adelaide, CC BY 4.0"),
+           "https://s3.ap-southeast-2.amazonaws.com/dmzweb.adelaidecitycouncil.com/OpenData/Street_Trees/"
+           "Street_Trees.csv",
+           (-34.96, -34.89, 138.56, 138.64), "CC BY", "Trees: City of Adelaide, CC BY",
+           sci="Species Name (Inspection)", height="Height (Inspection)"),
     Source("perth", "City of Perth trees in the city", "arcgis",
-           "https://services7.arcgis.com/v8XBa2naYMxNyeYk/ArcGIS/rest/services/Trees/FeatureServer/0",
-           (-31.99, -31.94, 115.81, 115.89), "CC BY 3.0 AU", "Trees: City of Perth, CC BY 3.0 AU"),
-    Source("brisbane", "Brisbane City Council street trees", "ods",
-           "https://data.brisbane.qld.gov.au/api/explore/v2.1/catalog/datasets/street-trees",
-           (-27.67, -27.02, 152.67, 153.22), "CC BY 4.0", "Trees: Brisbane City Council, CC BY 4.0", geo="geo_point_2d"),
-    Source("goldcoast", "City of Gold Coast street trees", "arcgis",
-           "https://services.arcgis.com/3vStCH7NDoBOZ5zn/ArcGIS/rest/services/Street_Tree/FeatureServer/0",
-           (-28.25, -27.69, 153.17, 153.56), "CC BY 4.0", "Trees: City of Gold Coast, CC BY 4.0"),
+           "https://services7.arcgis.com/v8XBa2naYNQGOjlG/arcgis/rest/services/PKS_AST_TREESMASTER_PV/FeatureServer/0",
+           (-31.99, -31.94, 115.81, 115.89), "CC BY 4.0", "Trees: City of Perth, CC BY 4.0"),
+    # (Brisbane City Council publishes no street tree points, only a species list: none here)
+    Source("goldcoast", "City of Gold Coast urban forest", "arcgis",
+           "https://services.arcgis.com/3vStCH7NDoBOZ5zn/arcgis/rest/services/Urban_Forest/FeatureServer/0",
+           (-28.25, -27.69, 153.17, 153.56), "CC BY 3.0", "Trees: City of Gold Coast, CC BY 3.0",
+           genus="GENUS", species="SPECIES", height="TREE_HEIGHT", dbh="DIAMETER_BREAST_HEIGHT",
+           crown="CANOPY_SPREAD_NORTH_TO_SOUTH", dbh_scale=100.0),
 )
 
 # the usual names, lower case, first found wins
@@ -127,7 +131,7 @@ def _num(v):
     s = str(v).strip().lower().replace(",", ".")
     out, cur = [], ""
     for ch in s:
-        if ch.isdigit() or (ch == "." and cur and "." not in cur):
+        if ch.isdigit() or (ch == "." and "." not in cur):         # (".3": Gold Coast's girth in metres)
             cur += ch
         else:
             if cur:
@@ -137,6 +141,7 @@ def _num(v):
                 break
     if cur and len(out) < 2:
         out.append(cur)
+    out = [t for t in out if t.strip(".")]
     try:
         vals = [float(t) for t in out]
     except ValueError:
@@ -156,6 +161,8 @@ def botanical(sci, genus="", species=""):
         if sp.lower().startswith(g.lower()):
             sp = sp[len(g):]
         name = f"{g} {sp}".strip()
+    if " " in name and "'" not in name and '"' not in name and name == name.title():
+        name = name[:1] + name[1:].lower()      # ("Platanus X Acerifolia": all capitals, not a cultivar after it)
     words = []
     for w in name.replace("'", " ' ").replace('"', " ' ").replace("(", " ' ").split():
         if w == "'" or w[:1].isupper() and words:       # (a cultivar or a common name after it)
@@ -205,12 +212,13 @@ def _rows(src, records):
     for x, y, p in records:
         if not (math.isfinite(x) and math.isfinite(y)) or not (-45.0 < y < -9.0 and 112.0 < x < 155.0):
             continue
-        sci = botanical(_pick(p, src, "sci"), _pick(p, src, "genus"), _pick(p, src, "species"))
+        split = src is not None and src.genus and not src.sci      # (genus + species only: no guessed "species")
+        sci = botanical(None if split else _pick(p, src, "sci"), _pick(p, src, "genus"), _pick(p, src, "species"))
         lon.append(x)
         lat.append(y)
         name.append(sci)
         h.append(_num(_pick(p, src, "height")))
-        d.append(_num(_pick(p, src, "dbh")))
+        d.append(_num(_pick(p, src, "dbh")) * (src.dbh_scale if src is not None else 1.0))
         c.append(_num(_pick(p, src, "crown")))
     return {"lon": np.asarray(lon, np.float64), "lat": np.asarray(lat, np.float64),
             "name": np.asarray(name, dtype="U48"), "height": np.asarray(h, np.float32),
@@ -243,6 +251,17 @@ def _csv_records(text, src):
     out = []
     for p in csv.DictReader(io.StringIO(text)):
         x, y = _num(_pick(p, src, "lon")), _num(_pick(p, src, "lat"))
+        if math.isnan(x) or math.isnan(y):
+            wkt = next((v for v in p.values() if v and str(v).lstrip().upper().startswith("POINT")), None)
+            if wkt:
+                try:
+                    a, b = (float(t.strip("()")) for t in wkt.split("(", 1)[-1].split()[:2])
+                except ValueError:
+                    a = b = math.nan
+                if abs(a) > 180.0 or abs(b) > 90.0:         # (Web Mercator metres)
+                    a = math.degrees(a / 6378137.0)
+                    b = math.degrees(2.0 * math.atan(math.exp(b / 6378137.0)) - math.pi / 2.0)
+                x, y = a, b
         if math.isnan(x) or math.isnan(y):
             pt = next((v for k, v in p.items() if k and "geo" in k.lower() and v and "," in v), None)
             if pt:

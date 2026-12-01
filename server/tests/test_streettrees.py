@@ -53,6 +53,23 @@ class NamesTest(unittest.TestCase):
             self.assertEqual(st.botanical(raw), want, raw)
         self.assertEqual(st.botanical(None, "Ficus", "macrophylla"), "Ficus macrophylla")
         self.assertEqual(st.botanical(None, "Ficus", "Ficus microcarpa"), "Ficus microcarpa")
+        # (Adelaide and Gold Coast write every word with a capital)
+        self.assertEqual(st.botanical("Platanus X Acerifolia"), "Platanus acerifolia")
+        self.assertEqual(st.botanical(None, "Livistona", "Australis"), "Livistona australis")
+
+    def test_split_names_and_units(self):
+        src = st.Source("t", "t", "arcgis", "", (0, 0, 0, 0), "", "", genus="GENUS", species="SPECIES",
+                        dbh="DBH", dbh_scale=100.0)
+        a = st._rows(src, [(150.0, -30.0, {"GENUS": "Ficus", "SPECIES": "Benjamina", "DBH": ".3"})])
+        self.assertEqual(str(a["name"][0]), "Ficus benjamina")       # (not the guessed "species" field alone)
+        self.assertAlmostEqual(float(a["dbh"][0]), 30.0, places=3)
+
+    def test_csv_wkt_mercator(self):
+        src = st.Source("t", "t", "file", "", (0, 0, 0, 0), "", "", sci="Species")
+        recs = st._csv_records('"Species","Geometry"\n"Celtis Australis","POINT (15427858.19 -4150952.54)"\n', src)
+        x, y, _ = recs[0]
+        self.assertAlmostEqual(x, 138.5908, places=3)
+        self.assertAlmostEqual(y, -34.9048, places=3)
 
     def test_numbers(self):
         self.assertEqual(st._num("12"), 12.0)
