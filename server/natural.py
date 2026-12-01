@@ -28,6 +28,7 @@ The kernels are earthfast's natural.rs (NATIVE).
 import json
 import logging
 import os
+from typing import NamedTuple
 
 import numpy as np
 
@@ -47,7 +48,52 @@ GROUND = os.environ.get("BNE_NATURAL_GROUND", "off").strip().lower() == "on"
 CLIFFS = os.environ.get("BNE_NATURAL_CLIFFS", "off").strip().lower() == "on"
 BATHY = os.environ.get("BNE_NATURAL_BATHY", "off").strip().lower() == "on"
 VEG_ON = TREES or LEAF or GROUND or CLIFFS          # (the vegetation cells change: their own folder, veg_key)
-SWITCHES = ("BNE_NATURAL_TREES", "BNE_NATURAL_LEAF", "BNE_NATURAL_GROUND", "BNE_NATURAL_CLIFFS", "BNE_NATURAL_BATHY")
+# Australia (BNE_NATURAL_AU, on by default): the mapped trees and the mapped natural ground there whatever the two
+# switches say (Xavier, 2026-12-01: "mapped wins, AU rules fill gaps"). Only cells and blocks inside Australia's
+# states (climate.in_australia) see it; everywhere else the switches above alone decide, and their folders and files
+# stay as they were.
+AU = os.environ.get("BNE_NATURAL_AU", "on").strip().lower() in ("on", "1", "true", "yes")
+SWITCHES = ("BNE_NATURAL_TREES", "BNE_NATURAL_LEAF", "BNE_NATURAL_GROUND", "BNE_NATURAL_CLIFFS", "BNE_NATURAL_BATHY",
+            "BNE_NATURAL_AU")
+
+
+class Flags(NamedTuple):
+    """The switches that hold at a place (at())."""
+    trees: bool
+    leaf: bool
+    season: bool
+    ground: bool
+    cliffs: bool
+    au: bool = False        # (on by BNE_NATURAL_AU: Australia's mapped trees take its groups, vegetation._mapped_items)
+
+    @property
+    def veg_on(self):
+        return self.trees or self.leaf or self.ground or self.cliffs
+
+
+def flags():
+    """The switches alone (everywhere but where at() turns Australia's on), read at call time."""
+    return Flags(TREES, LEAF, SEASON, GROUND, CLIFFS)
+
+
+def mid_ll(lat, lon):
+    """The middle (lat, lon) of a block's grid (its corners' mean: one place for at())."""
+    lat, lon = np.asarray(lat, np.float64), np.asarray(lon, np.float64)
+    if lat.ndim == 0:
+        return float(lat), float(lon)
+    return float(lat.flat[0] + lat.flat[-1]) / 2.0, float(lon.flat[0] + lon.flat[-1]) / 2.0
+
+
+def at(lat, lon):
+    """The switches at (lat, lon) (scalars: a cell's or a block's middle): flags(), or with BNE_NATURAL_AU in
+    Australia the mapped trees and ground on."""
+    if not AU:
+        return flags()
+    import climate
+    lat, lon = float(lat), float(lon)
+    if climate.box_australia(lat, lon) and climate.in_australia(lat, lon):
+        return Flags(True, LEAF, SEASON, True, CLIFFS, True)
+    return flags()
 
 # the evidence model's source ranks (~/bnge-tests/adaptiveplan/PLAN.md 2.1): each vegetation item carries the rank of
 # its being and place, its kind and its height (vegetation.Items.source / gsource / hsource) while a switch is on
@@ -76,7 +122,17 @@ UNKNOWN = 255
 # a species' usual height (m) where neither its tags nor the canopy say (a street or park tree of that kind)
 DEFAULT_H = {"deciduous": 9.0, "conifer": 14.0, "oak": 12.0, "beech": 14.0, "birch": 11.0, "poplar": 18.0,
              "pine": 13.0, "fir": 15.0, "redwood": 25.0, "cypress": 8.0, "juniper": 5.0, "olive": 5.0,
-             "holm_oak": 9.0, "palm": 9.0, "eucalyptus": 16.0}
+             "holm_oak": 9.0, "palm": 9.0, "eucalyptus": 16.0, "au_rainforest": 11.0, "au_scrub": 5.0,
+             "au_mangrove": 5.0, "au_sheoak": 12.0, "au_box": 14.0}
+# Australia's slots after them (natural.rs S_AU_*, natural_tree_info au=True) and, there, every slot's group: the
+# AU groups (vegetation.py's eucalypt, dry_rainforest, scrub, mangrove), the stock ones in the tiles' base list
+# for the rest (natural-only groups stay out of an Australian tile's list: vegetation.groups_list)
+AU_SPECIES = SPECIES + ("au_rainforest", "au_scrub", "au_mangrove", "au_sheoak", "au_box")
+AU_GROUP = {"deciduous": "deciduous", "conifer": "conifer", "oak": "oak_west", "beech": "deciduous",
+            "birch": "deciduous", "poplar": "poplar", "pine": "pine_west", "fir": "pine_west", "redwood": "conifer",
+            "cypress": "juniper", "juniper": "juniper", "olive": "mediterranean", "holm_oak": "mediterranean",
+            "palm": "palm", "eucalyptus": "eucalypt", "au_rainforest": "dry_rainforest", "au_scrub": "scrub",
+            "au_mangrove": "mangrove", "au_sheoak": "pine_west", "au_box": "eucalypt"}
 ROW_SPACING_M = 8.0         # a tree row's trees this far apart (a crown diameter where tagged; avenues: 6-10 m)
 DEDUPE_M = 3.0              # a canopy top this near a mapped tree (its crown's radius at least) is that tree
 CANOPY_SEARCH_M = 3.0       # a mapped tree without a height: the canopy's top within this
@@ -110,12 +166,25 @@ def require():
     return fast._ef
 
 
-def veg_key():
-    """The vegetation cells' folder suffix: "" while every switch the cells see is off (their files as before)."""
-    if not VEG_ON:
+def at_tile(frame, tx, ty):
+    """at() at road tile (tx, ty)'s middle in frame."""
+    if not AU:
+        return flags()
+    import roads as roadsmod
+    x0, y0, x1, y1 = roadsmod.tile_bbox(tx, ty)
+    la, lo, _ = frame.enu_to_geodetic(np.array([(x0 + x1) / 2.0]), np.array([(y0 + y1) / 2.0]), np.zeros(1))
+    return at(float(np.asarray(la).ravel()[0]), float(np.asarray(lo).ravel()[0]))
+
+
+def veg_key(fl=None):
+    """The vegetation cells' folder suffix for the switches fl (at()): "" while every switch the cells see is off
+    (their files as before)."""
+    fl = fl or flags()
+    if not fl.veg_on:
         return ""
-    flags = "".join(c for c, on in (("t", TREES), ("l", LEAF), ("w", SEASON), ("g", GROUND), ("c", CLIFFS)) if on)
-    return f"-nat{VERSION}{flags}"
+    on = "".join(c for c, v in (("t", fl.trees), ("l", fl.leaf), ("w", fl.season), ("g", fl.ground),
+                                     ("c", fl.cliffs), ("a", fl.au)) if v)
+    return f"-nat{VERSION}{on}"
 
 
 def sea_key():
@@ -165,7 +234,7 @@ def _line_xy(f, sel, to3857):
     return (np.concatenate(pts) if pts else np.zeros((0, 2)), np.asarray(off, np.int64))
 
 
-def tree_inputs(feats_list, to3857):
+def tree_inputs(feats_list, to3857, au=False):
     """The mapped single trees (points) and tree rows (lines) of the land Features in feats_list (the cell's and its
     neighbours'), for natural_trees: (pts (m, 2) Web Mercator, slot, height, crown, circumference, leaf, rows (k, 2),
     row_off, row_slot, row_height, row_crown, row_leaf)."""
@@ -206,8 +275,13 @@ def tree_inputs(feats_list, to3857):
         pts = np.ascontiguousarray(np.stack([x, y], axis=1))
     else:
         pts = np.zeros((0, 2))
-    slot, leaf, h, cr, circ = ef.natural_tree_info(ptags)
-    rslot, rleaf, rh, rcr, _ = ef.natural_tree_info(rtags)
+    if au:                      # (Australia's genera too: AU_SPECIES' slots; natural.rs au_genus_slot, 680)
+        fast.require(703, "natural_tree_info au")
+        slot, leaf, h, cr, circ = ef.natural_tree_info(ptags, True)
+        rslot, rleaf, rh, rcr, _ = ef.natural_tree_info(rtags, True)
+    else:
+        slot, leaf, h, cr, circ = ef.natural_tree_info(ptags)
+        rslot, rleaf, rh, rcr, _ = ef.natural_tree_info(rtags)
     rows = np.ascontiguousarray(np.concatenate(rpts)) if rpts else np.zeros((0, 2))
     return (pts, slot, h, cr, circ, leaf, rows, np.asarray(roff, np.int64), rslot, rh, rcr, rleaf)
 
@@ -312,7 +386,7 @@ def allow_table(mats, bare, beach=False):
     return t
 
 
-def paint_ground(idx, lat, lon, feats_list, mats, affine_coef, cliffs=None):
+def paint_ground(idx, lat, lon, feats_list, mats, affine_coef, cliffs=None, ground=None):
     """A physics block's material map idx (on its lat / lon grid) with the natural polygons (GROUND) and the cliffs'
     rock bands (CLIFFS) painted where they refine the land cover's ground (allow_table; mats also holds "bare", the
     land cover's bare materials, and "forest"). affine_coef: (coef (3, 2), lo0, la0) of surface.grid_affine. -> idx (a
@@ -328,7 +402,7 @@ def paint_ground(idx, lat, lon, feats_list, mats, affine_coef, cliffs=None):
     for f in feats_list:
         if f is None or not len(f.kind):
             continue
-        sel, m = ground_materials(f, mats) if GROUND else (np.zeros(0, np.int64), np.zeros(0, np.uint8))
+        sel, m = ground_materials(f, mats) if (GROUND if ground is None else ground) else (np.zeros(0, np.int64), np.zeros(0, np.uint8))
         if CLIFFS if cliffs is None else cliffs:
             lf = np.flatnonzero(np.isin(classes(f), CLIFF_CLASSES) & (f.kind == 2)).astype(np.int64)
         else:

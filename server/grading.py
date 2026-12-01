@@ -3151,20 +3151,22 @@ class _Planner:
                 except Exception as e:      # the road's own core rather than none
                     _caught(e)
                     log.debug("grading: hairpins of %s: %s: %s", key, type(e).__name__, e)
-            if (drivefeat.CALMING or drivefeat.UNPAVED) and plans:
+            dfl = drivefeat.at_xy(self.frame, np.vstack([np.asarray(p.xy, np.float64)[:, :2] for _f, p in plans])) \
+                if plans and drivefeat.AU else drivefeat.flags()     # (the switches here: Australia's own, drivefeat.at)
+            if (dfl.calming or dfl.unpaved) and plans:
                 # the mapped speed bumps / humps / tables in the roads' profiles (calming.py), after every pass that
                 # moves a road's heights (before the corners graded to them and the trim to the cell's box)
                 try:
                     import calming
-                    calming.apply(self.md, self.frame, plans[:len(pspecs)], calming.lattice_min_base(), feats)
+                    calming.apply(self.md, self.frame, plans[:len(pspecs)], calming.lattice_min_base(), feats, fl=dfl)
                 except Exception as e:      # the roads as graded rather than no grading
                     _caught(e)
                     log.debug("grading: traffic calming of %s: %s: %s", key, type(e).__name__, e)
-            if drivefeat.ENDS and plans:
+            if dfl.ends and plans:
                 # the mapped turning circles' bulbs and passing places held at their roads' heights (roadends.py)
                 try:
                     import roadends
-                    epads = roadends.corner_pads(roadends.rows_of(pparts, self.frame), self.frame)
+                    epads = roadends.corner_pads(roadends.rows_of(pparts, self.frame), self.frame, fl=dfl)
                     eplans = roadends.grade(epads, plans[:len(pspecs)])
                     plans.extend(eplans)
                     pclip.extend([True] * len(eplans))

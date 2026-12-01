@@ -3798,7 +3798,7 @@ class Server:
             margin = streetfront.BUILT_FRONT_M + 2. if frontage_country else 2.
             rings = buildingsmod.near_rings(anchor.frame, tx, ty, self.mapdata, margin=margin, skip=skip)
             props[:] = furnituremod.off_buildings(props, rings)
-            if naturalmod.TREES:        # (nor a made-up one by a mapped tree, natural.py)
+            if naturalmod.at_tile(anchor.frame, tx, ty).trees:     # (nor a made-up one by a mapped tree, natural.py)
                 props[:] = naturalmod.off_mapped(props, anchor.frame, tx, ty, self.mapdata,
                                                  (furnituremod.G_STREET_TREE,))
             props.extend(buildingsmod.doors(items, lines, x0, y0, drives, infer_fences=frontage_country != "FR",
@@ -3952,9 +3952,16 @@ class Server:
                                   clearance=clearance[0] if clearance else None)    # high-voltage lines
             import fences
             try:
-                props.extend(fences.rows(anchor.frame, infra_fn, box, elev, decks=[
+                au_fences = frontage_country is None and fences.au_tile(anchor.frame, box)  # (Australia's mapped fences)
+                fr = fences.rows(anchor.frame, infra_fn, box, elev, decks=[
                     {"n": np.column_stack((xy, z)), "w": spec.width} for _f, spec, xy, z, _l in deck_parts] + rail_decks,
-                    roads=near_roads, french=frontage_country == "FR"))
+                    roads=near_roads, french=frontage_country == "FR", au=au_fences)
+                if au_fences:           # (a mapped fence wins over the house's inferred one beside it)
+                    props[:] = fences.au_off_mapped(props, fr)
+                props.extend(fr)
+                if au_fences:               # (Australia's home pools behind their pool fences)
+                    props.extend(fences.au_pool_rows(anchor.frame, lambda key: self.mapdata.cell(key, layers=("water",), kind="demand")
+                                                     .layers.get("water"), box, elev, rings if items is not None else ()))
             except Exception as ex:
                 log.warning("fences: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             import picnic
@@ -5188,10 +5195,11 @@ class Server:
             return info, stages
 
         def paint(idx, road_feats):
-            if (naturalmod.GROUND or naturalmod.CLIFFS) and hasattr(self.surface, "natural_land"):
+            nf = naturalmod.at(*naturalmod.mid_ll(keep["lat"], keep["lon"]))    # (Australia's mapped ground)
+            if (nf.ground or nf.cliffs) and hasattr(self.surface, "natural_land"):
                 land = self.surface.natural_land(keep["lat"], keep["lon"])     # (mapped rock, sand ...: natural.py)
                 if land:
-                    idx = surfacemod.paint_natural(idx, keep["lat"], keep["lon"], land)
+                    idx = surfacemod.paint_natural(idx, keep["lat"], keep["lon"], land, nf)
             lots = (self.surface.lots(keep["lat"], keep["lon"]) if hasattr(self.surface, "lots") else None)
             if lots:                    # farmland under the carriageways (a field does not cover the asphalt)
                 idx = surfacemod.paint_fields(idx, keep["lat"], keep["lon"], lots)

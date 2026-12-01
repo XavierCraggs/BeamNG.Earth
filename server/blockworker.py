@@ -1094,10 +1094,11 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
         return info, stages
 
     def paint(idx, road_feats):
-        if (natural.GROUND or natural.CLIFFS) and hasattr(_s.surface, "natural_land"):
+        nf = natural.at(*natural.mid_ll(keep["lat"], keep["lon"]))     # (the switches at the block: Australia's mapped ground, natural.at)
+        if (nf.ground or nf.cliffs) and hasattr(_s.surface, "natural_land"):
             land = _s.surface.natural_land(keep["lat"], keep["lon"])   # (mapped rock, sand, ice ...: natural.py)
             if land:
-                idx = surfacemod.paint_natural(idx, keep["lat"], keep["lon"], land)
+                idx = surfacemod.paint_natural(idx, keep["lat"], keep["lon"], land, nf)
         lots = _s.surface.lots(keep["lat"], keep["lon"]) if hasattr(_s.surface, "lots") else None
         if lots:                        # farmland under the carriageways (a field does not cover the asphalt)
             idx = surfacemod.paint_fields(idx, keep["lat"], keep["lon"], lots)
@@ -2113,7 +2114,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         margin = streetfront.BUILT_FRONT_M + 2. if frontage_country else streetfront.CITY_FRONT_M + 2. if city else 2.
         rings = buildingsmod.near_rings(frame, tx, ty, _s.md, margin=margin, skip=skip)
         props[:] = furniture.off_buildings(props, rings)     # (no street tree in a house)
-        if natural.TREES:               # (nor a made-up one by a mapped tree, natural.py)
+        if natural.at_tile(frame, tx, ty).trees:     # (nor a made-up one by a mapped tree, natural.py)
             props[:] = natural.off_mapped(props, frame, tx, ty, _s.md, (furniture.G_STREET_TREE,))
         props.extend(buildingsmod.doors(items, lines, x0, y0, drives, infer_fences=frontage_country != "FR", bands=bands,
                                         z_at=lambda x, y: roadmeshmod.drawn_ground(frame, drawn, np.c_[x, y], q)))
@@ -2325,9 +2326,16 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                clearance=clearance[0] if clearance else None)
         import fences
         try:
-            props.extend(fences.rows(frame, infra_fn, box, elev, decks=[{"n": np.column_stack((xy, z)), "w": spec.width}
-                                                                        for _f, spec, xy, z, _l in deck_parts] + rail_decks,
-                                     roads=near_roads, french=frontage_country == "FR"))
+            au_fences = frontage_country is None and fences.au_tile(frame, box)     # (Australia's mapped fences)
+            fr = fences.rows(frame, infra_fn, box, elev, decks=[{"n": np.column_stack((xy, z)), "w": spec.width}
+                                                                for _f, spec, xy, z, _l in deck_parts] + rail_decks,
+                             roads=near_roads, french=frontage_country == "FR", au=au_fences)
+            if au_fences:               # (a mapped fence wins over the house's inferred one beside it)
+                props[:] = fences.au_off_mapped(props, fr)
+            props.extend(fr)
+            if au_fences:               # (Australia's home pools behind their pool fences)
+                props.extend(fences.au_pool_rows(frame, lambda key: _s.md.cell(key, layers=("water",), kind="demand")
+                                                 .layers.get("water"), box, elev, rings if items is not None else ()))
         except Exception as ex:
             log.warning("fences: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         import picnic

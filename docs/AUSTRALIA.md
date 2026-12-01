@@ -18,9 +18,24 @@ other states and territories. Everything is generated from the map data at runti
   traffic signals on mast arms, guide posts with red and white reflectors, yellow diamond curve and turn warnings,
   chevron alignment markers, the T-junction board, Wrong Way, and the gravel-road warning. The direction boards use
   green with white lettering and read the posted destinations of motorway and trunk link roads.
-- **Streetscape**: nature strips (kerb and channel, grass verge, footpath), Colorbond and paling boundary fences, concrete
+- **Streetscape**: nature strips (kerb and channel, grass verge, footpath), boundary fences (about 95 % timber paling, the
+  rest Colorbond; a waist-high paling fence along some fronts), concrete
   utility poles, gardens in roundabouts, and roadside crash barriers where the road itself says one stands.
 - **Street amenities**: payphones and post boxes from OpenStreetMap.
+- **OpenStreetMap's own data, on by default inside Australia** (the rule: mapped wins, the Australian rules fill the gaps,
+  a coverage check decides where the map is complete):
+  - mapped single trees and tree rows with their genus (figs, lilly pillies and other rainforest trees, brush box and the
+    big paperbarks, wattles, bottlebrushes and tea trees, she-oaks, mangroves) and the mapped natural ground (rock, sand,
+    beach, wetland): `natural.at`, `BNE_NATURAL_AU`;
+  - mapped fences: timber paling in the suburbs (full height, or waist high where the height tag says so), star-picket
+    barbed-wire farm fences in the country (by `fence_type`, else by the fence's length), Colorbond where tagged; a mapped
+    fence replaces the house's inferred one beside it: `fences.au_rows`, `BNE_AU_FENCES`;
+  - home pools behind a 1.2 m black tubular pool fence: `fences.au_pool_rows`;
+  - rooftop solar: a house with a mapped array has panels; where the map holds arrays on at least 8 % of the buildings
+    around, only those houses have them, elsewhere the hashed share fills in: `buildings.rooftop_solar`;
+  - speed humps and other traffic calming, turning circles and mini roundabouts, gates and cattle grids on the roads:
+    `drivefeat.at`, `BNE_DRIVE_AU`.
+  Each is one switch (set to `off` to turn it off); outside Australia the upstream switches alone decide and no key changes.
 
 ## Gated to Australia
 

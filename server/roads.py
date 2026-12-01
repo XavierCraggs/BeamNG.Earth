@@ -15815,7 +15815,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     if walks is not None and drive is not None and drive.get("nodes"):
         # BNE_CALMING: the mapped islands, chokers and chicanes as kerbed islands (drivefeat.tile_kerbs)
         import drivefeat as _df
-        for out_ in _df.tile_kerbs(roads, drive["nodes"]):
+        for out_ in _df.tile_kerbs(roads, drive["nodes"], drive.get("fl")):
             mid_ = offset_polyline(np.vstack([out_[-1:], out_, out_[:2]]), roundabouts.SPLIT_CURB_W / 2)[1:-1]
             band_ = simplify(np.vstack([mid_, mid_[:1]]), tol=0.05)
             for piece in clip_polyline(band_, *wexact):
@@ -15905,7 +15905,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                                "uvq": uv.tolist(), "n": []})
     if drive is not None and drive.get("nodes"):    # (the mapped humps' triangles, mini roundabouts: drivefeat)
         import drivefeat as _df
-        teeth = teeth + _df.tile_teeth(roads, drive["nodes"], country, left_hand)
+        teeth = teeth + _df.tile_teeth(roads, drive["nodes"], country, left_hand, drive.get("fl"))
     if drive is not None and drive.get("infra"):    # (the mapped cattle grids across their roads: drivefeat)
         import drivefeat as _df
         for ch in _df.cattle_grid_chunks(drive["infra"], roads, wexact):

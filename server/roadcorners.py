@@ -236,7 +236,7 @@ def _with_ends(entry, rows, frame):
     """entry ([frame, rows, corners]) with the road ends' fills (BNE_ROAD_ENDS: the turning circles' bulbs and passing
     places, roadends.py)."""
     import drivefeat
-    if drivefeat.ENDS:
+    if drivefeat.ENDS or drivefeat.AU:      # (Australia's own too: drivefeat.at)
         import roadends
         entry[2] = entry[2] + roadends.corner_pads(rows, frame)
     return entry

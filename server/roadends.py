@@ -71,11 +71,14 @@ def _nodes_ll(lon0, lat0, lon1, lat1):
     return t.nodes(lat0, lon0, lat1, lon1)
 
 
-def corner_pads(rows, frame):
+def corner_pads(rows, frame, fl=None):
     """roadcorners' pseudo-corners [{"fills": [outline (k, 3)], "drive_pad": kind, "fid", "centre"}] of the road-end
     and passing-place nodes on rows [(fid, spec, pts (k, 3), lon)] (roadcorners._rows, in frame); [] when off, none or
     the shards cannot be had."""
-    if not drivefeat.ENDS or not rows or frame is None:
+    if not rows or frame is None:
+        return []
+    fl = fl or drivefeat.at_xy(frame, np.vstack([np.asarray(r[2], np.float64)[:, :2] for r in rows]))
+    if not fl.ends:                 # (BNE_ROAD_ENDS, or Australia's own: drivefeat.at)
         return []
     import fast
     fast.require(NATIVE, "drive_pads")

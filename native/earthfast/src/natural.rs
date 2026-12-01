@@ -44,6 +44,14 @@ pub const S_HOLM_OAK: u8 = 12;
 pub const S_PALM: u8 = 13;
 pub const S_EUCALYPTUS: u8 = 14;
 pub const S_COUNT: usize = 15;
+// Australia's own (natural_tree_info au=true, 703; server natural.AU_SPECIES: Australia's groups, vegetation.py):
+// the genera of its street, park and bush trees that no stock slot above stands for
+pub const S_AU_RAINFOREST: u8 = 15;    // figs, lilly pillies, tuckeroos, flame trees, silky oaks ...
+pub const S_AU_SCRUB: u8 = 16;         // wattles, bottlebrushes, banksias, tea trees, small paperbarks
+pub const S_AU_MANGROVE: u8 = 17;
+pub const S_AU_SHEOAK: u8 = 18;        // Casuarina / Allocasuarina
+pub const S_AU_BOX: u8 = 19;           // brush box, the big paperbarks, turpentine: the eucalypts' shape
+pub const S_COUNT_AU: usize = 20;
 pub const UNKNOWN: u8 = 255;
 
 // leaf codes (natural_tree_info's / natural_leaf_raster's): type in the low bits, cycle above
@@ -83,6 +91,27 @@ fn genus_slot(genus: &str, epithet: &str) -> u8 {
         // (evergreen broadleaves: the holm oaks stand in)
         "laurus" | "ceratonia" | "arbutus" | "cinnamomum" | "ligustrum" | "ilex" | "photinia" | "pittosporum"
         | "schinus" | "nerium" => S_HOLM_OAK,
+        _ => UNKNOWN,
+    }
+}
+
+/// Australia's genera (natural_tree_info au=true), tried before genus_slot; UNKNOWN for the rest.
+fn au_genus_slot(genus: &str, epithet: &str) -> u8 {
+    match genus {
+        "ficus" | "syzygium" | "waterhousea" | "acmena" | "cupaniopsis" | "harpullia" | "brachychiton"
+        | "flindersia" | "buckinghamia" | "elaeocarpus" | "castanospermum" | "jacaranda" | "tristaniopsis"
+        | "alectryon" | "stenocarpus" | "grevillea" | "backhousia" | "argyrodendron" | "toona" | "melia"
+        | "glochidion" | "commersonia" | "hymenosporum" | "agathis" => S_AU_RAINFOREST,
+        "melaleuca" => match epithet {
+            "quinquenervia" | "leucadendra" | "viridiflora" | "argentea" | "styphelioides" | "bracteata"
+            | "linariifolia" => S_AU_BOX,
+            _ => S_AU_SCRUB,
+        },
+        "lophostemon" | "syncarpia" => S_AU_BOX,
+        "acacia" | "callistemon" | "banksia" | "leptospermum" | "hakea" | "kunzea" | "westringia" | "bursaria"
+        | "dodonaea" | "pittosporum" | "xanthorrhoea" | "callitris" => S_AU_SCRUB,
+        "avicennia" | "rhizophora" | "aegiceras" | "bruguiera" | "ceriops" | "excoecaria" | "sonneratia" => S_AU_MANGROVE,
+        "casuarina" | "allocasuarina" => S_AU_SHEOAK,
         _ => UNKNOWN,
     }
 }
@@ -150,8 +179,10 @@ fn tag<'a>(m: &'a serde_json::Map<String, serde_json::Value>, k: &str) -> &'a st
 /// circumference 0.05-25 m). The slot: the genus's (genus, else species' or taxon's first word) where it has a stock
 /// shape; else the leaf type's (needleleaved: S_CONIFER, broadleaved: S_DECIDUOUS); else S_DECIDUOUS for any other
 /// named genus (every conifer genus has its own slot); else UNKNOWN.
+/// au (703): Australia's genera first (au_genus_slot: S_AU_* slots, natural.AU_SPECIES).
 #[pyfunction]
-pub fn natural_tree_info<'py>(py: Python<'py>, tags: Vec<String>)
+#[pyo3(signature = (tags, au=false))]
+pub fn natural_tree_info<'py>(py: Python<'py>, tags: Vec<String>, au: bool)
         -> (Bound<'py, PyArray1<u8>>, Bound<'py, PyArray1<u8>>, Bound<'py, PyArray1<f32>>, Bound<'py, PyArray1<f32>>,
             Bound<'py, PyArray1<f32>>) {
     let n = tags.len();
@@ -180,7 +211,10 @@ pub fn natural_tree_info<'py>(py: Python<'py>, tags: Vec<String>)
             let e = if key == "genus" || key == "genus:la" {
                 words_lower(tag(m, "species")).1
             } else { e };
-            s = genus_slot(&g, &e);
+            s = if au { au_genus_slot(&g, &e) } else { UNKNOWN };
+            if s == UNKNOWN {
+                s = genus_slot(&g, &e);
+            }
             if s != UNKNOWN {
                 break;
             }
@@ -322,7 +356,7 @@ pub fn natural_trees<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, slot
         -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f32>>,
                      Bound<'py, PyArray1<f32>>, Bound<'py, PyArray1<u8>>, Bound<'py, PyArray1<bool>>,
                      Bound<'py, PyArray1<u8>>, Bound<'py, PyArray1<bool>>)> {
-    if grid.len() != 4 || bounds.len() != 4 || params.len() != 5 || defaults.len() != S_COUNT {
+    if grid.len() != 4 || bounds.len() != 4 || params.len() != 5 || (defaults.len() != S_COUNT && defaults.len() != S_COUNT_AU) {
         return Err(PyValueError::new_err("natural_trees: grid 4, bounds 4, params 5, defaults per slot"));
     }
     let (pv, sv, hv, cv, civ) = (pts.as_array(), slot.as_slice()?, height.as_slice()?, crown.as_slice()?,
@@ -404,7 +438,7 @@ pub fn natural_trees<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, slot
                 h = (3.0 + 28.0 * dbh).clamp(3.0, 35.0);
                 src = 3;
             } else {
-                let s = if (c.slot as usize) < S_COUNT { c.slot as usize } else { S_DECIDUOUS as usize };
+                let s = if (c.slot as usize) < defaults.len() { c.slot as usize } else { S_DECIDUOUS as usize };
                 h = defaults[s];
                 src = 5;
             }
@@ -1108,6 +1142,11 @@ mod tests {
         assert_eq!(genus_slot("populus", "tremula"), S_BIRCH);
         assert_eq!(genus_slot("populus", "nigra"), S_POPLAR);
         assert_eq!(genus_slot("platanus", "hispanica"), UNKNOWN);
+        assert_eq!(au_genus_slot("melaleuca", "quinquenervia"), S_AU_BOX);
+        assert_eq!(au_genus_slot("melaleuca", "thymifolia"), S_AU_SCRUB);
+        assert_eq!(au_genus_slot("allocasuarina", "littoralis"), S_AU_SHEOAK);
+        assert_eq!(au_genus_slot("ficus", "macrophylla"), S_AU_RAINFOREST);
+        assert_eq!(au_genus_slot("eucalyptus", "tereticornis"), UNKNOWN);   // (genus_slot's S_EUCALYPTUS)
         assert_eq!(words_lower("Platanus × hispanica"), ("platanus".into(), "hispanica".into()));
         assert_eq!(words_lower("Tilia 'Greenspire'"), ("tilia".into(), "".into()));
     }

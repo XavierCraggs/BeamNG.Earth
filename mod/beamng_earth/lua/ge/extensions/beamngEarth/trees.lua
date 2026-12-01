@@ -563,6 +563,14 @@ for _, g in ipairs({ 'au_fence_monument', 'au_fence_woodland', 'au_fence_surfmis
   M.GROUP_MAX_M[g] = 150
   M.ONE_SPELLING[g] = true
 end
+-- ... the waist-high paling (front fences, mapped low fences), the rural star-picket and barbed-wire farm fence (server
+-- buildings.au_fence / fences.au_rows), 5.4 m along x, and the black tubular pool fence (fences.au_pool_rows, 2.4 m):
+-- 1.2 m high, their own models so a low fence keeps its length
+for _, g in ipairs({ 'au_fence_paling_low_pine', 'au_fence_paling_low_grey', 'au_fence_farm', 'au_pool_fence' }) do
+  M.CATALOG[g] = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_' .. g, 1.2 } }
+  M.GROUP_MAX_M[g] = g == 'au_fence_farm' and 120 or 150
+  M.ONE_SPELLING[g] = true
+end
 -- ... and the concrete pole of Australia's main roads' lines (server furniture.pole_group): 9.2 m, the cross-arm along x at
 -- the wires' height (furniture.WIRE_Z), like the stock pole it stands in for
 M.CATALOG.au_pole_conc = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_pole_conc', 9.2 } }

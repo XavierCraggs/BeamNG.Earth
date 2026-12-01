@@ -105,9 +105,10 @@ def profile_of(tags, country, min_base):
     return (float(h), float(ramp), float(top))
 
 
-def features(md, frame, plans, min_base):
+def features(md, frame, plans, min_base, fl=None):
     """(m, 6) feature rows [x, y, height, ramp, top, level] in the frame for the calming nodes round the plans, and their
     node ids (m,), ascending by id; None when the shards there could not be had (a fault: drivetags)."""
+    fl = fl or drivefeat.flags()
     t = drivetags.of(md)
     if t is None or not plans:
         return np.zeros((0, 6)), np.zeros(0, np.int64)
@@ -123,9 +124,9 @@ def features(md, frame, plans, min_base):
     cb = countrybounds.bundled()
     rows, ids = [], []
     for nid, nlo, nla, tags in nodes:
-        if drivefeat.UNPAVED and str(tags.get("ford", "")).lower() in FORDS:
+        if fl.unpaved and str(tags.get("ford", "")).lower() in FORDS:
             prof = (-FORD_DIP_M, FORD_RAMP_M, FORD_TOP_M, 1.0)       # (level: drivefeat.rs)
-        elif drivefeat.CALMING and tags.get("traffic_calming"):
+        elif fl.calming and tags.get("traffic_calming"):
             prof = profile_of(tags, cb.at(nla, nlo), min_base)
         else:
             continue
@@ -184,17 +185,19 @@ def ford_ways(frame, roads):
     return np.array(out, np.float64).reshape(-1, 6)
 
 
-def apply(md, frame, plans, min_base, roads=None):
+def apply(md, frame, plans, min_base, roads=None, fl=None):
     """The calming features (and with BNE_UNPAVED the fords' dips; roads: the cell's road Features, their ford ways)
     added to the road plans [(fid, Plan)] (in place); the features taken. A shard that cannot be had: nothing added
     (and drivetags' fault: the cell is planned again later)."""
-    if not (drivefeat.CALMING or drivefeat.UNPAVED) or not plans:
+    fl = fl or drivefeat.at_xy(frame, np.vstack([np.asarray(p.xy, np.float64)[:, :2] for _f, p in plans])) \
+        if plans else drivefeat.flags()      # (the switches at the cell: Australia's own, drivefeat.at)
+    if not (fl.calming or fl.unpaved) or not plans:
         return 0
-    got = features(md, frame, [p for _f, p in plans], min_base)
+    got = features(md, frame, [p for _f, p in plans], min_base, fl)
     if got is None:
         return 0
     feats, _ids = got
-    if drivefeat.UNPAVED and roads is not None:
+    if fl.unpaved and roads is not None:
         feats = np.vstack([feats, ford_ways(frame, roads)])
     if not len(feats):
         return 0
