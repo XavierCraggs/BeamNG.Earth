@@ -255,9 +255,9 @@ def _csv_records(text, src):
 # --- the requests ----------------------------------------------------------------------------------------------------
 def cell_box(x, y, z):
     """(lon0, lat0, lon1, lat1) of tile (z, x, y)."""
-    n = 2 ** z
-    lat = lambda r: math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * r / n))))   # noqa: E731
-    return x / n * 360.0 - 180.0, lat(y + 1), (x + 1) / n * 360.0 - 180.0, lat(y)
+    import mapcells
+    n = 1 << z
+    return mapcells._lon_of(x, n), mapcells._lat_of(y + 1, n), mapcells._lon_of(x + 1, n), mapcells._lat_of(y, n)
 
 
 def query_urls(src, box, offset=0):
@@ -413,7 +413,7 @@ def dedupe(have_xy, new_xy, radius):
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
                 for qx, qy in buckets.get((bx + dx, by + dy), ()):
-                    if (qx - px) ** 2 + (qy - py) ** 2 < r2:
+                    if (qx - px) * (qx - px) + (qy - py) * (qy - py) < r2:
                         hit = True
                         break
                 if hit:
