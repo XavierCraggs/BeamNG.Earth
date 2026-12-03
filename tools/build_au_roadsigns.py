@@ -141,6 +141,9 @@ def materials():
         out[face] = {"name": face, "mapTo": face, "class": "Material", "version": 1.5, "persistentId": pid(face),
                      "Stages": [{"baseColorMap": f"{TEX}bne_au_{key}.png", "metallicFactor": FACE_PBR[0],
                                  "roughnessFactor": FACE_PBR[1]}, {}, {}, {}]}
+    # retroreflective sheeting (AS 1742 / AS/NZS 1906.1): lights up in headlights at night, no light source
+    for name, r in {'bne_au_chevron_face': 0.8, 'bne_au_wrongway_face': 0.8, 'bne_au_gravel_face': 0.8}.items():
+        out[name]["Stages"][0]["retroreflectivity"] = r
     with open(os.path.join(OUT, "au_roadsigns.materials.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=2)
 

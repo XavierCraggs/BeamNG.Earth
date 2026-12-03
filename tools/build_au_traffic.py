@@ -238,6 +238,9 @@ def materials():
                       "roughnessFactor": 0.15})
     add("bne_au_giveway_face", {"baseColorMap": f"{TEX_DIR}/bne_au_giveway.png", "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
                                 "metallicFactor": 0.0, "roughnessFactor": 0.35})
+    # retroreflective sheeting (AS 1742 / AS/NZS 1906.1): lights up in headlights at night, no light source
+    for name, r in {'bne_au_giveway_face': 0.8}.items():
+        out[name]["Stages"][0]["retroreflectivity"] = r
     with open(os.path.join(OUT, "au_traffic.materials.json"), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(out, fh, indent=2)
 

@@ -14,7 +14,8 @@
           1.0
         ],
         "metallicFactor": 0.1,
-        "roughnessFactor": 0.3
+        "roughnessFactor": 0.3,
+        "retroreflectivity": 0.8
       },
       {},
       {},
