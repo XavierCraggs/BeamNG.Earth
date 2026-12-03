@@ -525,6 +525,14 @@ M.CATALOG.au_guidepost_red = { { '/levels/beamng_earth/art/shapes/beamngEarth/bn
 M.CATALOG.au_guidepost_white = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_guidepost_white', 1.05 } }
 M.GROUP_MAX_M.au_guidepost_red = 800
 M.GROUP_MAX_M.au_guidepost_white = 800
+-- Australia's cat's eyes (server catseyes.py, tools/build_au_catseyes.py): 18 mm studs on the lines, the reflector on the
+-- face towards the traffic (local -X; yellow2 on both ends); wheels roll over them; seen out to 500 m (their glow)
+for _, g in ipairs({ 'au_rpm_white', 'au_rpm_red', 'au_rpm_yellow', 'au_rpm_yellow2' }) do
+  M.CATALOG[g] = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_' .. g, 0.018 } }
+  M.GROUP_MAX_M[g] = 500
+  M.NO_COLLIDE[g] = true
+  M.ONE_SPELLING[g] = true
+end
 -- Australia's yellow diamond curve / turn warning signs (server warnsigns.py, tools/build_au_warnsigns.py): 2.56 m, the face
 -- to local -Y (the traffic it warns) on a post behind it, like Sweden's signs; few, so one spelling each and seen from 400 m
 local AU_WARN = '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_warn_'
@@ -759,7 +767,7 @@ end
 local isBarrierStock = M.isBarrier
 function M.isBarrier(g)
   return isBarrierStock(g) or (g ~= nil and (g:sub(1, 8) == 'au_warn_' or g == 'au_tboard'
-    or g:sub(1, 11) == 'au_chevron_' or g == 'au_wrongway' or g == 'au_gravel'))
+    or g:sub(1, 11) == 'au_chevron_' or g == 'au_wrongway' or g == 'au_gravel' or g:sub(1, 7) == 'au_rpm_'))
 end
 
 -- the Vienna Convention's round km/h signs: their shapes and how far out they show (CATALOG, GROUP_MAX_M)
@@ -1065,6 +1073,7 @@ local function setup()
   end
   pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/golf_flag.materials.json')
   pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/au_guideposts.materials.json')
+  pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/au_catseyes.materials.json')   -- cat's eyes
   pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/au_streetscape.materials.json')  -- fences, pole
   pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/au_warnsigns.materials.json')   -- warning signs
   pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/au_tboard.materials.json')      -- T-junction board
