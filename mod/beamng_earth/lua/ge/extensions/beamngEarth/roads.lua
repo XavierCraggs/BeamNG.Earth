@@ -353,6 +353,11 @@ M.OPAQUE = { 'road_asphalt_2lane', 'italy_cobblestone' }
 -- cascade every frame (the tiles are dynamic TSStatics, no cached shadow map), for a shadow that fell under the road
 -- itself. The decks' slabs, the curbs and the sidewalks keep theirs.
 M.NO_SHADOW = { 'road_asphalt_2lane', 'italy_cobblestone', 'm_gm_concrete_plain', 'bne_deck_concrete' }
+-- fork: the lane and edge lines light up in headlights at night (glass-bead paint). The stock line_white / line_yellow
+-- (West Coast USA's) have no retroreflectivity; the stock road signs do (roadsigns 1.0, art_shapes' 0.5). Set once on
+-- the material, so the DecalRoads and the road meshes' line strips both get it, with no light and no object added.
+-- Paint is dimmer than sign sheeting (0.8 on the AU signs, 1.0 on the guide post reflectors).
+M.RETRO = { line_white = '0.5', line_yellow = '0.5' }
 
 function M.loadWalkMaterials(walk)
   if type(walk) == 'table' and walk.townBrick and not M.townBrickLoaded then
@@ -389,6 +394,10 @@ local function loadMaterials()
   for _, name in ipairs(M.NO_SHADOW) do
     if not fields[name] then fields[name] = {}; order[#order + 1] = name end
     fields[name].castShadows = '0'
+  end
+  for name, r in pairs(M.RETRO) do
+    if not fields[name] then fields[name] = {}; order[#order + 1] = name end
+    fields[name].retroreflectivity = r
   end
   for _, name in ipairs(order) do       -- (one reload a material)
     local m = scenetree.findObject(name)
