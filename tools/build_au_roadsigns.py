@@ -1,12 +1,13 @@
 """build_au_roadsigns.py: Australia's chevron alignment marker (AS 1742.2 D4-6), Wrong Way Go Back and gravel road signs
-(mod/.../art/shapes/beamngEarth/bne_au_chevron_l.dae, bne_au_chevron_r.dae, bne_au_wrongway.dae, bne_au_gravel.dae, their
+(mod/.../art/shapes/beamngEarth/bne_au_chevron_l.dae, bne_au_chevron_r.dae, bne_au_chevron_2.dae, bne_au_wrongway.dae, bne_au_gravel.dae, their
 textures and au_roadsigns.materials.json), placed by server/auroadsigns.py (Queensland).
 
     python tools/build_au_roadsigns.py
 
 Each sign is a flat plate on galvanised posts behind it (sunk 0.3 m), its face a texture drawn here (unbranded, in the
 speed signs' font, tools/fonts) and quantized to 16 colours: the chevron's one sheet holds two cells, the chevron pointing
-left and right (bne_au_chevron_l / _r take one each); the other two are one sheet each. The face looks towards -Y, the
+left and right (bne_au_chevron_l / _r take one each; bne_au_chevron_2, the two-way road's double-sided plate, both: the
+left one to -Y, the right one to +Y, one plate each side of its post); the other two are one sheet each. The face looks towards -Y, the
 traffic it faces, the sign centred on the origin (the layout of build_au_tboard.py, so the server's rows are alike).
 """
 import json
@@ -50,6 +51,31 @@ def plate(key, cell=(0.0, 1.0)):
         m.face(STEEL, [(a[0], BACK, a[1]), (b[0], BACK, b[1]), (b[0], FRONT, b[1]), (a[0], FRONT, a[1])])
     for px in posts:
         m.cylinder(STEEL, px, BACK + r, -POST_SINK, z1, r, caps=False)
+    return m
+
+
+def double_plate(key, front=(0.0, 0.5), back=(0.5, 1.0)):
+    """A double-sided sign's mesh: two plates back to back on one post between them, the front cell's face to -Y and the
+    back cell's to +Y (each the right way round for the driver it faces)."""
+    w, h, low, posts, r, _, face = SIGNS[key]
+    m = Mesh(6)
+    x, z0, z1 = w / 2, low, low + h
+    t = BACK - FRONT
+    for (u0, u1), side in ((front, -1.0), (back, 1.0)):
+        y_face, y_back = side * (r + t), side * r       # (the face out, the plate's back against the post)
+        if side < 0:
+            m.face(face, [(-x, y_face, z0), (x, y_face, z0), (x, y_face, z1), (-x, y_face, z1)],
+                   [(u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0)])
+            m.face(STEEL, [(x, y_back, z0), (-x, y_back, z0), (-x, y_back, z1), (x, y_back, z1)])
+        else:
+            m.face(face, [(x, y_face, z0), (-x, y_face, z0), (-x, y_face, z1), (x, y_face, z1)],
+                   [(u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0)])
+            m.face(STEEL, [(-x, y_back, z0), (x, y_back, z0), (x, y_back, z1), (-x, y_back, z1)])
+        ya, yb = (y_back, y_face) if side < 0 else (y_face, y_back)     # (the rim, as plate()'s, mirrored for the +Y plate)
+        for a, b in (((-x, z0), (x, z0)), ((x, z0), (x, z1)), ((x, z1), (-x, z1)), ((-x, z1), (-x, z0))):
+            m.face(STEEL, [(a[0], ya, a[1]), (b[0], ya, b[1]), (b[0], yb, b[1]), (a[0], yb, a[1])])
+    for px in posts:
+        m.cylinder(STEEL, px, 0.0, -POST_SINK, z1, r, caps=False)
     return m
 
 
@@ -160,6 +186,9 @@ def main():
         write_dae(path, name, lods, Mesh(4))        # (no collision mesh: a plate on posts, nothing to hit)
         w, h, low, *_ = SIGNS[key]
         print(path, os.path.getsize(path), "bytes", round(low + h, 2), "m")
+    path = os.path.join(OUT, "bne_au_chevron_2.dae")
+    write_dae(path, "bne_au_chevron_2", [(32, double_plate("chevron")), (4, double_plate("chevron"))], Mesh(4))
+    print(path, os.path.getsize(path), "bytes")
     for k in ("chevron", "wrongway", "gravel"):
         p = os.path.join(OUT, f"bne_au_{k}.png")
         print(p, os.path.getsize(p), "bytes")

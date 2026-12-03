@@ -558,7 +558,7 @@ M.ONE_SPELLING.au_tboard = true
 -- Australia's chevron alignment markers, Wrong Way Go Back and gravel road signs (server auroadsigns.py,
 -- tools/build_au_roadsigns.py): each at 1:1 (its model's height), the face to local -Y (the traffic it faces), few, so one spelling
 for _, s in ipairs({ { 'au_chevron_l', 'chevron_l', 1.6, 300 }, { 'au_chevron_r', 'chevron_r', 1.6, 300 },
-  { 'au_wrongway', 'wrongway', 2.1, 400 }, { 'au_gravel', 'gravel', 2.5, 400 } }) do
+  { 'au_chevron_2', 'chevron_2', 1.6, 300 }, { 'au_wrongway', 'wrongway', 2.1, 400 }, { 'au_gravel', 'gravel', 2.5, 400 } }) do
   M.CATALOG[s[1]] = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_' .. s[2], s[3] } }
   M.GROUP_MAX_M[s[1]] = s[4]
   M.ONE_SPELLING[s[1]] = true

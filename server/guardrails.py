@@ -35,7 +35,7 @@ GROUPS = ("guardrail", "guardrail_start", "guardrail_end", "guardrail_back", "gu
           "au_guidepost_red", "au_guidepost_white",      # Australia's guide posts (kantstolpar.py)
           "au_warn_curve_l", "au_warn_curve_r", "au_warn_turn_l", "au_warn_turn_r",      # its curve signs (warnsigns.py)
           "au_tboard",      # its T-junction chevron board (tboards.py)
-          "au_chevron_l", "au_chevron_r", "au_wrongway", "au_gravel",      # its chevron markers, Wrong Way and gravel road signs (auroadsigns.py)
+          "au_chevron_l", "au_chevron_r", "au_wrongway", "au_gravel", "au_chevron_2",      # its chevron markers, Wrong Way and gravel road signs (auroadsigns.py)
           "au_rpm_white", "au_rpm_red", "au_rpm_yellow", "au_rpm_yellow2")      # its cat's eyes (catseyes.py)
 STOCK_GROUPS = GROUPS
 import euguardrails
