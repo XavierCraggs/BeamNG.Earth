@@ -10,6 +10,10 @@ only: white beside lane lines, red on the left edge line, yellow on the right ed
 two-way (bi-directional) stud of a centre line carries one on both faces. The reflector is the whole sloped face,
 retroreflectivity 1.0 (the materials file: set at runtime it does not show, 2026-12-04 in-game test).
 Nothing to hit: the wheels roll over them (no collision mesh).
+
+Far detail levels: a 100 mm stud is a few pixels at 20 m and below the smallest detail size (not drawn at all) soon
+after, where a real one still shines. So the stud's detail levels grow with distance, FAR (detail size px, scale): the
+true stud near, a stand-in twice and then four times its size further out, the last level drawn at any distance (0 px).
 """
 import json
 import os
@@ -22,6 +26,7 @@ from build_rail_crossing_props import OUT, Mesh, write_dae
 SIZE = 0.10                 # m: along the traffic and across it
 HEIGHT = 0.018
 FACE = 0.02                 # m: the sloped reflector face's run along the traffic
+FAR = ((24, 1.0), (8, 2.0), (0, 4.0))      # (detail size px, scale): near to far
 BODY = "bne_au_rpm_body"
 COLOURS = {
     BODY: ((0.80, 0.80, 0.78), 0.0, 0.55),                      # white plastic, matte
@@ -38,10 +43,11 @@ STUDS = {   # model: (front reflector, back reflector or None)
 }
 
 
-def stud(front, back):
-    """A stud: a flat top, two sloped ends (-X front, +X back) and plain sides; the ends carry the reflectors."""
+def stud(front, back, k=1.0):
+    """A stud k times the size: a flat top, two sloped ends (-X front, +X back) and plain sides; the ends carry the
+    reflectors."""
     m = Mesh(4)
-    h, a, t = SIZE / 2, SIZE / 2 - FACE, HEIGHT
+    h, a, t = k * SIZE / 2, k * (SIZE / 2 - FACE), k * HEIGHT
     m.face(BODY, [(-a, -h, t), (a, -h, t), (a, h, t), (-a, h, t)])
     m.face(front or BODY, [(-h, -h, 0.0), (-a, -h, t), (-a, h, t), (-h, h, 0.0)])     # faces -X (and up)
     m.face(back or BODY, [(h, -h, 0.0), (h, h, 0.0), (a, h, t), (a, -h, t)])         # faces +X
@@ -68,9 +74,8 @@ def main():
     materials()
     for name, (front, back) in STUDS.items():
         path = os.path.join(OUT, name + ".dae")
-        m = stud(front, back)
-        write_dae(path, name, [(4, m)], Mesh(4))
-        print(path, os.path.getsize(path), "bytes", sum(len(t) for t in m.tri.values()), "triangles")
+        write_dae(path, name, [(px, stud(front, back, k)) for px, k in FAR], Mesh(4))
+        print(path, os.path.getsize(path), "bytes")
 
 
 if __name__ == "__main__":
