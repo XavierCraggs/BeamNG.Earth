@@ -61,18 +61,28 @@ class ChevronTest(unittest.TestCase):
     def curve(self, spec=SPEC, radius=R, **kw):
         return [("c", spec, bend(radius, **kw), 12.0)]
 
-    def test_a_tight_curve_has_a_run_outside_it_for_each_way_of_travel(self):
+    def test_a_tight_two_way_curve_has_one_run_of_double_sided_plates_outside_it(self):
         r = rows(self.curve())
-        left, right = groups(r, "au_chevron_l"), groups(r, "au_chevron_r")
-        self.assertEqual(len(left) + len(right), len(r), "only chevrons here")
-        for run in (left, right):
-            self.assertGreaterEqual(len(run), 3)
-            # (outside the bend: further from its centre (0, R) than the road's edge)
-            self.assertTrue((np.hypot(run[:, 1], run[:, 2] - self.R) > self.R + SPEC.width / 2).all())
-        # (the drivers going along the geometry turn left, so they see the left pointing ones, travelling counter-clockwise)
-        cross = lambda run: (run[:, 1] * run[:, 12] - (run[:, 2] - self.R) * run[:, 11])
-        self.assertTrue((cross(left) > 0).all(), "facing the traffic going round the bend")
-        self.assertTrue((cross(right) < 0).all(), "(and the other way, a right turn)")
+        both = groups(r, "au_chevron_2")
+        self.assertEqual(len(both), len(r), "only double-sided chevrons here, no single-sided pair")
+        self.assertTrue(3 <= len(both) <= auroadsigns.CAM_COUNT[1])
+        # (outside the bend: further from its centre (0, R) than the road's edge)
+        self.assertTrue((np.hypot(both[:, 1], both[:, 2] - self.R) > self.R + SPEC.width / 2).all())
+        # (one plate per spot: none doubled up beside another)
+        pos = both[:, 1:3]
+        gaps = np.hypot(*(pos[:, None] - pos[None]).transpose(2, 0, 1)) + np.eye(len(pos)) * 1e9
+        self.assertTrue((gaps.min(1) >= auroadsigns.CAM_SPACING_M[0] - 1.0).all())
+        # (the left-pointing face (-Y) towards the drivers going along the geometry, who turn left: counter-clockwise)
+        cross = both[:, 1] * both[:, 12] - (both[:, 2] - self.R) * both[:, 11]
+        self.assertTrue((cross > 0).all())
+
+    def test_a_right_hand_two_way_curve_turns_its_plates_round(self):
+        pts = bend(self.R)
+        pts[:, 1] *= -1.0       # (a right turn about (0, -R) for the drivers along the geometry)
+        both = groups(rows([("c", SPEC, pts, 12.0)]), "au_chevron_2")
+        self.assertGreaterEqual(len(both), 3)
+        cross = both[:, 1] * both[:, 12] - (both[:, 2] + self.R) * both[:, 11]
+        self.assertTrue((cross > 0).all(), "the left-pointing face towards the other way's traffic (who turn left)")
 
     def test_a_straight_or_a_gentle_or_a_town_road_has_none(self):
         self.assertEqual(len(rows([("s", SPEC, line((-500.0, 0.0), (500.0, 0.0)), 12.0)])), 0)
@@ -95,7 +105,7 @@ class ChevronTest(unittest.TestCase):
 
     def test_a_one_way_road_has_the_run_for_its_way_only(self):
         r = rows(self.curve(SPEC._replace(oneway=True, dir=1)))
-        self.assertEqual(len(groups(r, "au_chevron_r")), 0)
+        self.assertEqual(len(groups(r, "au_chevron_r")) + len(groups(r, "au_chevron_2")), 0)
         self.assertGreaterEqual(len(groups(r, "au_chevron_l")), 3)
 
     def test_a_road_near_a_sign_takes_it_away(self):

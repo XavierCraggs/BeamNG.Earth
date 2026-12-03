@@ -553,7 +553,7 @@ do -- fork: Australia's T-junction chevron board (server tboards.py, tools/build
 end
 do -- fork: Australia's chevron markers, Wrong Way and gravel road signs (server auroadsigns.py, tools/build_au_roadsigns.py)
   for _, s in ipairs({ { 'au_chevron_l', 'chevron_l', 1.6 }, { 'au_chevron_r', 'chevron_r', 1.6 },
-    { 'au_wrongway', 'wrongway', 2.1 }, { 'au_gravel', 'gravel', 2.5 } }) do
+    { 'au_chevron_2', 'chevron_2', 1.6 }, { 'au_wrongway', 'wrongway', 2.1 }, { 'au_gravel', 'gravel', 2.5 } }) do
     local shape, sc = trees.pick(s[1], s[3], 0.3)
     T.check(shape == '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_' .. s[2] and math.abs(sc - 1) < 1e-9,
       s[1] .. ': its model at 1:1')
