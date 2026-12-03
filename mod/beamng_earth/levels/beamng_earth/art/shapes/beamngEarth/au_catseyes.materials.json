@@ -1,0 +1,93 @@
+{
+  "bne_au_rpm_body": {
+    "name": "bne_au_rpm_body",
+    "mapTo": "bne_au_rpm_body",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "ef7b35f5-b2d0-5835-ba36-72d8c0d14dd5",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.8,
+          0.8,
+          0.78,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.55
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_au_rpm_white": {
+    "name": "bne_au_rpm_white",
+    "mapTo": "bne_au_rpm_white",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "aee3390f-d90c-5b0c-9896-d36a575d3e50",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.95,
+          0.95,
+          0.92,
+          1.0
+        ],
+        "metallicFactor": 0.1,
+        "roughnessFactor": 0.2,
+        "retroreflectivity": 1.0
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_au_rpm_red": {
+    "name": "bne_au_rpm_red",
+    "mapTo": "bne_au_rpm_red",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "73badf36-44ca-5c38-ad58-145e66ee9f30",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.8,
+          0.03,
+          0.03,
+          1.0
+        ],
+        "metallicFactor": 0.1,
+        "roughnessFactor": 0.2,
+        "retroreflectivity": 1.0
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_au_rpm_yellow": {
+    "name": "bne_au_rpm_yellow",
+    "mapTo": "bne_au_rpm_yellow",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "deed9a03-5d27-59f3-ac08-57eb9bf08b18",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.98,
+          0.7,
+          0.05,
+          1.0
+        ],
+        "metallicFactor": 0.1,
+        "roughnessFactor": 0.2,
+        "retroreflectivity": 1.0
+      },
+      {},
+      {},
+      {}
+    ]
+  }
+}

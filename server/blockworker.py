@@ -3952,6 +3952,8 @@ def _kantstolpe_rows(frame, near_roads, box, elev, country, mapped, tx, ty):
             rows = rows + warnsigns.tile_rows(frame, near_roads, box, elev, country, mapped)
             rows = rows + tboards.tile_rows(frame, near_roads, box, elev, country)     # (the T-junction boards, tboards.py)
             rows = rows + auroadsigns.tile_rows(frame, near_roads, box, elev, country)     # (chevrons, Wrong Way, gravel road: auroadsigns.py)
+            import catseyes
+            rows = rows + catseyes.tile_rows(frame, near_roads, box, elev, country)     # (cat's eyes on the lines: catseyes.py)
         return rows
     except Exception as ex:
         log.warning("kantstolpar: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)

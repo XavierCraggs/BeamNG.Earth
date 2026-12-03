@@ -1,0 +1,63 @@
+{
+  "line_white": {
+    "name": "line_white",
+    "mapTo": "line_white",
+    "class": "Material",
+    "persistentId": "e5e9ee8b-c4d6-4064-b2ee-1e397e577528",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/assets/materials/decalroad/lines/line_white/t_line_white_b.color.png",
+        "normalMap": "/assets/materials/decalroad/lines/line_white/t_line_white_nm.normal.png",
+        "opacityMap": "/assets/materials/decalroad/lines/line_white/t_line_white_o.data.png",
+        "roughnessFactor": 0.413,
+        "retroreflectivity": 0.5
+      },
+      {},
+      {},
+      {}
+    ],
+    "alphaRef": 255,
+    "annotation": "SOLID_LINE",
+    "castShadows": false,
+    "materialTag0": "RoadAndPath",
+    "materialTag1": "beamng",
+    "specularStrength0": "0",
+    "translucent": true,
+    "translucentZWrite": true,
+    "specularColor0": "1 1 1 1"
+  },
+  "line_yellow": {
+    "name": "line_yellow",
+    "mapTo": "line_yellow",
+    "class": "Material",
+    "persistentId": "53fcb339-31d3-4f54-b1fe-31820ad524f5",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          0.580438972,
+          0.160874993,
+          1
+        ],
+        "baseColorMap": "/assets/materials/decalroad/lines/line_white/t_line_white_b.color.png",
+        "normalMap": "/assets/materials/decalroad/lines/line_white/t_line_white_nm.normal.png",
+        "opacityMap": "/assets/materials/decalroad/lines/line_white/t_line_white_o.data.png",
+        "roughnessFactor": 0.4,
+        "retroreflectivity": 0.5
+      },
+      {},
+      {},
+      {}
+    ],
+    "alphaRef": 255,
+    "annotation": "SOLID_LINE",
+    "castShadows": false,
+    "materialTag0": "RoadAndPath",
+    "materialTag1": "beamng",
+    "specularStrength0": "0",
+    "translucent": true,
+    "translucentZWrite": true
+  }
+}

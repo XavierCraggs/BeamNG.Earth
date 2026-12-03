@@ -59,6 +59,9 @@ end
 
 
 M.MATERIAL_FILES = { '/levels/west_coast_usa/art/road/main.materials.json',
+  -- fork: the stock line_white / line_yellow again, with retroreflectivity 0.5 (glass-bead paint: the lines light up in
+  -- headlights at night). Loading a file over loaded materials patches them; set at runtime (setField) it did not show.
+  '/levels/beamng_earth/art/shapes/beamngEarth/roadlines.materials.json',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic/main.materials.json',
   '/levels/beamng_earth/art/shapes/beamngEarth/de_autobahn/de_autobahn.materials.json',   -- the German Autobahn signs (deautobahn)
   '/levels/east_coast_usa/art/road/main.materials.json',         -- ECA_road_edge_dirt (the asphalt's edge, roads.EDGE_DECAL)

@@ -31,7 +31,8 @@
       {
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_au_chevron.dds",
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.3
+        "roughnessFactor": 0.3,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -48,7 +49,8 @@
       {
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_au_wrongway.dds",
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.3
+        "roughnessFactor": 0.3,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -65,7 +67,8 @@
       {
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_au_gravel.dds",
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.3
+        "roughnessFactor": 0.3,
+        "retroreflectivity": 0.8
       },
       {},
       {},
