@@ -2602,6 +2602,7 @@ def _hs_stair(m, spec, hs, ring, mat_idx):
 AU_PORCH_PITCH = 8.0        # degrees: an Australian verandah's skillion (Colorbond on a timber frame), down from the wall
 AU_PORCH_SLAB = 0.12        # m: its sheet and rafters, the underside lined white
 AU_PORCH_HEAD_M = 2.1       # m: its front beam over the deck at least
+AU_PORCH_STOREY_M = 3.6     # m: house eaves higher than this over the deck: the verandah roof stays one storey up
 
 
 def _au_porch_roof(m, spec, c, d, out, w, D, z_front, z_wall, roof, white):
@@ -2651,6 +2652,8 @@ def _porch(m, spec, base, mat_idx, hs=None, z_eave=None):
         z_soffit = float(z_eave) - ex * dmath.tan(math.radians(roof_pitch(spec))) - FASCIA_H + 0.02
         Dp = D + 0.2
         z_wall = z_soffit - 0.05
+        if z_wall - floor > AU_PORCH_STOREY_M:      # (the eaves a storey or more over the deck: a lean-to on the wall
+            z_wall = floor + PORCH_H_M + Dp * dmath.tan(math.radians(AU_PORCH_PITCH))   # one storey up, not to the eaves)
         top = max(z_wall - Dp * dmath.tan(math.radians(AU_PORCH_PITCH)), floor + AU_PORCH_HEAD_M)
         z_wall = max(z_wall, top)
     else:
