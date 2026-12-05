@@ -366,8 +366,10 @@ fn extent(l: &Lot, ring: &[P2]) -> (f64, f64, f64, f64) {
     e
 }
 
-/// buildings._au_lot_lines: lot i's side, rear and wing lines (start, end, wing?).
-fn lot_lines(lots: &[Lot], i: usize, near: &[usize], prm: &[f64]) -> Vec<(P2, P2, bool)> {
+/// buildings._au_lot_lines: lot i's side, rear and wing lines (start, end, wing?), and its yard in its frame
+/// (along min, along max, back min: the street's edge, back max: the rear line).
+type Yard = (f64, f64, f64, f64);
+fn lot_lines(lots: &[Lot], i: usize, near: &[usize], prm: &[f64]) -> (Vec<(P2, P2, bool)>, Yard) {
     let (share_side, share_rear, par, side_gap, rear_m, side_max, wing_back) =
         (prm[0], prm[1], prm[2], prm[3], prm[4], prm[5], prm[6]);
     let lt = &lots[i];
@@ -446,7 +448,52 @@ fn lot_lines(lots: &[Lot], i: usize, near: &[usize], prm: &[f64]) -> Vec<(P2, P2
         let t = side_front[k] + wb;
         lines.push((p(s, t), p(edge - sg * 3.0, t), true));
     }
-    lines
+    let front = if lt.road.is_nan() { bf.min(0.0) - 6.0 } else { -lt.road };
+    (lines, (s0.min(s1), s0.max(s1), front.min(bf), depth))
+}
+
+/// The part (t0, t1) of the line p + u t (0 <= t <= ls) inside lot j's yard shrunk by `margin` (Liang-Barsky).
+fn in_yard(l: &Lot, y: Yard, p: P2, u: P2, ls: f64, margin: f64) -> Option<(f64, f64)> {
+    let rel = sub(p, l.a);
+    let (s, t, ds, dt) = (dot(rel, l.d), dot(rel, l.back), dot(u, l.d), dot(u, l.back));
+    let (mut t0, mut t1) = (0.0_f64, ls);
+    for (x, dx, lo, hi) in [(s, ds, y.0 + margin, y.1 - margin), (t, dt, y.2 + margin, y.3 - margin)] {
+        if lo >= hi {
+            return None;
+        }
+        if dx.abs() < 1e-12 {
+            if x <= lo || x >= hi {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = ((lo - x) / dx, (hi - x) / dx);
+        let (a, b) = if a < b { (a, b) } else { (b, a) };
+        t0 = t0.max(a);
+        t1 = t1.min(b);
+        if t0 >= t1 {
+            return None;
+        }
+    }
+    Some((t0, t1))
+}
+
+/// keep's intervals without (ta, tb).
+fn cut(keep: Vec<(f64, f64)>, ta: f64, tb: f64) -> Vec<(f64, f64)> {
+    let mut nk = Vec::new();
+    for (k0, k1) in keep {
+        if tb <= k0 || ta >= k1 {
+            nk.push((k0, k1));
+            continue;
+        }
+        if ta > k0 {
+            nk.push((k0, ta));
+        }
+        if tb < k1 {
+            nk.push((tb, k1));
+        }
+    }
+    nk
 }
 
 /// Australia's lot fences (buildings._au_lot_fences). Per lot: its front wall's start a, along it d, out of it out
@@ -455,7 +502,10 @@ fn lot_lines(lots: &[Lot], i: usize, near: &[usize], prm: &[f64]) -> Vec<(P2, P2
 /// The side, rear and wing lines, the later lots' cut to what the earlier ones leave (collinear within 0.6 m); each cut
 /// where a piece of it (on `step` m) stands in a building (others, centres cents) or by a road (ra -> rb, keep-out hw:
 /// aubuild::FenceKeep); every piece left at least min_len tiled with whole seg m panels end to end (staggered 2 cm).
-/// prm: share_side, share_rear, parallel, side_gap, rear_m, side_max, wing_back, step, min_len, seg, near_r.
+/// A later lot's line stops where it enters an earlier lot's yard (from the street's edge to its rear line, between its
+/// sides, yard_margin in) and is cut where an earlier line runs along it (within dup_m, |cos| >= dup_cos).
+/// prm: share_side, share_rear, parallel, side_gap, rear_m, side_max, wing_back, step, min_len, seg, near_r, dup_m,
+/// dup_cos, yard_margin.
 /// Returns (panel centres (k, 2), its direction (k, 2), (lot, index in its piece) (k, 2)).
 #[pyfunction]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -472,12 +522,13 @@ pub fn au_lot_fences<'py>(py: Python<'py>, a: PyReadonlyArray2<'py, f64>, d: PyR
     let n = a.nrows();
     let cents = cents.as_array();
     let (ra, rb, hw) = (ra.as_array(), rb.as_array(), hw.as_array());
-    if prm.len() != 11 || d.nrows() != n || out.nrows() != n || road.len() != n || drive.len() != n
+    if prm.len() != 14 || d.nrows() != n || out.nrows() != n || road.len() != n || drive.len() != n
         || wing.nrows() != n || cen.nrows() != n || rings.len() != n || cents.nrows() != others.len()
         || rb.nrows() != ra.nrows() || hw.len() != ra.nrows() {
         return Err(bad("au_lot_fences"));
     }
     let (step, min_len, seg, near_r) = (prm[7], prm[8], prm[9], prm[10]);
+    let (dup_m, dup_cos, yard_margin) = (prm[11], prm[12], prm[13]);
     let mut lots: Vec<Lot> = (0..n).map(|i| Lot {
         a: [a[[i, 0]], a[[i, 1]]], d: [d[[i, 0]], d[[i, 1]]], out: [out[[i, 0]], out[[i, 1]]],
         back: [-out[[i, 0]], -out[[i, 1]]], ring: rows2(&rings[i].as_array()), road: road[i], drive: drive[i],
@@ -488,10 +539,13 @@ pub fn au_lot_fences<'py>(py: Python<'py>, a: PyReadonlyArray2<'py, f64>, d: PyR
     }
     // the lines, lot by lot, each cut to what the earlier ones leave (_au_cut_overlaps)
     let mut kept: Vec<(P2, P2, usize, bool)> = Vec::new();
+    let mut yards: Vec<Yard> = Vec::with_capacity(n);
     for i in 0..n {
         let near: Vec<usize> = (0..n)
             .filter(|&j| j != i && (cen[[j, 0]] - cen[[i, 0]]).dhypot(cen[[j, 1]] - cen[[i, 1]]) < near_r).collect();
-        for (p, qq, wing_line) in lot_lines(&lots, i, &near, &prm) {
+        let (lines, yard) = lot_lines(&lots, i, &near, &prm);
+        yards.push(yard);
+        for (p, qq, wing_line) in lines {
             let v = sub(qq, p);
             let ls = len(v);
             if ls < 1e-6 {
@@ -500,39 +554,100 @@ pub fn au_lot_fences<'py>(py: Python<'py>, a: PyReadonlyArray2<'py, f64>, d: PyR
             let u = div(v, ls);
             let nn = [-u[1], u[0]];
             let mut keep = vec![(0.0, ls)];
-            let bx = bbox(p, qq, 0.6);
+            // an earlier lot's yard: the line stops at its fence (a T, not a cross; no second fence through its yard)
+            for &j in near.iter().filter(|&&j| j < i) {
+                if let Some((ta, tb)) = in_yard(&lots[j], yards[j], p, u, ls, yard_margin) {
+                    keep = cut(keep, ta, tb);
+                }
+            }
+            // an earlier line along it (one fence on a shared boundary, not two side by side; two lots' frames can
+            // differ by tens of degrees): the stretches of this line within dup_m of it, on 0.25 m steps
+            let bx = bbox(p, qq, dup_m);
+            let ns = ((ls / 0.25).ceil() as usize).max(1);
             for o in &kept {
                 if !overlaps(bx, bbox(o.0, o.1, 0.0)) {
-                    continue;       // (not within 0.6 m of the line: it cannot cut it)
+                    continue;
                 }
                 let w = sub(o.1, o.0);
                 let lo_ = len(w);
-                if lo_ < 1e-6 || dot(div(w, lo_), u).abs() < 0.99 {
+                if lo_ < 1e-6 || dot(div(w, lo_), u).abs() < dup_cos {
                     continue;
                 }
-                if dot(sub(o.0, p), nn).abs() > 0.6 || dot(sub(o.1, p), nn).abs() > 0.6 {
-                    continue;
+                let near_o = |t: f64| {
+                    let x = add(p, mul(u, t));
+                    let k = (dot(sub(x, o.0), w) / (lo_ * lo_)).clamp(0.0, 1.0);
+                    len(sub(x, add(o.0, mul(w, k)))) < dup_m
+                };
+                let mut run: Option<f64> = None;
+                for k in 0..=ns {
+                    let t = ls * k as f64 / ns as f64;
+                    let hit = near_o(t);
+                    if hit && run.is_none() {
+                        run = Some(if k == 0 { 0.0 } else { t - ls / ns as f64 / 2.0 });
+                    }
+                    if let Some(t0) = run {
+                        if !hit || k == ns {
+                            let t1 = if hit { ls } else { t - ls / ns as f64 / 2.0 };
+                            keep = cut(keep, t0, t1);
+                            run = None;
+                        }
+                    }
                 }
-                let (t1, t2) = (dot(sub(o.0, p), u), dot(sub(o.1, p), u));
-                let (ta, tb) = if t2 < t1 { (t2, t1) } else { (t1, t2) };
-                let mut nk = Vec::new();
-                for &(k0, k1) in &keep {
-                    if tb <= k0 || ta >= k1 {
-                        nk.push((k0, k1));
-                        continue;
-                    }
-                    if ta > k0 {
-                        nk.push((k0, ta));
-                    }
-                    if tb < k1 {
-                        nk.push((tb, k1));
-                    }
-                }
-                keep = nk;
             }
             for (k0, k1) in keep {
                 if k1 - k0 >= min_len {
                     kept.push((add(p, mul(u, k0)), add(p, mul(u, k1)), i, wing_line));
+                }
+            }
+        }
+    }
+    // a line end left short of the fence it should meet (the lines cut above, two lots' lines up to dup_m apart): drawn on
+    // to the first other line within reach ahead of it, so the corners close (a T)
+    let reach = dup_m + 1.0;
+    let ends: Vec<(P2, P2)> = kept.iter().map(|k| (k.0, k.1)).collect();
+    for (ki, k) in kept.iter_mut().enumerate() {
+        if k.3 {
+            continue;       // (a wing stops at its wall)
+        }
+        for front in [false, true] {
+            let (e, other) = if front { (k.1, k.0) } else { (k.0, k.1) };
+            let v = sub(e, other);
+            let lv = len(v);
+            if lv < 1e-6 {
+                continue;
+            }
+            let u = div(v, lv);
+            let seg_d = |x: P2, a: P2, b: P2| {
+                let w = sub(b, a);
+                let k2 = (dot(sub(x, a), w) / dot(w, w).max(1e-12)).clamp(0.0, 1.0);
+                len(sub(x, add(a, mul(w, k2))))
+            };
+            if ends.iter().enumerate().any(|(j, o)| j != ki && seg_d(e, o.0, o.1) < 0.3) {
+                continue;       // (it meets one already)
+            }
+            let mut best = reach;
+            for (j, o) in ends.iter().enumerate() {
+                if j == ki {
+                    continue;
+                }
+                let w = sub(o.1, o.0);
+                let den = u[0] * w[1] - u[1] * w[0];
+                if den.abs() < 0.3 * len(w) {
+                    continue;       // (near parallel: not a line to meet)
+                }
+                let r = sub(o.0, e);
+                let tau = (r[0] * w[1] - r[1] * w[0]) / den;
+                let sw = (r[0] * u[1] - r[1] * u[0]) / den;
+                if tau > 0.0 && tau < best && (-0.02..=1.02).contains(&sw) {
+                    best = tau;
+                }
+            }
+            if best < reach {
+                let x = add(e, mul(u, best));
+                if front {
+                    k.1 = x;
+                } else {
+                    k.0 = x;
                 }
             }
         }
