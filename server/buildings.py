@@ -2599,7 +2599,35 @@ def _hs_stair(m, spec, hs, ring, mat_idx):
                 _beam(m, w3, a3, HS_RAIL_W, rail)
 
 
-def _porch(m, spec, base, mat_idx, hs=None):
+AU_PORCH_PITCH = 8.0        # degrees: an Australian verandah's skillion (Colorbond on a timber frame), down from the wall
+AU_PORCH_SLAB = 0.12        # m: its sheet and rafters, the underside lined white
+AU_PORCH_HEAD_M = 2.1       # m: its front beam over the deck at least
+
+
+def _au_porch_roof(m, spec, c, d, out, w, D, z_front, z_wall, roof, white):
+    """An Australian verandah's roof (Xavier 2026-12-05: a flat box in the roof's plain colour, over the house's eaves,
+    invisible from under it): a Colorbond skillion from the wall (z_wall, under the house's soffit) down to the posts
+    (z_front), its ribs down the slope at the sheet's real repeat, lined white under, white fascia round its open sides."""
+    ru, rv = ROOF_UV_M_OF[ROOF_COLORBOND]
+    hw, Dp = w / 2 + 0.15, D + 0.2
+    th = AU_PORCH_SLAB
+    f = math.sqrt(1.0 + dnp.sq((z_wall - z_front) / Dp))
+
+    def P(t, s_):
+        q = c + d * t + out * s_
+        return float(q[0]), float(q[1])
+    W0, W1, F1, F0 = P(-hw, 0.0), P(hw, 0.0), P(hw, Dp), P(-hw, Dp)
+    zt = lambda p, z: (p[0], p[1], float(z))       # noqa: E731
+    up = np.array([*(out * (z_wall - z_front) / Dp), 1.0])
+    _oquad(m, [zt(W0, z_wall + th), zt(W1, z_wall + th), zt(F1, z_front + th), zt(F0, z_front + th)], up,
+           [(-hw / ru, Dp * f / rv), (hw / ru, Dp * f / rv), (hw / ru, 0.0), (-hw / ru, 0.0)], roof)
+    _oquad(m, [zt(W0, z_wall), zt(W1, z_wall), zt(F1, z_front), zt(F0, z_front)], -up, _FLAT_UV, white)
+    for a, b, za, zb, n in ((F0, F1, z_front, z_front, out), (W0, F0, z_wall, z_front, -d), (W1, F1, z_wall, z_front, d)):
+        _oquad(m, [zt(a, za - 0.04), zt(b, zb - 0.04), zt(b, zb + th + 0.02), zt(a, za + th + 0.02)],
+               np.array([n[0], n[1], 0.0]), _FLAT_UV, white)
+
+
+def _porch(m, spec, base, mat_idx, hs=None, z_eave=None):
     """A front porch on the front door's wall (spec.door: (edge, distance along it) of spec.ring): a deck, three
     posts and a shallow roof, the house's trim white and its roof's colour."""
     edge, sd = spec.door
@@ -2616,11 +2644,27 @@ def _porch(m, spec, base, mat_idx, hs=None):
     white = mat_idx["bne_bld_fac_white"]
     D = PORCH_DEPTH_M
     _box(m, c + out * (D / 2), d, w / 2, D / 2, base - 0.3, base + PORCH_DECK_M, white)              # deck
-    top = base + PORCH_DECK_M + PORCH_H_M
+    floor = base + PORCH_DECK_M
+    if spec.qld and z_eave is not None and spec.roof != "flat":
+        # Australia: the verandah's skillion tucked under the house's eaves (its soffit), pitched down to the posts
+        ex, _rk = _eaves(spec)
+        z_soffit = float(z_eave) - ex * dmath.tan(math.radians(roof_pitch(spec))) - FASCIA_H + 0.02
+        Dp = D + 0.2
+        z_wall = z_soffit - 0.05
+        top = max(z_wall - Dp * dmath.tan(math.radians(AU_PORCH_PITCH)), floor + AU_PORCH_HEAD_M)
+        z_wall = max(z_wall, top)
+    else:
+        top = floor + PORCH_H_M
+        z_wall = None
     for t in (-w / 2 + 0.15, 0.0, w / 2 - 0.15):                                                   # posts
-        _box(m, c + d * t + out * (D - 0.15), d, 0.08, 0.08, base + PORCH_DECK_M, top, white)
-    roof = mat_idx[spec.roof_mat] if spec.roof_mat else white
-    _box(m, c + out * (D / 2 + 0.1), d, w / 2 + 0.15, D / 2 + 0.1, top, top + 0.18, roof)          # roof
+        _box(m, c + d * t + out * (D - 0.15), d, 0.08, 0.08, floor, top + 0.02, white)
+    if z_wall is not None:
+        tk = _qld_trim(spec)       # (a Colorbond roof's own colour; under tiles a Colorbond sheet in a hashed colour)
+        k = tk if tk is not None else (1, 2, 3, 12)[int(_hash01(spec.seed, "qporchc") * 4)]
+        _au_porch_roof(m, spec, c, d, out, w, D, top, z_wall, mat_idx[f"{ROOF_COLORBOND}|q{k}"], white)
+    else:
+        roof = mat_idx[spec.roof_mat] if spec.roof_mat else white
+        _box(m, c + out * (D / 2 + 0.1), d, w / 2 + 0.15, D / 2 + 0.1, top, top + 0.18, roof)      # roof
     if hs is not None:      # a raised house's verandah deck on stumps / its screen / its base
         _hs_porch_under(m, hs, c, d, out, w, D, base - 0.3, mat_idx)
 
@@ -4395,7 +4439,7 @@ def build(specs_and_ground, lite=False):
         if spec.stoop and not lite:
             _stoop(m, spec, ring, gmin, gmax, mat_idx)
         if spec.porch and spec.door and not lite:
-            _porch(m, spec, gmax if hs is None else hs.floor, mat_idx, hs)
+            _porch(m, spec, gmax if hs is None else hs.floor, mat_idx, hs, z_eave)
         if spec.sign is not None and spec.roof == "flat" and not lite:
             if spec.windows is False:           # a big box: over its storefront band (_plain_wall_with_windows)
                 z_top = min(gmax + GROUND_FLOOR_SHOP_M + 1.15, z_eave)
@@ -7588,7 +7632,7 @@ AU_SIDE_MAX_M = 24.0        # no side fence runs further back than this from the
 # driveway's side). A side faces its neighbour's (a lot of the same street within AU_SHARE_SIDE_M) on the line half way
 # between the two houses, a rear its back neighbour's half way across (within AU_SHARE_REAR_M); a lone side stands
 # AU_SIDE_GAP_M from the walls, a lone rear AU_REAR_M behind. The two lots' lines on one boundary are one fence (the
-# first lot's kind and colour: collinear overlapping lines are cut to what the earlier ones leave). Each line is cut where
+# first lot's kind and colour: a later lot's lines are cut to what the earlier ones leave). Each line is cut where
 # it would stand in a building or by a road (earthfast au_lot_fences, on 0.5 m steps), and each piece left is tiled with whole 5.4 m
 # panels end to end (the last ones overlapping a little, staggered 2 cm so they do not flicker), each standing on the
 # ground under it (z_at: the drawn ground, its lowest of the panel's ends and middle), so no gaps and no odd steps.
@@ -7599,6 +7643,12 @@ AU_WING_SHARE = 0.7         # of the sides (not the driveway's) with a return fe
 AU_WING_BACK_M = 1.5        # ... this far behind the front building line (at most a third of the house's depth)
 AU_FENCE_STEP_M = 0.5       # m between the cut tests along a line
 AU_FENCE_MIN_M = 1.2        # a piece shorter than this is left out
+# (Xavier in game 2026-12-05: two fences side by side a metre apart, fences crossing where lots met, runs through a
+# neighbour's yard.) A later lot's line along an earlier one within AU_FENCE_DUP_M is that fence; a later lot's line stops
+# where it enters an earlier lot's yard (street edge to rear line, between its sides, AU_YARD_MARGIN_M in): a T, not a cross.
+AU_FENCE_DUP_M = 2.0
+AU_FENCE_DUP_COS = 0.9          # (25 degrees: two lots' frames differ that much)
+AU_YARD_MARGIN_M = 0.4
 
 
 def _au_lot_fences(lots, others, cents, roads, z_at=None):
@@ -7620,7 +7670,8 @@ def _au_lot_fences(lots, others, cents, roads, z_at=None):
         f64(cents).reshape(-1, 2), f64(roads[0]).reshape(-1, 2), f64(roads[1]).reshape(-1, 2),
         f64(np.asarray(roads[2], np.float64).reshape(-1) + FENCE_CLEAR_M),
         [AU_SHARE_SIDE_M, AU_SHARE_REAR_M, AU_LOT_PARALLEL, AU_SIDE_GAP_M, AU_REAR_M, AU_SIDE_MAX_M, AU_WING_BACK_M,
-         AU_FENCE_STEP_M, AU_FENCE_MIN_M, seg, AU_SHARE_REAR_M + 2 * AU_SIDE_MAX_M])
+         AU_FENCE_STEP_M, AU_FENCE_MIN_M, seg, AU_SHARE_REAR_M + 2 * AU_SIDE_MAX_M, AU_FENCE_DUP_M, AU_FENCE_DUP_COS,
+         AU_YARD_MARGIN_M])
     if not len(C):
         return []
     if z_at is not None:        # each panel on the drawn ground: the lowest of its two ends and its middle
