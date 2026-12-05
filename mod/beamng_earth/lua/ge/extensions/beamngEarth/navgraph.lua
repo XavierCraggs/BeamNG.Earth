@@ -474,8 +474,9 @@ end
 
 -- A head for instance inst at a's prop transform: the one already standing there is kept (it is linked by
 -- the instance's name, which stays the same: setupSignals finds it again), so a new graph costs only the new ones.
-local function makeHead(inst, a)
+local function makeHead(inst, a, suffix)
   if not a[8] or not inst.createSignalObject then return end
+  local key = inst.name .. (suffix or '')        -- (a second head of one signal: Australia's secondary, '_2')
   local shape = M.SIGNAL_SHAPE
   if a[12] == 1 then
     local left = require('beamngEarth/signalshape').ensureLeft()
@@ -484,8 +485,8 @@ local function makeHead(inst, a)
   elseif type(a[12]) == 'string' and M.SIGNAL_SHAPES[a[12]] then
     shape = M.SIGNAL_SHAPES[a[12]]      -- Australia's head shapes
   end
-  seenHeads[inst.name] = true
-  local h = heads[inst.name]
+  seenHeads[key] = true
+  local h = heads[key]
   if h and h.shape == shape and math.abs(h.x - a[8]) < 0.05 and math.abs(h.y - a[9]) < 0.05
     and scenetree.findObjectById(h.id) then return end
   if h then
@@ -498,7 +499,7 @@ local function makeHead(inst, a)
   m:setFromEuler(vec3(0, 0, -math.rad(a[11] or 0)))     -- as trees.lua turns the static boom (negated: clockwise)
   m:setPosition(vec3(a[8], a[9], a[10]))
   o:setTransform(m)
-  heads[inst.name] = { id = o:getID(), x = a[8], y = a[9], shape = shape }
+  heads[key] = { id = o:getID(), x = a[8], y = a[9], shape = shape }
 end
 
 local function signalData(nodes)
@@ -533,6 +534,13 @@ local function signalData(nodes)
             inst[#inst + 1] = s
             local okH, errH = pcall(makeHead, s, a)
             if not okH then log('W', 'beamngEarth', 'navgraph: signal head: ' .. tostring(errH)) end
+            if a[13] and type(a[12]) == 'string' then
+              -- Australia's secondary lantern across the junction (server aujunctions.secondary): a second
+              -- object of the same signal, a pole head at app[13..16]
+              local okS, errS = pcall(makeHead, s, { a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[13], a[14], a[15],
+                a[16], 'au_signal' }, '_2')
+              if not okS then log('W', 'beamngEarth', 'navgraph: secondary head: ' .. tostring(errS)) end
+            end
           end
         else
           if not stop then

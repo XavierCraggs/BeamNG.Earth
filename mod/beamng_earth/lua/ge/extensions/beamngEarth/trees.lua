@@ -572,6 +572,11 @@ M.GROUP_MAX_M.au_signal_mast = 500
 M.ONE_SPELLING.au_giveway = true
 M.ONE_SPELLING.au_signal = true
 M.ONE_SPELLING.au_signal_mast = true
+-- ... and the pedestrian post at each end of a signalised crosswalk (server aujunctions.ped_rows): its lantern facing across
+-- the road, the push button on the footpath side
+M.CATALOG.au_ped = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_ped', 3.2 } }
+M.GROUP_MAX_M.au_ped = 300
+M.ONE_SPELLING.au_ped = true
 M.CATALOG.giveway_b1 = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_giveway_b1', 2.30 } }   -- (Sweden's yellow give-way)
 M.GROUP_MAX_M.giveway_b1 = 300
 -- Sweden's signs (server sesigns.py, tools/build_median_props.py's SE_SIGNS): their shapes, heights and how far out they show.
