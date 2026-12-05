@@ -77,14 +77,13 @@ class FenceTest(unittest.TestCase):
         for r in side:      # on the ground: the lowest of its ends and middle (z = 0.1 y)
             self.assertAlmostEqual(r[3], round(0.1 * (r[2] - buildings.FENCE_SEG_M / 2), 2), delta=0.02)
 
-    def test_lot_lines_cut_overlaps(self):
-        P = np.array
-        segs = [(P([0.0, 0.0]), P([10.0, 0.0]), 0, "rear"), (P([4.0, 0.2]), P([16.0, 0.2]), 1, "rear"),
-                (P([0.0, 3.0]), P([10.0, 3.0]), 1, "rear")]
-        out = buildings._au_cut_overlaps(segs)
-        self.assertEqual(len(out), 3)
-        self.assertAlmostEqual(float(out[1][0][0]), 10.0)
-        self.assertEqual(out[1][2], 1)
+    def test_a_shared_boundary_is_one_fence_not_two(self):
+        """The two lots' lines on one boundary overlap: the later lot's are cut to what the earlier one leaves."""
+        rows = [r for r in self._street() if str(r[0]).startswith("au_fence")]
+        for k, r in enumerate(rows):
+            for q in rows[k + 1:]:
+                if r[4] % 180.0 == q[4] % 180.0:
+                    self.assertGreater(math.hypot(r[1] - q[1], r[2] - q[2]), 1.0, (r, q))
 
     def test_offset_ring_and_simplify(self):
         ring = np.array([(0.0, 0), (20, 0), (20, 14), (9, 14), (9, 8), (0, 8)])

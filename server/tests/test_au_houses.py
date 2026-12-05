@@ -14,6 +14,20 @@ LAT, LON = -23.106, 150.735
 L_RING = np.array([(0.0, 0), (20, 0), (20, 14), (9, 14), (9, 8), (0, 8)])
 
 
+def _in_tris(pts, T):
+    """Which points (k, 2) lie in one of the triangles T (t, 3, 2) (xy)."""
+    pts = np.asarray(pts, np.float64)
+    a, b, c = T[:, 0][None], T[:, 1][None], T[:, 2][None]
+    p = pts[:, None, :]
+
+    def cr(u, v, w):
+        return (v[..., 0] - u[..., 0]) * (w[..., 1] - u[..., 1]) - (v[..., 1] - u[..., 1]) * (w[..., 0] - u[..., 0])
+    d1, d2, d3 = cr(a, b, p), cr(b, c, p), cr(c, a, p)
+    neg = (d1 < -1e-9) | (d2 < -1e-9) | (d3 < -1e-9)
+    pos = (d1 > 1e-9) | (d2 > 1e-9) | (d3 > 1e-9)
+    return (~(neg & pos)).any(1)
+
+
 def houses(roof, n=60, ring=L_RING):
     out = []
     for i in range(3000):
@@ -74,7 +88,7 @@ class AuSkeletonRoofTest(unittest.TestCase):
             n += 1
             P = pm.arrays()[0]
             tri = info.tri.reshape(-1, 3, 3)
-            inside = bld._in_tris(P[:, :2], tri[:, :, :2])
+            inside = _in_tris(P[:, :2], tri[:, :, :2])
             self.assertTrue(inside.all(), s.seed)
             self.assertLess(float(P[:, 2].max()), float(tri[:, :, 2].max()) + 0.2)
         self.assertGreater(n, 3)

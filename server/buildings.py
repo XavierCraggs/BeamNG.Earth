@@ -3703,81 +3703,33 @@ def _au_ring_eaves(m, spec, info, gnd, mat_idx):
     soffit = mat_idx[("bne_bld_fac_white", "bne_bld_fac_cream", "bne_bld_fac_grey")[int(_hash01(seed, "qsoff") * 3)]]
     r, E, dist, ze = info.ring, info.eave, info.dist, info.ze
     n = len(r)
-    zf = ze - FASCIA_H + 0.02
-    down, up = np.array([0.0, 0.0, -1.0]), np.array([0.0, 0.0, 1.0])
     G = offset_ring(E, np.where(dist > 0, GUTTER_M, 0.0))
     if G is None:
         G = E
-    z0, z1 = ze - GUTTER_M, ze
-    for i in range(n):
-        if dist[i] <= 0:
-            continue
-        j = (i + 1) % n
-        e = E[j] - E[i]
-        Le = float(dnp.hypot(*e))
-        if Le < 1e-6:
-            continue
-        nrm = np.array([e[1] / Le, -e[0] / Le, 0.0])
-        _oquad(m, [(*r[i], zf), (*r[j], zf), (*E[j], zf), (*E[i], zf)], down, _FLAT_UV, soffit)
-        _oquad(m, [(*E[i], zf), (*E[j], zf), (*E[j], ze + 0.02), (*E[i], ze + 0.02)], nrm, _FLAT_UV, fascia)
-        _oquad(m, [(*G[i], z0), (*G[j], z0), (*G[j], z1), (*G[i], z1)], nrm, _FLAT_UV, gutter)
-        _oquad(m, [(*E[i], z1), (*G[i], z1), (*G[j], z1), (*E[j], z1)], up, _FLAT_UV, gutter)
-        _oquad(m, [(*E[i], z0), (*G[i], z0), (*G[j], z0), (*E[j], z0)], down, _FLAT_UV, gutter)
-    gab = info.gab
-    c0 = r.mean(0)
-    for t in range(len(gab) // 3):            # barge boards: each gable's two sloping edges, a board under the roof's edge
-        T = gab[3 * t:3 * t + 3]
-        order = np.argsort(T[:, 2], kind="stable")
-        lo0, lo1, top = T[order[0]], T[order[1]], T[order[2]]
-        base = lo1[:2] - lo0[:2]
-        bl = max(float(dnp.hypot(*base)), 1e-9)
-        nv = np.array([base[1], -base[0]]) / bl
-        if float(((T[:, :2].mean(0) - c0) * nv).sum()) < 0:
-            nv = -nv
-        o = nv * 0.05
-        for lo in (lo0, lo1):
-            a, b = (lo[0] + o[0], lo[1] + o[1], lo[2] + 0.02), (top[0] + o[0], top[1] + o[1], top[2] + 0.02)
-            _oquad(m, [a, b, (b[0], b[1], b[2] - FASCIA_H), (a[0], a[1], a[2] - FASCIA_H)], np.array([*nv, 0.0]),
-                   _FLAT_UV, fascia)
     # downpipes: at the walls' convex corners under a gutter, one or two of them (hashed), 0.3 m along the eave edge
     e = np.roll(r, -1, 0) - r
     turn = np.roll(e, 1, 0)[:, 0] * e[:, 1] - np.roll(e, 1, 0)[:, 1] * e[:, 0]
     cands = [i for i in range(n) if turn[i] > 0 and dist[i] > 0 and float(dnp.hypot(*e[i])) >= 2.0]
-    if not cands:
-        return
-    first = int(_hash01(seed, "qpipe") * len(cands))
-    picks = [cands[first]]
-    if len(cands) > 2 and _hash01(seed, "qpipes") < 0.6:
-        picks.append(cands[(first + len(cands) // 2) % len(cands)])
-    for i in picks:
-        Le = float(dnp.hypot(*e[i]))
-        d = e[i] / Le
-        nv = np.array([d[1], -d[0]])
-        c = r[i] + d * 0.3
-        p = c + nv * 0.065
-        _prism(m, p, d, PIPE_W / 2, PIPE_W / 2, gnd(p[0], p[1]) - 0.05, zf, gutter)
-        ta, tb = 0.0, float(dist[i]) + 0.05
-        zs = zf - PIPE_W
-        A0, A1 = c - d * PIPE_W / 2, c + d * PIPE_W / 2
-        _oquad(m, [(*(A0 + nv * ta), zs), (*(A1 + nv * ta), zs), (*(A1 + nv * tb), zs), (*(A0 + nv * tb), zs)],
-               down, _FLAT_UV, gutter)
-        for A, sx in ((A0, -1.0), (A1, 1.0)):
-            _oquad(m, [(*(A + nv * ta), zs), (*(A + nv * tb), zs), (*(A + nv * tb), zf), (*(A + nv * ta), zf)],
-                   np.array([*(d * sx), 0.0]), _FLAT_UV, gutter)
-
-
-def _in_tris(pts, T):
-    """Which points (k, 2) lie in one of the triangles T (t, 3, 2) (xy)."""
-    pts = np.asarray(pts, np.float64)
-    a, b, c = T[:, 0][None], T[:, 1][None], T[:, 2][None]
-    p = pts[:, None, :]
-
-    def cr(u, v, w):
-        return (v[..., 0] - u[..., 0]) * (w[..., 1] - u[..., 1]) - (v[..., 1] - u[..., 1]) * (w[..., 0] - u[..., 0])
-    d1, d2, d3 = cr(a, b, p), cr(b, c, p), cr(c, a, p)
-    neg = (d1 < -1e-9) | (d2 < -1e-9) | (d3 < -1e-9)
-    pos = (d1 > 1e-9) | (d2 > 1e-9) | (d3 > 1e-9)
-    return (~(neg & pos)).any(1)
+    pipes = []
+    if cands:
+        first = int(_hash01(seed, "qpipe") * len(cands))
+        picks = [cands[first]]
+        if len(cands) > 2 and _hash01(seed, "qpipes") < 0.6:
+            picks.append(cands[(first + len(cands) // 2) % len(cands)])
+        for i in picks:
+            d = e[i] / float(dnp.hypot(*e[i]))
+            nv = np.array([d[1], -d[0]])
+            c = r[i] + d * 0.3
+            p = c + nv * 0.065
+            pipes.append((c[0], c[1], d[0], d[1], nv[0], nv[1], gnd(p[0], p[1]), float(dist[i]) + 0.05))
+    fast.require(700, "au_trim")
+    c0 = r.mean(0)
+    P, UV, mid = fast._ef.au_trim(np.ascontiguousarray(r[:, :2], np.float64), np.ascontiguousarray(E[:, :2], np.float64),
+                                  np.ascontiguousarray(G[:, :2], np.float64), np.ascontiguousarray(dist, np.float64),
+                                  float(ze), (float(c0[0]), float(c0[1])),
+                                  np.ascontiguousarray(np.asarray(info.gab, np.float64).reshape(-1, 3)),
+                                  np.asarray(pipes, np.float64).reshape(-1, 8), (FASCIA_H, GUTTER_M, PIPE_W))
+    m.quads(P, UV, mid, [soffit, fascia, gutter])
 
 
 def _au_face_solar(m, spec, info, mat_idx):
@@ -3786,77 +3738,13 @@ def _au_face_solar(m, spec, info, mat_idx):
     grad = info.grad
     if not len(grad):
         return 0
-    tri = info.tri.reshape(-1, 3, 3)
-    key = np.round(grad, 3)
-    best = None
-    for g in np.unique(key, axis=0):
-        gm = float(dnp.hypot(*g))
-        if gm < 1e-6:
-            continue
-        north = -float(g[1]) / gm           # (the slope faces down its gradient: north is +y)
-        if north < SOLAR_NORTH_MIN:
-            continue
-        sel = (key == g).all(1)
-        T = tri[sel]
-        e1, e2 = T[:, 1, :2] - T[:, 0, :2], T[:, 2, :2] - T[:, 0, :2]
-        area = float(np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]).sum()) / 2
-        if best is None or area * north > best[0]:
-            best = (area * north, g / gm, gm, T, area)
-    if best is None:
-        return 0
-    _, gd, gm, T, area = best
-    cs = 1.0 / math.sqrt(1.0 + gm * gm)                     # cos of the pitch
-    sn = gm * cs
-    ac = np.array([-gd[1], gd[0]])                          # along the contour
-    T2 = T[:, :, :2]
-    p0 = T[0, 0]
-    target = int(np.clip(round(area / cs / 4.4 * (0.75 + 0.25 * _hash01(spec.seed, "qsolarn"))), *SOLAR_N))
-    # the face in (along the contour s, up the slope y measured on the slope)
-    S = dnp.matmul(T2, ac)
-    Y = dnp.matmul(T2, gd) / cs
-    s_mid, y_lo, y_hi = float((S.min() + S.max()) / 2), float(Y.min()), float(Y.max())
-    pick = None
-    pw, pl = SOLAR_W + SOLAR_GAP, SOLAR_L + SOLAR_GAP
-    # (arrays nearest the target first; each tried at a few spots on the slope at once: the first that fits)
-    sizes = sorted(((R, C) for R in range(1, 6) for C in range(1, SOLAR_N[1] // R + 1) if R * C >= SOLAR_N[0]),
-                   key=lambda rc: (abs(rc[0] * rc[1] - target), -rc[1]))
-    spots = [(sc, fy) for fy in (0.35, 0.5, 0.25, 0.65) for sc in (0.0, -1.5, 1.5, -3.0, 3.0)]
-    for R, C in sizes:
-        hw_, hl_ = C * pw / 2 + SOLAR_SETBACK, R * pl / 2 + SOLAR_SETBACK
-        if 2 * hw_ > float(S.max() - S.min()) or 2 * hl_ > (y_hi - y_lo):
-            continue
-        cn = np.array([(s_mid + sc + sx * hw_, y_lo + (y_hi - y_lo) * fy + sy * hl_)
-                       for sc, fy in spots for sx in (-1, 0, 1) for sy in (-1, 1)])
-        xy = ac[None, :] * cn[:, :1] + gd[None, :] * (cn[:, 1:] * cs)
-        ok = _in_tris(xy, T2).reshape(len(spots), 6).all(1)
-        if ok.any():
-            sc, fy = spots[int(np.argmax(ok))]
-            pick = (R, C, s_mid + sc, y_lo + (y_hi - y_lo) * fy)
-            break
-    if pick is None or pick[0] * pick[1] < SOLAR_N[0]:
-        return 0
-    R, C, s0, yc = pick
-    nrm = np.array([-gd[0] * sn, -gd[1] * sn, cs])
-    zp = float(p0[2]) - gm * float(dnp.dot(p0[:2], gd))            # the plane: z = zp + gm * (xy . gd)
-
-    def P(s, y, off):
-        xy = ac * s + gd * (y * cs)
-        z = zp + gm * float(dnp.dot(xy, gd))
-        return (float(xy[0] + nrm[0] * off), float(xy[1] + nrm[1] * off), float(z + nrm[2] * off))
-    frame, cell = mat_idx["qsolar_frame"], mat_idx["qsolar_cell"]
-    ins = 0.04
-    for rr in range(R):
-        ya = yc - R * pl / 2 + rr * pl + SOLAR_GAP / 2
-        yb = ya + SOLAR_L
-        for j in range(C):
-            sa = s0 - C * pw / 2 + j * pw + SOLAR_GAP / 2
-            sb = sa + SOLAR_W
-            _oquad(m, [P(sa, ya, SOLAR_PROUD), P(sb, ya, SOLAR_PROUD), P(sb, yb, SOLAR_PROUD), P(sa, yb, SOLAR_PROUD)],
-                   nrm, _FLAT_UV, frame)
-            _oquad(m, [P(sa + ins, ya + ins, SOLAR_PROUD + 0.005), P(sb - ins, ya + ins, SOLAR_PROUD + 0.005),
-                       P(sb - ins, yb - ins, SOLAR_PROUD + 0.005), P(sa + ins, yb - ins, SOLAR_PROUD + 0.005)],
-                   nrm, _FLAT_UV, cell)
-    return R * C
+    fast.require(700, "au_solar")
+    P, UV, mid = fast._ef.au_solar(np.ascontiguousarray(np.asarray(info.tri, np.float64).reshape(-1, 3)),
+                                   np.ascontiguousarray(np.asarray(grad, np.float64).reshape(-1, 2)),
+                                   0.75 + 0.25 * _hash01(spec.seed, "qsolarn"), tuple(int(x) for x in SOLAR_N),
+                                   (SOLAR_W, SOLAR_L, SOLAR_GAP, SOLAR_PROUD, SOLAR_SETBACK, SOLAR_NORTH_MIN))
+    m.quads(P, UV, mid, [mat_idx["qsolar_frame"], mat_idx["qsolar_cell"]])
+    return len(mid) // 2
 
 
 def _au_ridge_whirly(m, spec, info, mat_idx):
@@ -7689,7 +7577,7 @@ AU_SIDE_MAX_M = 24.0        # no side fence runs further back than this from the
 # between the two houses, a rear its back neighbour's half way across (within AU_SHARE_REAR_M); a lone side stands
 # AU_SIDE_GAP_M from the walls, a lone rear AU_REAR_M behind. The two lots' lines on one boundary are one fence (the
 # first lot's kind and colour: collinear overlapping lines are cut to what the earlier ones leave). Each line is cut where
-# it would stand in a building or by a road (au_fence_keep on 0.5 m steps), and each piece left is tiled with whole 5.4 m
+# it would stand in a building or by a road (earthfast au_lot_fences, on 0.5 m steps), and each piece left is tiled with whole 5.4 m
 # panels end to end (the last ones overlapping a little, staggered 2 cm so they do not flicker), each standing on the
 # ground under it (z_at: the drawn ground, its lowest of the panel's ends and middle), so no gaps and no odd steps.
 AU_SHARE_SIDE_M = 14.0      # m between two houses' walls at most for a shared side fence
@@ -7701,194 +7589,43 @@ AU_FENCE_STEP_M = 0.5       # m between the cut tests along a line
 AU_FENCE_MIN_M = 1.2        # a piece shorter than this is left out
 
 
-def _au_lot_extent(lot, ring):
-    """(along min, along max, back min, back max) of ring in lot's frame."""
-    rel = np.asarray(ring, np.float64)[:, :2] - lot["a"]
-    al, bk = dnp.matmul(rel, lot["d"]), -dnp.matmul(rel, lot["out"])
-    return float(al.min()), float(al.max()), float(bk.min()), float(bk.max())
-
-
-def _au_lot_lines(lots, i):
-    """[(start (2,), end (2,), kind)] of lot i's boundary lines (kind: "side", "rear", "wing")."""
-    L = lots[i]
-    a, d, out = L["a"], L["d"], L["out"]
-    back = -out
-    lo, hi, bf, bb = L["ext"]
-    rel = L["ring"] - a
-    al, bk = dnp.matmul(rel, d), dnp.matmul(rel, back)
-    side_pos, side_front = {}, {}
-    for sg, edge in ((1.0, hi), (-1.0, lo)):
-        near = bk[np.abs(al - edge) < 1.5]
-        side_front[sg] = float(near.min()) if len(near) else bf
-        best = None
-        for j in L["near"]:
-            M = lots[j]
-            if abs(float(dnp.dot(M["d"], d))) < AU_LOT_PARALLEL or float(dnp.dot(M["out"], out)) < AU_LOT_PARALLEL:
-                continue
-            lo2, hi2, bf2, bb2 = _au_lot_extent(L, M["ring"])
-            if min(bb, bb2) - max(bf, bf2) < 2.0:
-                continue
-            gap = (lo2 - hi) if sg > 0 else (lo - hi2)
-            if -0.5 <= gap < AU_SHARE_SIDE_M and (best is None or gap < best[0]):
-                best = (gap, bf2)
-        if best is not None:
-            side_pos[sg] = edge + sg * max(best[0], 0.0) / 2
-            side_front[sg] = max(side_front[sg], best[1])
-        else:
-            side_pos[sg] = edge + sg * AU_SIDE_GAP_M
-    rear = None         # (gap to the back neighbour, the rear line's back coordinate)
-    for j in L["near"]:
-        M = lots[j]
-        if abs(float(dnp.dot(M["d"], d))) < AU_LOT_PARALLEL:
-            continue
-        lo2, hi2, bf2, bb2 = _au_lot_extent(L, M["ring"])
-        if min(hi, hi2) - max(lo, lo2) < 2.0 or bf2 <= bb - 0.5:
-            continue
-        gap = bf2 - bb
-        if gap >= AU_SHARE_REAR_M or (rear is not None and gap >= rear[0]):
-            continue
-        line = (bb + bf2) / 2
-        if float(dnp.dot(M["out"], out)) < -AU_LOT_PARALLEL and L.get("road") is not None and M.get("road") is not None:
-            # back to back, each facing its own street: half way between the two streets' edges (one straight line along
-            # the block for all its lots, as the lots are drawn), if that falls between the two houses
-            mid = (-L["road"] + float(dnp.dot(M["a"] - a, back)) + M["road"]) / 2
-            if bb + 1.0 < mid < bf2 - 1.0:
-                line = mid
-        rear = (gap, line)
-    depth = rear[1] if rear is not None else min(bb + AU_REAR_M, max(bf, 0.0) + AU_SIDE_MAX_M)
-    s0, s1 = side_pos[-1.0], side_pos[1.0]
-    P = lambda s, t: a + d * s + back * t      # noqa: E731
-    lines = []
-    for sg, s in ((-1.0, s0), (1.0, s1)):
-        f0 = side_front[sg]
-        if depth - f0 >= 2.0:
-            lines.append((P(s, f0), P(s, depth), "side"))
-    lines.append((P(s0, depth), P(s1, depth), "rear"))
-    drive = L.get("drive")
-    wing_b = min(AU_WING_BACK_M, max(bb - bf, 0.0) / 3)
-    for sg, s, edge in ((-1.0, s0, lo), (1.0, s1, hi)):
-        if drive == sg or _hash01(L["spec"].seed, "au wing", sg) >= AU_WING_SHARE:
-            continue
-        t = side_front[sg] + wing_b
-        lines.append((P(s, t), P(edge - sg * 3.0, t), "wing"))     # (cut at the wall: its first piece only)
-    return lines
-
-
-def _au_cut_overlaps(segs, tol=0.6, cos_tol=0.99):
-    """segs [(p, q, owner, ...)]: each segment cut to the parts the earlier ones do not cover (collinear within tol m).
-    Returns [(p, q, owner, ...)]."""
-    out, grid, cell = [], {}, 8.0
-
-    def cells(p, q, pad):
-        x0, x1 = sorted((float(p[0]), float(q[0])))
-        y0, y1 = sorted((float(p[1]), float(q[1])))
-        return [(i, j) for i in range(int(math.floor((x0 - pad) / cell)), int(math.floor((x1 + pad) / cell)) + 1)
-                for j in range(int(math.floor((y0 - pad) / cell)), int(math.floor((y1 + pad) / cell)) + 1)]
-    for seg in segs:
-        p, q = seg[0], seg[1]
-        v = q - p
-        Ls = float(dnp.hypot(*v))
-        if Ls < 1e-6:
-            continue
-        u = v / Ls
-        keep = [(0.0, Ls)]
-        cand = sorted({k for c in cells(p, q, tol) for k in grid.get(c, ())})
-        for o in (out[k] for k in cand):
-            w = o[1] - o[0]
-            Lo = float(dnp.hypot(*w))
-            if Lo < 1e-6 or abs(float(dnp.dot(w / Lo, u))) < cos_tol:
-                continue
-            n = np.array([-u[1], u[0]])
-            if abs(float(dnp.dot(o[0] - p, n))) > tol or abs(float(dnp.dot(o[1] - p, n))) > tol:
-                continue
-            ta, tb = sorted((float(dnp.dot(o[0] - p, u)), float(dnp.dot(o[1] - p, u))))
-            nk = []
-            for k0, k1 in keep:
-                if tb <= k0 or ta >= k1:
-                    nk.append((k0, k1))
-                    continue
-                if ta > k0:
-                    nk.append((k0, ta))
-                if tb < k1:
-                    nk.append((tb, k1))
-            keep = nk
-        for k0, k1 in keep:
-            if k1 - k0 >= AU_FENCE_MIN_M:
-                out.append((p + u * k0, p + u * k1, *seg[2:]))
-                for c in cells(out[-1][0], out[-1][1], 0.0):
-                    grid.setdefault(c, []).append(len(out) - 1)
-    return out
-
-
 def _au_lot_fences(lots, others, cents, roads, z_at=None):
-    """Prop rows of Australia's lot fences (see above) for the lots doors() kept: [{spec, ring, a, d, out, gmin, drive}]."""
+    """Prop rows of Australia's lot fences (see above; earthfast au_lot_fences lays the lines, cuts them and places the
+    panels) for the lots doors() kept: [{spec, ring, a, d, out, gmin, group, drive, road}]."""
     if not lots:
         return []
-    cen = np.array([L["ring"].mean(0) for L in lots])
-    for i, L in enumerate(lots):
-        L["ext"] = _au_lot_extent(L, L["ring"])
-        dd = dnp.hypot(cen[:, 0] - cen[i, 0], cen[:, 1] - cen[i, 1])
-        L["near"] = [int(j) for j in np.flatnonzero(dd < AU_SHARE_REAR_M + 2 * AU_SIDE_MAX_M) if j != i]
-    segs = []
-    for i, L in enumerate(lots):
-        for p, q, kind in _au_lot_lines(lots, i):
-            segs.append((p, q, i, kind))
-    segs = _au_cut_overlaps(segs)
-    rings = [np.ascontiguousarray(r, np.float64)[:, :2] for _, r in others]
-    C = np.asarray(cents, np.float64).reshape(-1, 2)
-    fast.require(699, "au_fence_keep")
-    RA = np.ascontiguousarray(np.asarray(roads[0], np.float64).reshape(-1, 2))
-    RB = np.ascontiguousarray(np.asarray(roads[1], np.float64).reshape(-1, 2))
-    RH = np.ascontiguousarray(np.asarray(roads[2], np.float64).reshape(-1) + FENCE_CLEAR_M)
-    pieces = []         # (p (2,), u (2,), length, owner)
-    for p, q, i, kind in segs:
-        v = q - p
-        Ls = float(dnp.hypot(*v))
-        u = v / Ls
-        n = max(2, int(math.ceil(Ls / AU_FENCE_STEP_M)) + 1)
-        t = np.linspace(0.0, Ls, n)
-        P = p[None, :] + u[None, :] * t[:, None]
-        mid = (p + q) / 2
-        near = np.flatnonzero(dnp.hypot(*(C - mid).T) < Ls / 2 + 40.0) if len(C) else np.zeros(0, int)
-        keep = np.asarray(fast._ef.au_fence_keep(np.ascontiguousarray(P), np.ascontiguousarray(np.repeat(u[None], n, 0)),
-                                                 np.full(n, 0.05), [rings[k] for k in near],
-                                                 np.ascontiguousarray(C[near]), RA, RB, RH), bool)
-        runs, start = [], None
-        for k in range(n):
-            if keep[k] and start is None:
-                start = k
-            if (not keep[k] or k == n - 1) and start is not None:
-                end = k if keep[k] else k - 1
-                runs.append((float(t[start]), float(t[end]), start == 0, end == n - 1))
-                start = None
-        if kind == "wing":      # a return fence: from the side fence to the first wall
-            runs = runs[:1] if runs and runs[0][2] else []
-        for t0, t1, free0, free1 in runs:
-            if t1 - t0 >= AU_FENCE_MIN_M:
-                pieces.append((p + u * t0, u, t1 - t0, i, free0, free1))
-    rows = []
-    for p, u, Lr, i, free0, free1 in pieces:
+    fast.require(700, "au_lot_fences")
+    f64 = lambda v: np.ascontiguousarray(np.asarray(v, np.float64))      # noqa: E731
+    rings = [f64(L["ring"])[:, :2].copy() for L in lots]
+    seg = FENCE_SEG_M
+    C, U, own = fast._ef.au_lot_fences(
+        f64([L["a"] for L in lots]).reshape(-1, 2), f64([L["d"] for L in lots]).reshape(-1, 2),
+        f64([L["out"] for L in lots]).reshape(-1, 2),
+        f64([np.nan if L.get("road") is None else L["road"] for L in lots]),
+        f64([L.get("drive") or 0.0 for L in lots]),
+        f64([[float(_hash01(L["spec"].seed, "au wing", sg) < AU_WING_SHARE) for sg in (-1.0, 1.0)] for L in lots]),
+        f64([r.mean(0) for r in rings]), rings, [np.ascontiguousarray(r, np.float64)[:, :2].copy() for _, r in others],
+        f64(cents).reshape(-1, 2), f64(roads[0]).reshape(-1, 2), f64(roads[1]).reshape(-1, 2),
+        f64(np.asarray(roads[2], np.float64).reshape(-1) + FENCE_CLEAR_M),
+        [AU_SHARE_SIDE_M, AU_SHARE_REAR_M, AU_LOT_PARALLEL, AU_SIDE_GAP_M, AU_REAR_M, AU_SIDE_MAX_M, AU_WING_BACK_M,
+         AU_FENCE_STEP_M, AU_FENCE_MIN_M, seg, AU_SHARE_REAR_M + 2 * AU_SIDE_MAX_M])
+    if not len(C):
+        return []
+    if z_at is not None:        # each panel on the drawn ground: the lowest of its two ends and its middle
+        E = (C[:, None, :] + U[:, None, :] * np.array([-seg / 2, 0.0, seg / 2])[None, :, None]).reshape(-1, 2)
+        Z = np.asarray(z_at(E[:, 0], E[:, 1]), np.float64).reshape(-1, 3).min(1)
+    else:
+        Z = np.array([float(lots[i]["gmin"]) for i in own[:, 0]])
+    rows, yaws = [], {}
+    for k in range(len(C)):
+        i, j = int(own[k, 0]), int(own[k, 1])
         L = lots[i]
-        group = L["group"]
-        seg = FENCE_SEG_M
-        k = max(1, int(math.ceil(Lr / seg - 1e-6)))
-        if k == 1:      # a short piece: its panel overhangs the end that met a building, not a free end (a corner)
-            c = Lr / 2 if free0 == free1 else (seg / 2 if free0 else Lr - seg / 2)
-            cs = [c]
-        else:
-            step = (Lr - seg) / (k - 1)
-            cs = [seg / 2 + step * j for j in range(k)]
-        nrm = np.array([-u[1], u[0]])
-        yaw = round(math.degrees(dmath.atan2(u[1], u[0])) % 360.0, 1)
-        C3 = [p + u * c + nrm * (0.02 if j % 2 else 0.0) for j, c in enumerate(cs)]
-        if z_at is not None:
-            E = np.array([c + u * s for c in C3 for s in (-seg / 2, 0.0, seg / 2)])
-            Z = np.asarray(z_at(E[:, 0], E[:, 1]), np.float64).reshape(-1, 3).min(1)
-        else:
-            Z = np.full(len(C3), float(L["gmin"]))
-        for j, c in enumerate(C3):
-            rows.append([group, round(float(c[0]), 2), round(float(c[1]), 2), round(float(Z[j]), 2), yaw, 1.0,
-                         AU_FENCE_H, round(_hash01(L["spec"].seed, "au fr", i, j, round(float(c[0]), 1)), 3)])
+        u = (float(U[k, 0]), float(U[k, 1]))
+        if u not in yaws:
+            yaws[u] = round(math.degrees(dmath.atan2(u[1], u[0])) % 360.0, 1)
+        x, y = float(C[k, 0]), float(C[k, 1])
+        rows.append([L["group"], round(x, 2), round(y, 2), round(float(Z[k]), 2), yaws[u], 1.0, AU_FENCE_H,
+                     round(_hash01(L["spec"].seed, "au fr", i, j, round(x, 1)), 3)])
     return rows
 
 
