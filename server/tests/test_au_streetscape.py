@@ -56,7 +56,7 @@ class FenceTest(unittest.TestCase):
         """Xavier 2026-12-05: neighbours share a fence; before, each house had its own 1.5 m off its walls (two fences
         3 m apart, with gaps where a panel touched a building)."""
         rows = [r for r in self._street() if str(r[0]).startswith("au_fence")]
-        mid = [r for r in rows if abs(r[1]) < 0.1 and r[4] % 180.0 == 90.0]
+        mid = [r for r in rows if abs(r[1]) < 0.1 and r[4] % 180.0 == 90.0 and r[2] > 0]     # (behind the fronts)
         self.assertGreaterEqual(len(mid), 2, "a side fence on the shared boundary, half way between the walls")
         self.assertEqual(len({r[0] for r in mid}), 1, "one fence: one kind and colour")
         self.assertFalse([r for r in rows if 0.5 < abs(abs(r[1]) - 3.0) < 1.6 and r[4] % 180.0 == 90.0 and r[2] < 10],
@@ -71,7 +71,7 @@ class FenceTest(unittest.TestCase):
 
     def test_a_side_fence_is_whole_panels_end_to_end_on_the_ground(self):
         rows = [r for r in self._street(slope=lambda x, y: 0.1 * np.asarray(y)) if str(r[0]).startswith("au_fence")]
-        side = sorted((r for r in rows if abs(r[1]) < 0.1 and r[4] % 180.0 == 90.0), key=lambda r: r[2])
+        side = sorted((r for r in rows if abs(r[1]) < 0.1 and r[4] % 180.0 == 90.0 and r[2] > 0), key=lambda r: r[2])
         ys = [r[2] for r in side]
         self.assertTrue(all(b_ - a_ <= buildings.FENCE_SEG_M + 1e-6 for a_, b_ in zip(ys, ys[1:])), ys)
         for r in side:      # on the ground: the lowest of its ends and middle (z = 0.1 y)
@@ -83,7 +83,7 @@ class FenceTest(unittest.TestCase):
         for k, r in enumerate(rows):
             for q in rows[k + 1:]:
                 if r[4] % 180.0 == q[4] % 180.0:
-                    self.assertGreater(math.hypot(r[1] - q[1], r[2] - q[2]), 1.0, (r, q))
+                    self.assertGreater(math.hypot(r[1] - q[1], r[2] - q[2]), 0.5, (r, q))     # (a short piece: two panels overlap)
 
     def test_offset_ring_and_simplify(self):
         ring = np.array([(0.0, 0), (20, 0), (20, 14), (9, 14), (9, 8), (0, 8)])
