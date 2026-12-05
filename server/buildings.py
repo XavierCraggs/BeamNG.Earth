@@ -3499,6 +3499,17 @@ def eave_ring(ring, d):
     return out
 
 
+def _skel_uv(spec, tri, grad):
+    """skeleton_roof_uv at the roof material's own repeat (ROOF_UV_M_OF: Queensland's Colorbond and tiles at their real
+    size, along the contour x up the slope; Xavier 2026-12-05: their ribs came out 6x too big on skeleton roofs)."""
+    own = ROOF_UV_M_OF.get(spec.roof_mat.split("|")[0])
+    g = np.ascontiguousarray(grad, np.float64)
+    if own is None:
+        return fast._ef.skeleton_roof_uv(tri, g, float(ROOF_UV_M))
+    uv = np.asarray(fast._ef.skeleton_roof_uv(tri, g, 1.0), np.float64)
+    return np.ascontiguousarray(np.column_stack([uv[:, 0] / own[0], uv[:, 1] / own[1]]))
+
+
 def _skel_roof(m, spec, ring, z_eave, rm, fac):
     """A skeleton roof (Spec.skel) over ring and Spec.holes; False when the skeleton failed (the caller's other roof). A
     gabled one's hip ends are gables (the skeleton's gable: each end's top moved onto its wall, the wall in the
@@ -3528,7 +3539,7 @@ def _skel_roof(m, spec, ring, z_eave, rm, fac):
         m.tris(np.asarray(gab, np.float64)[:3 * ng, :3], np.tile(np.array([(0, 0.995), (0.02, 0.995), (0.01, 0.999)],
                                                                            np.float64), (ng, 1)), fac)
     tri = np.ascontiguousarray(np.asarray(tri, np.float64)[:3 * len(grad), :3])
-    m.tris(tri, fast._ef.skeleton_roof_uv(tri, np.ascontiguousarray(grad, np.float64), float(ROOF_UV_M)), rm)
+    m.tris(tri, _skel_uv(spec, tri, grad), rm)
     return True
 
 
@@ -3682,7 +3693,7 @@ def _au_skel_roof(m, spec, ring, z_eave, rm, mat_idx):
             uv = [(0.0, 0.995), (0.02, 0.995), (0.01, 0.999)]
         _otri(m, [tuple(float(x) for x in p) for p in T], np.array([*nrm, 0.0]), uv, gmat)
     tri = np.ascontiguousarray(np.asarray(tri, np.float64)[:3 * len(grad), :3])
-    m.tris(tri, fast._ef.skeleton_roof_uv(tri, np.ascontiguousarray(grad, np.float64), float(ROOF_UV_M)), rm)
+    m.tris(tri, _skel_uv(spec, tri, grad), rm)
     info = _AuRoof()
     info.ring, info.eave, info.dist, info.ze, info.tri, info.grad, info.gab, info.k = \
         r, eave, dist, float(ze), tri, np.asarray(grad, np.float64), gab, float(k)
@@ -3840,6 +3851,7 @@ def _hf_roof(m, spec, ring, z_eave, rm, fac, gmat=None):
         k = rh / (2.0 * max(hw, 0.5)) if rh else dmath.tan(math.radians(SKILLION_PITCH))
     else:
         k = dmath.tan(math.radians(roof_pitch(spec)))
+    ru, rv = ROOF_UV_M_OF.get(spec.roof_mat.split("|")[0], (ROOF_UV_M, ROOF_UV_M))     # (the material's own repeat)
     tri, grad, walls = fast._ef.heightfield_roof(r, HF_FORMS[spec.roof], float(c[0]), float(c[1]), float(u[0]),
                                                  float(u[1]), float(k), float(z_eave), HALF_HIP, float(hi))
     for j in range(len(grad)):
@@ -3851,7 +3863,7 @@ def _hf_roof(m, spec, ring, z_eave, rm, fac, gmat=None):
             d = (gx / gm, gy / gm)                  # (up the slope)
             a, f = (-d[1], d[0]), math.sqrt(1.0 + gm * gm)
         pts = [tuple(float(x) for x in tri[3 * j + i]) for i in range(3)]
-        uvs = [((p[0] * a[0] + p[1] * a[1]) / ROOF_UV_M, (p[0] * d[0] + p[1] * d[1]) * f / ROOF_UV_M) for p in pts]
+        uvs = [((p[0] * a[0] + p[1] * a[1]) / ru, (p[0] * d[0] + p[1] * d[1]) * f / rv) for p in pts]
         m.tri(pts[0], pts[1], pts[2], uvs[0], uvs[1], uvs[2], rm)
     tall = _slope_floors(m, spec, walls, z_eave, fac)
     gk = getattr(spec, "gable", None) if gmat is not None else None     # (an Australian house: its gable look, gmat)
