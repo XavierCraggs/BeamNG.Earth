@@ -466,10 +466,16 @@ class HighSetTest(unittest.TestCase):
                                  "no stock door prop (its own steps and rails) at a raised door: the leaf is in the mesh")
                 m = bld.Mesh()
                 bld._hs_stair(m, spec, hs, bld.drawn_ring(spec), bld._Looks(spec.seed))
-                P = m.arrays()[0]
-                self.assertAlmostEqual(float(P[:, 2].max()), top, places=6, msg="down from the door's level")
+                P, _uv, T, _M, C = m.arrays()
+                lk = bld._Looks(spec.seed)
+                rail = {lk[bld.HS_RAIL][1], lk[bld.HS_RAIL_TIMBER][1]}
+                steps = [t for t in range(len(T)) if tuple(int(v) for v in C[T[t][0]]) not in rail]
+                self.assertAlmostEqual(float(P[T[steps]][:, :, 2].max()), top, places=6, msg="down from the door's level")
+                self.assertGreater(len(steps), 0)
                 self.assertLess(float(P[:, 2].min()), 0.0, "to the ground in front of the low side")
-                self.assertLess(m.n, 8 * bld.HS_MAX_STEPS + 4 + 60, "a modest number of vertices")
+                if top - float(P[:, 2].min()) > bld.HS_RAIL_MIN_M + bld.HS_BURY_M:     # (handrails: over the steps)
+                    self.assertAlmostEqual(float(P[:, 2].max()), top + bld.HS_RAIL_H, delta=bld.HS_RAIL_W)
+                self.assertLess(m.n, 8 * bld.HS_MAX_STEPS + 4 + 60 + 200, "a modest number of vertices (+ the rails)")
                 if porch:           # (the deck's own stumps / screen under it)
                     pm = bld.Mesh()
                     bld._porch(pm, spec, hs.floor, bld._Looks(spec.seed), hs)
