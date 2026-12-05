@@ -191,7 +191,7 @@ def ped_rows(crosswalks, roads, box, ground=None, own=None):
         mid = 0.5 * (a[:2] + b[:2])
         if len(centres):
             j = centres[int(np.argmin(dnp.hypot(centres[:, 0] - mid[0], centres[:, 1] - mid[1])))]
-            if float(np.dot(j - mid, along)) < 0:
+            if float(dnp.dot(j - mid, along)) < 0:
                 along = -along          # (toward the junction)
         for end, out in ((a, -n), (b, n)):
             p = end[:2] + out * PED_BACK_M + along * PED_SIDE_M
@@ -226,7 +226,7 @@ def secondary(arm, heads, left_hand=True):
     for b, at in heads:
         if b is arm:
             continue
-        d = float(np.dot(np.asarray(b[2], np.float64)[:2], u))
+        d = float(dnp.dot(np.asarray(b[2], np.float64)[:2], u))
         if d < dot:
             best, dot = at, d
     return yaw, best
