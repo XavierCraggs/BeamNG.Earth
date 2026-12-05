@@ -7707,6 +7707,12 @@ def lane_tag_parts(feats, i):
     return [(0.0, 1.0, railtags.way_id(str(rec[i])) if rec is not None else None, lane_tags(feats, i))]
 
 
+def _edge_like(look):
+    """An edge line or edge decal's look (roads.extras' kind "edge", EDGE_DECAL's material): it runs on to the kerb
+    return past a stop line (aujunctions' cuts end only the centre and lane lines)."""
+    return look.get("kind") == "edge" or look.get("m") == EDGE_DECAL["m"]
+
+
 def mark_poly(pts):
     """A white painted shape's road chunk: pts (k, 2 or 3), a convex polygon (draped by roadmesh: its z doesn't count)."""
     return {"m": "line_white", "w": 0.0, "tl": EDGE_LINE["tl"], "p": CENTRE["p"], "layer": "mark",
@@ -15680,6 +15686,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                                                 # Germany's Wartelinie (markings.wait_lines)
     zebras = []                                 # ... and its crossings, which a road's lines stop at (secrossings.place)
     crosswalk_look = junctions.CROSSWALK
+    au_cuts = {}                                # (Australia's stop and Give Way lines: the centre and lane lines end there)
     trams = []                                  # ... and what no raised sidewalk or median runs over (rails.tram_lines)
     rail_cuts = []                              # ... nor over a railway crossing the road at grade (GitHub #579)
     if walks is not None:
@@ -15710,6 +15717,13 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         crosswalks, jlines, jramps, teeth, zebras = designs.junction_paint(
             de_ctl, roads, de_ctx, crosswalks, jlines, jramps, nodes, signals, left_hand)
     elif walks is not None and str(country or "").upper() != "SE":
+        if str(country or "").upper() == "AU":
+            # Australia: crosswalks only at signals (two broken lines), stop lines at signals and STOP signs, Give Way
+            # lines at Give Way signs (aujunctions.paint)
+            import aujunctions
+            crosswalks, au_quads, au_cuts = aujunctions.paint(roads, crosswalks, jlines, signals, country, priority,
+                                                              left_hand)
+            teeth = teeth + au_quads
         if drive is not None and drive.get("marks") is not None:
             # BNE_NODE_MARKINGS: the map's zebras, stop and give-way nodes painted (drivefeat.mapped_marks)
             import drivefeat as _df
@@ -15733,6 +15747,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     if props is not None and isl and str(country or "").upper() == "AU":     # Australia's roundabout gardens
         import furniture as _furniture
         props.extend(islands.au_garden_rows(isl, own_box, ground, _furniture._owns))
+    if props is not None and str(country or "").upper() == "AU" and crosswalks:     # (the signals' pedestrian posts)
+        import aujunctions
+        import furniture as _furniture
+        props.extend(aujunctions.ped_rows(crosswalks, roads, own_box, ground, _furniture._owns))
     if walks is not None:
         for f in isl:
             # the ring's outside curb between its entries (towns: roundabouts.outer_curbs)
@@ -15852,7 +15870,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             continue
         drv, nl = lane_layout(spec)
         lane_pts = offset_polyline(pts, driving_offset(spec)) if highway_shoulders(spec) else pts
-        for centre, t, kind_ in markings.arrows(tags, lane_pts, not spec.oneway, drv, nl, left_hand):
+        for centre, t, kind_ in markings.arrows(tags, lane_pts, not spec.oneway, drv, nl, left_hand,
+                                                       au=str(country or "").upper() == "AU"):
             corners, uv = markings.arrow_quad(centre, t, kind_)
             if (corners[:, 0].max() >= wexact[0] and corners[:, 0].min() < wexact[2]
                     and corners[:, 1].max() >= wexact[1] and corners[:, 1].min() < wexact[3]):
@@ -16071,8 +16090,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             if walks is not None and gutter:     # gutters end where their curb turns
                 gcuts = jcuts.get((fid, side), [])
                 pieces = [cp for p in clip_polyline(line, *box) for cp, _ in junctions.apply_cuts(p, gcuts)]
-            elif walks is not None and jlines.get(fid):             # markings stop at the crosswalks
-                pieces = [cp for p in clip_polyline(line, *box) for cp, _ in junctions.apply_cuts(p, jlines[fid])]
+            elif walks is not None and (jlines.get(fid) or au_cuts.get(fid) and not _edge_like(look)):
+                # markings stop at the crosswalks (and in Australia the centre and lane lines at the stop lines)
+                cuts_ = jlines.get(fid, []) + ([] if _edge_like(look) else au_cuts.get(fid, []))
+                pieces = [cp for p in clip_polyline(line, *box) for cp, _ in junctions.apply_cuts(p, cuts_)]
             else:
                 pieces = clip_polyline(line, *box)
             if (look.get("kind") == "edge" or look["m"] == EDGE_DECAL["m"]) and (fid, side) in corner_cuts:
