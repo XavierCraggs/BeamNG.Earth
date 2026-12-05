@@ -350,6 +350,7 @@ struct Lot {
     back: P2,
     ring: Vec<P2>,
     road: f64,
+    front: f64,
     drive: f64,
     wing: [bool; 2],
     ext: (f64, f64, f64, f64),
@@ -369,7 +370,10 @@ fn extent(l: &Lot, ring: &[P2]) -> (f64, f64, f64, f64) {
 /// buildings._au_lot_lines: lot i's side, rear and wing lines (start, end, wing?), and its yard in its frame
 /// (along min, along max, back min: the street's edge, back max: the rear line).
 type Yard = (f64, f64, f64, f64);
-fn lot_lines(lots: &[Lot], i: usize, near: &[usize], prm: &[f64]) -> (Vec<(P2, P2, bool)>, Yard) {
+const TALL: u8 = 0;
+const WING: u8 = 1;
+const LOW: u8 = 2;     // (the low front fence and the sides in front of the house: its shorter panels)
+fn lot_lines(lots: &[Lot], i: usize, near: &[usize], prm: &[f64]) -> (Vec<(P2, P2, u8)>, Yard) {
     let (share_side, share_rear, par, side_gap, rear_m, side_max, wing_back) =
         (prm[0], prm[1], prm[2], prm[3], prm[4], prm[5], prm[6]);
     let lt = &lots[i];
@@ -427,6 +431,9 @@ fn lot_lines(lots: &[Lot], i: usize, near: &[usize], prm: &[f64]) -> (Vec<(P2, P
         }
         rear = Some((gap, line));
     }
+    if !lt.front.is_nan() {     // a front fence: the sides run forward to it (the front yard closed)
+        side_front = [lt.front, lt.front];
+    }
     let depth = match rear {
         Some(r) => r.1,
         None => (bb + rear_m).min(bf.max(0.0) + side_max),
@@ -436,19 +443,34 @@ fn lot_lines(lots: &[Lot], i: usize, near: &[usize], prm: &[f64]) -> (Vec<(P2, P
     let mut lines = Vec::new();
     for (k, s) in [s0, s1].into_iter().enumerate() {
         if depth - side_front[k] >= 2.0 {
-            lines.push((p(s, side_front[k]), p(s, depth), false));
+            if side_front[k] < 0.0 && depth > 0.0 {     // (in front of the house: low, as the front fence)
+                lines.push((p(s, side_front[k]), p(s, 0.0), LOW));
+                lines.push((p(s, 0.0), p(s, depth), TALL));
+            } else {
+                lines.push((p(s, side_front[k]), p(s, depth), TALL));
+            }
         }
     }
-    lines.push((p(s0, depth), p(s1, depth), false));
+    lines.push((p(s0, depth), p(s1, depth), TALL));
+    if !lt.front.is_nan() {     // the low front fence, side to side, a 3.6 m gap at the driveway
+        let (fa, fb) = (s0.min(s1), s0.max(s1));
+        if lt.drive != 0.0 {
+            let sd = lo + if lt.drive > 0.0 { 0.82 } else { 0.18 } * (hi - lo);
+            lines.push((p(fa, lt.front), p((sd - 1.8).max(fa), lt.front), LOW));
+            lines.push((p((sd + 1.8).min(fb), lt.front), p(fb, lt.front), LOW));
+        } else {
+            lines.push((p(fa, lt.front), p(fb, lt.front), LOW));
+        }
+    }
     let wb = wing_back.min((bb - bf).max(0.0) / 3.0);
     for (k, (sg, s, edge)) in [(-1.0_f64, s0, lo), (1.0, s1, hi)].into_iter().enumerate() {
-        if lt.drive == sg || !lt.wing[k] {
+        if lt.drive == sg || !lt.wing[k] || !lt.front.is_nan() {
             continue;
         }
         let t = side_front[k] + wb;
-        lines.push((p(s, t), p(edge - sg * 3.0, t), true));
+        lines.push((p(s, t), p(edge - sg * 3.0, t), WING));
     }
-    let front = if lt.road.is_nan() { bf.min(0.0) - 6.0 } else { -lt.road };
+    let front = if !lt.front.is_nan() { lt.front } else if lt.road.is_nan() { bf.min(0.0) - 6.0 } else { -lt.road };
     (lines, (s0.min(s1), s0.max(s1), front.min(bf), depth))
 }
 
@@ -497,7 +519,8 @@ fn cut(keep: Vec<(f64, f64)>, ta: f64, tb: f64) -> Vec<(f64, f64)> {
 }
 
 /// Australia's lot fences (buildings._au_lot_fences). Per lot: its front wall's start a, along it d, out of it out
-/// (n, 2); road (n,): the wall's distance to its street's edge (NaN: none); drive (n,): the driveway's side along d
+/// (n, 2); road (n,): the wall's distance to its street's edge (NaN: none); front (n,): its low front fence's line
+/// (back coordinate, NaN: none: the sides then start at the house's front, else they run forward to it, no wings); drive (n,): the driveway's side along d
 /// (+1 / -1, 0 none); wing (n, 2): a return fence on the -d / +d side (> 0); cen (n, 2) the rings' centres; rings.
 /// The side, rear and wing lines, the later lots' cut to what the earlier ones leave (collinear within 0.6 m); each cut
 /// where a piece of it (on `step` m) stands in a building (others, centres cents) or by a road (ra -> rb, keep-out hw:
@@ -505,47 +528,49 @@ fn cut(keep: Vec<(f64, f64)>, ta: f64, tb: f64) -> Vec<(f64, f64)> {
 /// A later lot's line stops where it enters an earlier lot's yard (from the street's edge to its rear line, between its
 /// sides, yard_margin in) and is cut where an earlier line runs along it (within dup_m, |cos| >= dup_cos).
 /// prm: share_side, share_rear, parallel, side_gap, rear_m, side_max, wing_back, step, min_len, seg, near_r, dup_m,
-/// dup_cos, yard_margin.
-/// Returns (panel centres (k, 2), its direction (k, 2), (lot, index in its piece) (k, 2)).
+/// dup_cos, yard_margin, seg_low (a low panel's length: the model scales uniformly).
+/// Returns (panel centres (k, 2), direction (k, 2), (lot, index in its piece, low?) (k, 3)).
 #[pyfunction]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn au_lot_fences<'py>(py: Python<'py>, a: PyReadonlyArray2<'py, f64>, d: PyReadonlyArray2<'py, f64>,
                           out: PyReadonlyArray2<'py, f64>, road: PyReadonlyArray1<'py, f64>,
+                          front: PyReadonlyArray1<'py, f64>,
                           drive: PyReadonlyArray1<'py, f64>, wing: PyReadonlyArray2<'py, f64>,
                           cen: PyReadonlyArray2<'py, f64>, rings: Vec<PyReadonlyArray2<'py, f64>>,
                           others: Vec<PyReadonlyArray2<'py, f64>>, cents: PyReadonlyArray2<'py, f64>,
                           ra: PyReadonlyArray2<'py, f64>, rb: PyReadonlyArray2<'py, f64>,
                           hw: PyReadonlyArray1<'py, f64>, prm: Vec<f64>)
                           -> PyResult<(Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<i64>>)> {
+    let front = front.as_array();
     let (a, d, out, road, drive, wing, cen) = (a.as_array(), d.as_array(), out.as_array(), road.as_array(),
                                                drive.as_array(), wing.as_array(), cen.as_array());
     let n = a.nrows();
     let cents = cents.as_array();
     let (ra, rb, hw) = (ra.as_array(), rb.as_array(), hw.as_array());
-    if prm.len() != 14 || d.nrows() != n || out.nrows() != n || road.len() != n || drive.len() != n
+    if prm.len() != 15 || d.nrows() != n || out.nrows() != n || road.len() != n || front.len() != n || drive.len() != n
         || wing.nrows() != n || cen.nrows() != n || rings.len() != n || cents.nrows() != others.len()
         || rb.nrows() != ra.nrows() || hw.len() != ra.nrows() {
         return Err(bad("au_lot_fences"));
     }
     let (step, min_len, seg, near_r) = (prm[7], prm[8], prm[9], prm[10]);
-    let (dup_m, dup_cos, yard_margin) = (prm[11], prm[12], prm[13]);
+    let (dup_m, dup_cos, yard_margin, seg_low) = (prm[11], prm[12], prm[13], prm[14]);
     let mut lots: Vec<Lot> = (0..n).map(|i| Lot {
         a: [a[[i, 0]], a[[i, 1]]], d: [d[[i, 0]], d[[i, 1]]], out: [out[[i, 0]], out[[i, 1]]],
-        back: [-out[[i, 0]], -out[[i, 1]]], ring: rows2(&rings[i].as_array()), road: road[i], drive: drive[i],
+        back: [-out[[i, 0]], -out[[i, 1]]], ring: rows2(&rings[i].as_array()), road: road[i], front: front[i], drive: drive[i],
         wing: [wing[[i, 0]] > 0.0, wing[[i, 1]] > 0.0], ext: (0.0, 0.0, 0.0, 0.0),
     }).collect();
     for lot in lots.iter_mut() {
         lot.ext = extent(lot, &lot.ring);
     }
     // the lines, lot by lot, each cut to what the earlier ones leave (_au_cut_overlaps)
-    let mut kept: Vec<(P2, P2, usize, bool)> = Vec::new();
+    let mut kept: Vec<(P2, P2, usize, u8)> = Vec::new();
     let mut yards: Vec<Yard> = Vec::with_capacity(n);
     for i in 0..n {
         let near: Vec<usize> = (0..n)
             .filter(|&j| j != i && (cen[[j, 0]] - cen[[i, 0]]).dhypot(cen[[j, 1]] - cen[[i, 1]]) < near_r).collect();
         let (lines, yard) = lot_lines(&lots, i, &near, &prm);
         yards.push(yard);
-        for (p, qq, wing_line) in lines {
+        for (p, qq, kind) in lines {
             let v = sub(qq, p);
             let ls = len(v);
             if ls < 1e-6 {
@@ -596,7 +621,7 @@ pub fn au_lot_fences<'py>(py: Python<'py>, a: PyReadonlyArray2<'py, f64>, d: PyR
             }
             for (k0, k1) in keep {
                 if k1 - k0 >= min_len {
-                    kept.push((add(p, mul(u, k0)), add(p, mul(u, k1)), i, wing_line));
+                    kept.push((add(p, mul(u, k0)), add(p, mul(u, k1)), i, kind));
                 }
             }
         }
@@ -606,7 +631,7 @@ pub fn au_lot_fences<'py>(py: Python<'py>, a: PyReadonlyArray2<'py, f64>, d: PyR
     let reach = dup_m + 1.0;
     let ends: Vec<(P2, P2)> = kept.iter().map(|k| (k.0, k.1)).collect();
     for (ki, k) in kept.iter_mut().enumerate() {
-        if k.3 {
+        if k.3 == WING {
             continue;       // (a wing stops at its wall)
         }
         for front in [false, true] {
@@ -663,7 +688,8 @@ pub fn au_lot_fences<'py>(py: Python<'py>, a: PyReadonlyArray2<'py, f64>, d: PyR
         b
     }).collect();
     let (mut cc, mut dir, mut own) = (Vec::new(), Vec::new(), Vec::new());
-    for (p, qq, i, wing_line) in kept {
+    for (p, qq, i, kind) in kept {
+        let seg = if kind == LOW { seg_low } else { seg };
         let v = sub(qq, p);
         let ls = len(v);
         let u = div(v, ls);
@@ -695,7 +721,7 @@ pub fn au_lot_fences<'py>(py: Python<'py>, a: PyReadonlyArray2<'py, f64>, d: PyR
                 }
             }
         }
-        if wing_line {
+        if kind == WING {
             if runs.first().is_some_and(|r| r.2) {
                 runs.truncate(1);
             } else {
@@ -719,12 +745,12 @@ pub fn au_lot_fences<'py>(py: Python<'py>, a: PyReadonlyArray2<'py, f64>, d: PyR
                 let x = add(add(p0, mul(u, c)), mul(nn, if j % 2 == 1 { 0.02 } else { 0.0 }));
                 cc.extend_from_slice(&x);
                 dir.extend_from_slice(&u);
-                own.extend_from_slice(&[i as i64, j as i64]);
+                own.extend_from_slice(&[i as i64, j as i64, (kind == LOW) as i64]);
             }
         }
     }
-    let k = own.len() / 2;
+    let k = own.len() / 3;
     Ok((Array2::from_shape_vec((k, 2), cc).unwrap().into_pyarray(py),
         Array2::from_shape_vec((k, 2), dir).unwrap().into_pyarray(py),
-        Array2::from_shape_vec((k, 2), own).unwrap().into_pyarray(py)))
+        Array2::from_shape_vec((k, 3), own).unwrap().into_pyarray(py)))
 }

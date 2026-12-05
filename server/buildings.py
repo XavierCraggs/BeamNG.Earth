@@ -7456,13 +7456,15 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
             if _hash01(spec.seed, "fence") < AU_FRONT_SHARE:
                 fence = _front_fence(spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin,
                                      drives is not None and spec.wall and Le >= 7.0, (A, B, SHALF))
-            if fence and (not bands or not bands.intersects([r[1:3] for r in fence], FENCE_SEG_M / 2)):
-                rows.extend(fence)
+            if not fence or (bands and bands.intersects([r[1:3] for r in fence], FENCE_SEG_M / 2)):
+                fence = []      # (else _au_lot_fences draws it, side fence to side fence, at this line)
+            # (a low front fence: the side fences run forward to its line, _au_lot_fences)
+            front_t = (float(dnp.dot(np.mean([r[1:3] for r in fence], axis=0) - a, -out)) if fence else None)
             # the side, rear and return fences: the whole lot's, shared with its neighbours (_au_lot_fences, after all)
             has_drive = drives is not None and spec.wall and Le >= 7.0
             au_lots.append({"spec": spec, "ring": ring, "a": a, "d": d, "out": out, "gmin": gmin,
                             "group": au_fence(spec.seed)[0], "drive": ((1.0 if f <= 0.5 else -1.0) if has_drive else None),
-                            "road": float(DK[edge]) - float(SHALF[kseg])})
+                            "road": float(DK[edge]) - float(SHALF[kseg]), "front": front_t})
         elif infer_fences and spec.roof != "flat" and not narrow and _hash01(spec.seed, "fence") < FENCE_SHARE:
             fence = _front_fence(spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin,
                                  drives is not None and spec.wall and Le >= 7.0, (A, B, SHALF))
@@ -7652,6 +7654,7 @@ AU_FENCE_MIN_M = 1.2        # a piece shorter than this is left out
 AU_FENCE_DUP_M = 2.0
 AU_FENCE_DUP_COS = 0.9          # (25 degrees: two lots' frames differ that much)
 AU_YARD_MARGIN_M = 0.4
+AU_FENCE_MODEL_H = 1.8      # m: the fence models' own height (trees.lua scales them uniformly by height / this)
 
 
 def _au_lot_fences(lots, others, cents, roads, z_at=None):
@@ -7667,6 +7670,7 @@ def _au_lot_fences(lots, others, cents, roads, z_at=None):
         f64([L["a"] for L in lots]).reshape(-1, 2), f64([L["d"] for L in lots]).reshape(-1, 2),
         f64([L["out"] for L in lots]).reshape(-1, 2),
         f64([np.nan if L.get("road") is None else L["road"] for L in lots]),
+        f64([np.nan if L.get("front") is None else L["front"] for L in lots]),
         f64([L.get("drive") or 0.0 for L in lots]),
         f64([[float(_hash01(L["spec"].seed, "au wing", sg) < AU_WING_SHARE) for sg in (-1.0, 1.0)] for L in lots]),
         f64([r.mean(0) for r in rings]), rings, [np.ascontiguousarray(r, np.float64)[:, :2].copy() for _, r in others],
@@ -7674,11 +7678,12 @@ def _au_lot_fences(lots, others, cents, roads, z_at=None):
         f64(np.asarray(roads[2], np.float64).reshape(-1) + FENCE_CLEAR_M),
         [AU_SHARE_SIDE_M, AU_SHARE_REAR_M, AU_LOT_PARALLEL, AU_SIDE_GAP_M, AU_REAR_M, AU_SIDE_MAX_M, AU_WING_BACK_M,
          AU_FENCE_STEP_M, AU_FENCE_MIN_M, seg, AU_SHARE_REAR_M + 2 * AU_SIDE_MAX_M, AU_FENCE_DUP_M, AU_FENCE_DUP_COS,
-         AU_YARD_MARGIN_M])
+         AU_YARD_MARGIN_M, FENCE_SEG_M * AU_FRONT_H / AU_FENCE_MODEL_H])
     if not len(C):
         return []
     if z_at is not None:        # each panel on the drawn ground: the lowest of its two ends and its middle
-        E = (C[:, None, :] + U[:, None, :] * np.array([-seg / 2, 0.0, seg / 2])[None, :, None]).reshape(-1, 2)
+        half = np.where(own[:, 2] > 0, FENCE_SEG_M * AU_FRONT_H / AU_FENCE_MODEL_H, seg)[:, None, None] / 2
+        E = (C[:, None, :] + U[:, None, :] * np.array([-1.0, 0.0, 1.0])[None, :, None] * half).reshape(-1, 2)
         Z = np.asarray(z_at(E[:, 0], E[:, 1]), np.float64).reshape(-1, 3).min(1)
     else:
         Z = np.array([float(lots[i]["gmin"]) for i in own[:, 0]])
@@ -7690,7 +7695,9 @@ def _au_lot_fences(lots, others, cents, roads, z_at=None):
         if u not in yaws:
             yaws[u] = round(math.degrees(dmath.atan2(u[1], u[0])) % 360.0, 1)
         x, y = float(C[k, 0]), float(C[k, 1])
-        rows.append([L["group"], round(x, 2), round(y, 2), round(float(Z[k]), 2), yaws[u], 1.0, AU_FENCE_H,
+        low = bool(own[k, 2])
+        rows.append([L["group"], round(x, 2), round(y, 2), round(float(Z[k]), 2), yaws[u], 1.0,
+                     AU_FRONT_H if low else AU_FENCE_H,      # (in front of the house: as low as its front fence)
                      round(_hash01(L["spec"].seed, "au fr", i, j, round(x, 1)), 3)])
     return rows
 
