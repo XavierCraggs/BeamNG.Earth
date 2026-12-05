@@ -72,10 +72,14 @@ class PropsTest(unittest.TestCase):
     def test_signals_are_poles_or_masts_on_the_left_kerb(self):
         for width, group in ((7.0, furniture.G_SIGNAL_AU), (14.0, furniture.G_SIGNAL_AU_MAST)):
             rows = self.props(tee("primary", "primary", "primary", width=width), "AU", True)
-            self.assertEqual({r[0] for r in rows}, {group}, width)
+            self.assertIn(group, {r[0] for r in rows}, width)
+            self.assertLessEqual({r[0] for r in rows}, {group, furniture.G_SIGNAL_AU}, "(the secondaries: poles)")
             north = [r for r in rows if abs(r[4] - 180.0) < 1.0]       # (yaw: the north arm's drivers head south)
-            self.assertEqual(len(north), 1)
-            self.assertGreater(north[0][1], width / 2, "the north arm's left kerb: east of the carriageway")
+            self.assertEqual(len(north), 2, "the primary and the secondary")
+            self.assertEqual(len([r for r in north if r[1] > width / 2 and r[0] == group]), 1,
+                             "the primary on the north arm's left kerb: east of the carriageway")
+            self.assertTrue(all(r[1] < 0 and r[2] < 0 for r in north if r[1] <= width / 2),
+                            "the secondary across the junction on the drivers' right: south-west")
         rows = self.props(tee("primary", "primary", "primary"), "US", False)
         self.assertEqual({r[0] for r in rows}, {furniture.G_SIGNAL})
         north = [r for r in rows if abs(r[4] - 180.0) < 1.0]       # (yaw: the north arm's drivers head south)
