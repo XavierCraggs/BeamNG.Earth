@@ -3263,6 +3263,7 @@ CARPORT_W, CARPORT_L, CARPORT_H, CARPORT_FALL, CARPORT_SIDE_M = 3.0, 6.0, 2.4, 0
 # estate home (the garage is part of its outline: the door is drawn proud of the wall at the driveway end), a closed
 # single garage beside an older house in the carport's place, a free-standing one at the end of a side drive behind
 # a Federation house or a bungalow
+AU_GARAGE_RAISED_M = 0.25  # m: a raised floor this far over its front wall's lowest ground has no garage in that wall
 AU_GARAGE_FRONT_MIN_M = 7.5         # m of front wall at least (a single door and the front door beside it) ...
 AU_GARAGE_JUT_FACE = (3.0, 7.5)     # m: a front wall this long with a set-back wall behind it is a jutting garage's face
 AU_GARAGE_JUT_BACK = (0.8, 10.0)    # m: how far back the set-back wall stands
@@ -8064,6 +8065,12 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
         narrow = Le < 9.0
         f = (0.22 if _hash01(spec.seed, "door") < 0.5 else 0.78) if narrow else 0.5
         gk_ = spec.qld.get("garage") if spec.qld else None
+        if gk_ == "front":
+            hf_ = _hs_floor(spec, gmin, gmax)
+            if hf_ is not None and hf_ - min(door_ground(spec, edge, 0.0, gmax), door_ground(spec, edge, Le, gmax)) \
+                    > AU_GARAGE_RAISED_M:
+                gk_ = "side"    # (a house on stumps, or on a base with its front downhill: no door cut into its raised
+                                # wall, which would float over the ground or reach up to the floor; a garage beside it)
         mside = _au_mapped_drive(mdrives, a, d, Le, out) if mdrives and getattr(spec, "au", None) else None
         if gk_ == "front" and Le >= AU_GARAGE_FRONT_MIN_M:
             f = 0.25 if _hash01(spec.seed, "door") < 0.5 else 0.75     # (the front door away from the garage)
