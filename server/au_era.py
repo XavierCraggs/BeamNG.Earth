@@ -306,14 +306,25 @@ def of_layer(bf, rf, state):
 # pink, 7 pale yellow), render and face brick (QLD_BRICK: 0 cream, 1 blond, 2 red-brown, 3 chocolate, 4 salmon).
 class Family:
     __slots__ = ("name", "one", "hipped", "pitch", "roofs", "siding", "render", "brick", "sidings", "bricks",
-                 "high", "low", "porch", "eave", "garage")
+                 "high", "low", "porch", "eave", "garage", "ver")
 
     def __init__(self, name, one, hipped, pitch, roofs, siding, render, brick, sidings, bricks, high=0.0, low=0.0,
-                 porch=0.0, eave=(0.45, 0.15), garage=(0.0, 0.0, 0.0)):
+                 porch=0.0, eave=(0.45, 0.15), garage=(0.0, 0.0, 0.0), ver=(0.0, 0.0, 0.0)):
         self.name, self.one, self.hipped, self.pitch, self.roofs = name, one, hipped, pitch, roofs
         self.siding, self.render, self.brick, self.sidings, self.bricks = siding, render, brick, sidings, bricks
         self.high, self.low, self.porch, self.eave = high, low, porch, eave
         self.garage = garage        # shares: a double garage in the front wall, a single one beside, one at the back
+        self.ver = ver              # shares of a porch that is a verandah the whole front long, one wrapping round one
+                                    # corner, round both (else the small porch by the door)
+
+    def pick_ver(self, u):
+        """"full", "wrap1", "wrap2" or None (the small porch)."""
+        acc = 0.0
+        for kind, share in zip(("full", "wrap1", "wrap2"), self.ver):
+            acc += share
+            if u < acc:
+                return kind
+        return None
 
     def pick_garage(self, u):
         """"front", "side", "rear" or None."""
@@ -353,7 +364,8 @@ _GALV_OLD = ("q2", "q2", "q2", "q10", "q12", "q1", "q3")       # old iron roofs:
 _TERRA = ("q0", "q1", "q2")
 FAMILIES = {f.name: f for f in (
     Family("queenslander", 1.0, 0.85, (30.0, 4.0), ((1, "cb", _GALV_OLD),), 1.0, 0.0, 0.0,
-           ("q0", "q0", "q0", "q1", "q1", "q2", "q4"), (), high=0.65, low=0.3, porch=0.85, eave=(0.35, 0.15), garage=(0.0, 0.1, 0.1)),
+           ("q0", "q0", "q0", "q1", "q1", "q2", "q4"), (), high=0.65, low=0.3, porch=0.85, eave=(0.35, 0.15), garage=(0.0, 0.1, 0.1),
+           ver=(0.4, 0.3, 0.15)),
     Family("postwar_highset", 1.0, 0.55, (22.0, 3.0), ((6, "cb", ("q2", "q2", "q1", "q3", "q10")), (4, "tile", _TERRA)),
            0.85, 0.0, 0.15, ("q0", "q1", "q4", "q5", "q6", "q7", "q2"), ("q2", "q0"), high=0.45, low=0.35,
            porch=0.15, eave=(0.3, 0.15), garage=(0.0, 0.2, 0.05)),
@@ -367,15 +379,18 @@ FAMILIES = {f.name: f for f in (
     Family("estate", 0.55, 0.85, (23.0, 2.0), ((65, "cb", ("q0", "q0", "q3", "q3", "q4", "q5", "q1")), (35, "tile", ("q3",))),
            0.0, 0.6, 0.4, ("q0",), ("q0", "q1", "q3"), porch=0.0, eave=(0.3, 0.2), garage=(0.95, 0.0, 0.0)),
     Family("federation", 0.95, 0.8, (36.0, 3.0), ((75, "tile", ("q0", "q1")), (25, "cb", ("q10", "q2"))),
-           0.15, 0.0, 0.85, ("q1", "q3"), ("q2", "q2", "q2", "q3"), low=0.0, porch=0.7, eave=(0.35, 0.15), garage=(0.0, 0.1, 0.5)),
+           0.15, 0.0, 0.85, ("q1", "q3"), ("q2", "q2", "q2", "q3"), low=0.0, porch=0.7, eave=(0.35, 0.15), garage=(0.0, 0.1, 0.5),
+           ver=(0.35, 0.4, 0.0)),
     Family("bungalow", 1.0, 0.2, (27.0, 2.0), ((60, "tile", _TERRA), (40, "cb", ("q2", "q10", "q12"))),
            0.5, 0.0, 0.5, ("q1", "q1", "q3", "q0"), ("q2", "q3"), porch=0.6, eave=(0.6, 0.2), garage=(0.0, 0.1, 0.55)),
     Family("victorian_cottage", 0.9, 0.6, (30.0, 3.0), ((1, "cb", _GALV_OLD),), 0.5, 0.2, 0.3,
-           ("q0", "q1", "q4", "q3"), ("q2", "q0"), porch=0.7, eave=(0.3, 0.1), garage=(0.0, 0.0, 0.15)),
+           ("q0", "q1", "q4", "q3"), ("q2", "q0"), porch=0.7, eave=(0.3, 0.1), garage=(0.0, 0.0, 0.15),
+           ver=(0.85, 0.0, 0.0)),
     Family("terrace", 0.6, 0.3, (30.0, 2.0), ((1, "cb", _GALV_OLD),), 0.2, 0.5, 0.3,
            ("q0", "q1", "q4"), ("q2", "q0", "q3"), porch=0.6, eave=(0.2, 0.1)),
     Family("homestead", 1.0, 0.95, (28.0, 3.0), ((1, "cb", ("q2", "q2", "q10", "q12", "q1")),), 0.8, 0.0, 0.2,
-           ("q0", "q0", "q1"), ("q2", "q0"), high=0.3, low=0.45, porch=0.9, eave=(0.45, 0.15)),
+           ("q0", "q0", "q1"), ("q2", "q0"), high=0.3, low=0.45, porch=0.9, eave=(0.45, 0.15),
+           ver=(0.15, 0.3, 0.5)),
 )}
 OLD_BANDS = ("pre1890", "1890-1915", "1915-45")
 

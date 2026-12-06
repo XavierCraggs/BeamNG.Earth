@@ -1800,7 +1800,10 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                "rural": bool(rural), "carport": None, "tank": False,
                # (an Australian family's garage, au_era: "front" double in the front wall, "side" single beside,
                # "rear" detached at the back; doors() finds its place, gdoor / carport)
-               "garage": fam.pick_garage(_hash01(seed, "au garage")) if fam is not None else None, "gdoor": None}
+               "garage": fam.pick_garage(_hash01(seed, "au garage")) if fam is not None else None, "gdoor": None,
+               # (its family's name, and its porch's kind: the whole front, wrapping round one / both corners, _au_verandah)
+               "fam": fam.name if fam is not None else None,
+               "ver": fam.pick_ver(_hash01(seed, "au ver")) if fam is not None else None}
     spec = Spec(ring=ring, floors=nf, floor_h=floor_h, height=h, roof=roof, roof_mat=roof_mat, facade=facade,
                 band=band, shop=shop and not shed and nf >= 1, plain=plain, seed=seed, min_h=0.0, wall=wall,
                 windows=windows, steeple=(church and area < 2500 and roof not in DOME_ROOFS and not part
@@ -2682,6 +2685,8 @@ def _au_porch_roof(m, spec, c, d, out, w, D, z_front, z_wall, roof, white):
 def _porch(m, spec, base, mat_idx, hs=None, z_eave=None):
     """A front porch on the front door's wall (spec.door: (edge, distance along it) of spec.ring): a deck, three
     posts and a shallow roof, the house's trim white and its roof's colour."""
+    if spec.qld and spec.qld.get("ver") and _au_verandah(m, spec, base, mat_idx, hs, z_eave):
+        return
     edge, sd = spec.door
     ring = drawn_ring(spec)
     a, b = ring[edge], ring[(edge + 1) % len(ring)]
@@ -2710,7 +2715,17 @@ def _porch(m, spec, base, mat_idx, hs=None, z_eave=None):
     else:
         top = floor + PORCH_H_M
         z_wall = None
-    for t in (-w / 2 + 0.15, 0.0, w / 2 - 0.15):                                                   # posts
+    piers = bool(spec.qld) and spec.qld.get("fam") == "bungalow"
+    for t in ((-w / 2 + 0.25, w / 2 - 0.25) if piers else (-w / 2 + 0.15, 0.0, w / 2 - 0.15)):     # posts
+        if piers:               # (a bungalow's squat brick piers, a pair of stout posts on each)
+            fac = str(spec.facade or "")
+            kb = int(fac[len("bne_bld_fac_qbrick"):]) if fac.startswith("bne_bld_fac_qbrick") else 3
+            pc = c + d * t + out * (D - 0.25)
+            _box_tiled(m, pc, d, AU_PIER_M[0], AU_PIER_M[0], base - 0.3, floor + AU_PIER_M[1],
+                       mat_idx[f"{BRICK_WALL}|q{kb}"], GABLE_BRICK_UV_M)
+            for q in (-0.09, 0.09):
+                _box(m, pc + d * q, d, 0.06, 0.12, floor + AU_PIER_M[1], top + 0.02, white)
+            continue
         _box(m, c + d * t + out * (D - 0.15), d, 0.08, 0.08, floor, top + 0.02, white)
     if z_wall is not None:
         tk = _qld_trim(spec)       # (a Colorbond roof's own colour; under tiles a Colorbond sheet in a hashed colour)
@@ -2721,6 +2736,198 @@ def _porch(m, spec, base, mat_idx, hs=None, z_eave=None):
         _box(m, c + out * (D / 2 + 0.1), d, w / 2 + 0.15, D / 2 + 0.1, top, top + 0.18, roof)      # roof
     if hs is not None:      # a raised house's verandah deck on stumps / its screen / its base
         _hs_porch_under(m, hs, c, d, out, w, D, base - 0.3, mat_idx)
+
+
+# Phase 3 (au_era families' own shapes, 2026-12-06): a Federation house's gable to the street over one end of its
+# hipped front (a "gablet" here: the gable's wedge roof run back into the main roof's front slope at the same pitch,
+# its gable end in the wall plane), two brick chimneys with pots; a California bungalow's front gable over its porch
+# (where its main gable does not already face the street) on squat brick piers; Queenslanders', homesteads' and
+# Federation houses' verandahs the whole front long or wrapping round one / both corners (Family.ver, _au_verandah).
+AU_GABLET_W = (4.0, 5.5)        # m: a Federation front gable's width (0.4 of the front, within)
+AU_GABLET_OVER_M = 0.35         # m: its roof's overhang past the gable end and its sides
+AU_GABLET_BACK_M = 0.6          # m: its wedge run on this far into the main roof (hidden under it)
+AU_BUNGALOW_GABLE_W = (4.0, 7.0)    # m: a bungalow's porch gable (the porch's width and a bit)
+AU_CHIMNEY_HALF = (0.33, 0.45)  # m: a Federation chimney's half sizes (across, along the ridge)
+AU_CHIMNEY_OVER_M = 0.8         # m over the ridge
+AU_PIER_M = (0.22, 1.0)         # m: a bungalow porch pier's half width, its brick part's height over the deck
+AU_VER_POST_M = 2.4             # m between a verandah's posts
+
+
+def _au_front(spec, ring):
+    """(a, d, L, out, along) of the front wall (spec.door's edge of the drawn ring), or None."""
+    if not spec.door:
+        return None
+    edge, sd = spec.door
+    n = len(ring)
+    a, b = np.asarray(ring[edge], np.float64), np.asarray(ring[(edge + 1) % n], np.float64)
+    L = float(math.hypot(*(b - a)))
+    if L < 1.0:
+        return None
+    d = (b - a) / L
+    return a, d, L, np.array([d[1], -d[0]]), float(sd)
+
+
+def _au_gable_look(spec):
+    """(look, m per repeat) of a front gable's end: the house's gable look, else its wall's plain look (a face-brick
+    house's: light weatherboard, the Federation's timber gable)."""
+    gk = getattr(spec, "gable", None)
+    if gk:
+        return gk
+    if str(spec.facade or "").startswith("bne_bld_fac_qbrick"):
+        return f"{SIDING}|q{QLD_GABLE_SIDING[0]}", SIDING_UV_M
+    return _au_plain_look(spec)
+
+
+def _au_gablet(m, spec, ring, z_eave, rl, mat_idx):
+    """A front gable (see AU_GABLET_*) on a Federation or bungalow house's box roof, where its main roof has a slope
+    (not a gable end) to the street."""
+    fam = spec.qld.get("fam")
+    if fam not in ("federation", "bungalow"):
+        return
+    fr = _au_front(spec, ring)
+    if fr is None:
+        return
+    a, d, L, out, sd = fr
+    if spec.roof == "gabled" and abs(float(dnp.dot(rl.u, d))) < 0.5:
+        return                              # (the main gable faces the street already)
+    tn = rl.tn
+    if fam == "federation":
+        if L < 7.0:
+            return
+        wg = float(np.clip(0.4 * L, *AU_GABLET_W))
+        sc = L - wg / 2 - 0.3 if sd < L / 2 else wg / 2 + 0.3       # (at the far end from the door)
+    else:
+        w = min(L * 0.75, 7.5)              # (over the porch: _porch's width and place)
+        wg = float(np.clip(w + 0.6, *AU_BUNGALOW_GABLE_W))
+        if wg > L - 0.6:
+            return
+        sc = float(np.clip(sd, wg / 2 + 0.3, L - wg / 2 - 0.3))
+    room = rl.zr - z_eave - 0.35            # (its ridge under the main one)
+    if room <= 0.5:
+        return
+    wg = min(wg, 2.0 * room / tn)
+    if wg < 3.0:
+        return
+    o, back = AU_GABLET_OVER_M, wg / 2 + AU_GABLET_BACK_M
+    zr = z_eave + wg / 2 * tn
+    ze = z_eave - o * tn
+    ru, rv = ROOF_UV_M_OF.get(spec.roof_mat.split("|")[0], (ROOF_UV_M, ROOF_UV_M))
+    rm = mat_idx[spec.roof_mat]
+
+    def P(s_, t, z):
+        q = a + d * s_ + out * t
+        return float(q[0]), float(q[1]), float(z)
+    sl = (wg / 2 + o) * math.sqrt(1.0 + tn * tn)
+    for sg in (-1.0, 1.0):                  # its two slopes, from the eave up to the ridge
+        se = sc + sg * (wg / 2 + o)
+        nrm = np.array([*(d * sg * tn), 1.0])
+        _oquad(m, [P(se, o, ze), P(se, -back, ze), P(sc, -back, zr), P(sc, o, zr)], nrm,
+               [(o / ru, 0.0), (-back / ru, 0.0), (-back / ru, sl / rv), (o / ru, sl / rv)], rm)
+        # (the slope's underside over the overhang, lined like the soffits)
+        _oquad(m, [P(se, o, ze - 0.02), P(se, 0.0, ze - 0.02), P(sc, 0.0, zr - 0.02), P(sc, o, zr - 0.02)], -nrm,
+               _FLAT_UV, mat_idx["bne_bld_fac_white"])
+    look, uvm = _au_gable_look(spec)
+    g0, g1 = sc - wg / 2, sc + wg / 2
+    _otri(m, [P(g0, 0.02, z_eave), P(g1, 0.02, z_eave), P(sc, 0.02, zr)], np.array([*out, 0.0]),
+          [(g0 / uvm, z_eave / uvm), (g1 / uvm, z_eave / uvm), (sc / uvm, zr / uvm)], mat_idx[look])
+    white = mat_idx["bne_bld_fac_white"]    # (its barge boards)
+    for sg in (-1.0, 1.0):
+        se = sc + sg * (wg / 2 + o)
+        _oquad(m, [P(se, o, ze - 0.18), P(sc, o, zr - 0.18), P(sc, o, zr + 0.02), P(se, o, ze + 0.02)],
+               np.array([*out, 0.0]), _FLAT_UV, white)
+
+
+def _au_chimneys(m, spec, ring, z_eave, rl, mat_idx):
+    """A Federation house's two brick chimneys (its face brick, a cap and two terracotta pots each) on its box roof,
+    either side of the middle along the ridge, off it to one side (_roof leaves out the generic one)."""
+    if spec.qld.get("fam") != "federation":
+        return
+    fac = str(spec.facade or "")
+    k = int(fac[len("bne_bld_fac_qbrick"):]) if fac.startswith("bne_bld_fac_qbrick") else 2
+    brick = mat_idx[f"{BRICK_WALL}|q{k}"]
+    pot = mat_idx[f"{ROOF_QTILE}|q0"]          # (terracotta)
+    hx, hy = AU_CHIMNEY_HALF
+    span = max(rl.hl - rl.hw, 0.0)
+    top = rl.zr + AU_CHIMNEY_OVER_M
+    for j, sg in enumerate((-1.0, 1.0)):
+        s_ = sg * max(span * 0.6, min(rl.hl * 0.35, rl.hl - 1.0))
+        t = (0.45 if (_hash01(spec.seed, f"au chim{j}") < 0.5) else -0.45) * rl.hw
+        c = rl.c + rl.u * s_ + rl.v * t
+        _box_tiled(m, c, rl.u, hy, hx, z_eave, top, brick, GABLE_BRICK_UV_M)
+        _box_tiled(m, c, rl.u, hy + 0.06, hx + 0.06, top, top + 0.12, brick, GABLE_BRICK_UV_M)     # its cap
+        for q in (-0.5, 0.5):
+            _box(m, c + rl.u * (q * hy), rl.u, 0.1, 0.1, top + 0.12, top + 0.45, pot)
+
+
+def _au_verandah(m, spec, base, mat_idx, hs=None, z_eave=None):
+    """A verandah (spec.qld["ver"]) the front wall's whole length ("full"), and round one corner ("wrap1": the end
+    nearer the door) or both ("wrap2") along the side walls, PORCH_DEPTH_M deep: a deck,
+    posts every AU_VER_POST_M and _au_porch_roof's Colorbond skillion under the eaves; True if drawn."""
+    kind = spec.qld.get("ver")
+    ring = drawn_ring(spec)
+    fr = _au_front(spec, ring)
+    if fr is None or z_eave is None or spec.roof == "flat":
+        return False
+    a, d, L, out, sd = fr
+    if L < 6.0:
+        return False
+    n = len(ring)
+    edge = spec.door[0]
+    D = PORCH_DEPTH_M
+    white = mat_idx["bne_bld_fac_white"]
+    tk = _qld_trim(spec)
+    k = tk if tk is not None else (1, 2, 3, 12)[int(_hash01(spec.seed, "qporchc") * 4)]
+    roof = mat_idx[f"{ROOF_COLORBOND}|q{k}"]
+    floor = base + PORCH_DECK_M
+    ex, _rk = _eaves(spec)
+    z_soffit = float(z_eave) - ex * dmath.tan(math.radians(roof_pitch(spec))) - FASCIA_H + 0.02
+    Dp = D + 0.2
+    z_wall = z_soffit - 0.05
+    if z_wall - floor > AU_PORCH_STOREY_M:
+        z_wall = floor + PORCH_H_M + Dp * dmath.tan(math.radians(AU_PORCH_PITCH))
+    top = max(z_wall - Dp * dmath.tan(math.radians(AU_PORCH_PITCH)), floor + AU_PORCH_HEAD_M)
+    z_wall = max(z_wall, top)
+    # the runs: (start corner, direction, length, outward normal); the front one reaches over the wrapped corners
+    sides = []
+    if kind in ("wrap1", "wrap2"):
+        near_end = 0 if sd < L / 2 else 1
+        for e_, at_start in (((edge - 1) % n, True), ((edge + 1) % n, False)):
+            if kind == "wrap1" and (0 if at_start else 1) != near_end:
+                continue
+            p, q = np.asarray(ring[e_], np.float64), np.asarray(ring[(e_ + 1) % n], np.float64)
+            Ls = float(math.hypot(*(q - p)))
+            if Ls < 4.0:
+                continue
+            ds = (q - p) / Ls
+            os_ = np.array([ds[1], -ds[0]])
+            if float(dnp.dot(os_, out)) > 0.3 or float(dnp.dot(os_, d)) * (1.0 if at_start else -1.0) > -0.7:
+                continue                    # (not a square corner)
+            run = min(Ls, max(4.0, 0.7 * Ls))
+            # (from the front corner back along the side)
+            if at_start:
+                sides.append((q - ds * run, ds, run, os_, "start"))
+            else:
+                sides.append((p, ds, run, os_, "end"))
+    s0 = -D if any(w_ == "start" for *_, w_ in sides) else 0.0
+    s1 = L + D if any(w_ == "end" for *_, w_ in sides) else L
+    runs = [(a + d * s0, d, s1 - s0, out)] + [(p, ds, run, os_) for p, ds, run, os_, _ in sides]
+    for p0, dd, Lr, oo in runs:
+        c = p0 + dd * (Lr / 2)
+        _box(m, c + oo * (D / 2), dd, Lr / 2, D / 2, base - 0.3, floor, white)         # deck
+        npost = max(2, int(math.ceil(Lr / AU_VER_POST_M)) + 1)
+        for j in range(npost):
+            tt = -Lr / 2 + 0.15 + (Lr - 0.3) * j / (npost - 1)
+            _box(m, c + dd * tt + oo * (D - 0.15), dd, 0.07, 0.07, floor, top + 0.02, white)
+        _au_porch_roof(m, spec, c, dd, oo, Lr, D, top, z_wall, roof, white)
+        if hs is not None:
+            _hs_porch_under(m, hs, c, dd, oo, Lr, D, base - 0.3, mat_idx)
+    return True
+
+
+def _au_fed(spec):
+    """Whether spec is a Federation house (its chimneys: _au_chimneys, not bld_roof's)."""
+    q = getattr(spec, "qld", None)
+    return bool(q) and q.get("fam") == "federation"
 
 
 def door_ground(spec, edge, along, gmax):
@@ -3479,6 +3686,9 @@ def _qld_extras(m, spec, ring, z_eave, gmin, gmax, hs, mat_idx, drawn="box"):
             _qld_solar(m, spec, rl, mat_idx)
         if q["whirly"]:
             _qld_whirly(m, spec, rl, mat_idx)
+        if q.get("fam") in ("federation", "bungalow"):      # (the families' own shapes, phase 3)
+            _au_gablet(m, spec, ring, z_eave, rl, mat_idx)
+            _au_chimneys(m, spec, ring, z_eave, rl, mat_idx)
     if q["awn"]:
         _qld_awnings(m, spec, ring, z_eave - spec.height, mat_idx)
     if q.get("gdoor"):
@@ -4142,7 +4352,8 @@ def _roof(m, spec, ring, z_eave, mat_idx, lite=False):
                   float(rh) if rh else None, float(hi), bool(lite), rm, mat_idx[spec.facade], repr(spec.seed),
                   spec.cls not in SHED_CLASSES and spec.cls not in BARN_CLASSES, float(spec.floors or 1),
                   [float(v) for v in (EAVE_M, ROOF_UV_M, SKILLION_PITCH, ROUND_RISE, ROUND_SEGS, *GAMBREL_PITCHES,
-                                      GAMBREL_BREAK, *MANSARD_PITCHES, MANSARD_INSET_M, HALF_HIP, CHIMNEY_SHARE,
+                                      GAMBREL_BREAK, *MANSARD_PITCHES, MANSARD_INSET_M, HALF_HIP,
+                                      0.0 if _au_fed(spec) else CHIMNEY_SHARE,     # (a Federation's own pair)
                                       *CHIMNEY_HALF_M, CHIMNEY_OVER_M, CHIMNEY_MAX_M2, 0.0)],
                   (float(ex), float(rk), float(ru), float(rv)),
                   (mat_idx[gk[0]], float(gk[1])) if gk else None)
