@@ -3693,6 +3693,8 @@ def _qld_extras(m, spec, ring, z_eave, gmin, gmax, hs, mat_idx, drawn="box"):
         _qld_awnings(m, spec, ring, z_eave - spec.height, mat_idx)
     if q.get("gdoor"):
         _au_garage_door(m, spec, gnd, mat_idx)
+    if q.get("ffence"):                 # (its family's own front fence, phase 4)
+        _au_front_fence_mesh(m, spec, gnd, mat_idx)
     if q["carport"] and q["carport"].get("kind") in ("side", "rear"):
         _au_garage_box(m, spec, z_eave, gnd, mat_idx)
     elif q["carport"]:
@@ -7976,6 +7978,7 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
         for sp, _, _ in items:
             if sp.qld:
                 sp.qld["carport"], sp.qld["tank"], sp.qld["gdoor"] = None, False, None
+                sp.qld["ffence"] = None
             if sp.awn is not None:
                 sp.awn.clear()
     for spec, gmin, gmax in items:
@@ -8087,6 +8090,7 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
         drive_ok = drives is not None and ((spec.wall and Le >= 7.0) or au_drive is not None or
                                            (getattr(spec, "au", None) is not None and Le >= 7.0))
         linked = mside is not None and au_drive is None
+        dline = None            # (Australia: the drive's (start, end, half width): the front fence leaves it open)
         if mside is not None:   # (the mapped driveway is drawn as a road already: only a short apron from the garage to it)
             if drives is not None and au_drive is not None:
                 lk, ld = _au_drive_link(mdrives, au_drive[0])
@@ -8099,6 +8103,7 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
                     lk = None           # (through a building)
                 linked = linked or lk is not None
                 if lk is not None:
+                    dline = (au_drive[0], lk, au_drive[1] / 2)
                     pts = au_drive[2] + [au_drive[0], lk]
                     drives.append({"m": DRIVEWAY["m"], "w": au_drive[1], "tl": DRIVEWAY["tl"], "p": DRIVEWAY["p"],
                                    "n": [[round(float(pp[0]), 3), round(float(pp[1]), 3), 0.0] for pp in pts]})
@@ -8115,15 +8120,21 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
             dl = float(dnp.hypot(*v))
             if SHALF[kseg] + 1.0 < dl < DOOR_ROAD_M:
                 p1 = q + v / dl * (SHALF[kseg] + 0.1)
+                dline = (p0, p1, dw / 2)
                 n = max(2, int(dl // 4.0) + 1)
                 pts = lead + [p0 + (p1 - p0) * (j / (n - 1)) for j in range(n)]
                 drives.append({"m": DRIVEWAY["m"], "w": dw, "tl": DRIVEWAY["tl"], "p": DRIVEWAY["p"],
                                "n": [[round(float(pp[0]), 3), round(float(pp[1]), 3), 0.0] for pp in pts]})
-        if infer_fences and spec.roof != "flat" and not narrow and getattr(spec, "au", None):
+        # (Australia: a detached house with a narrow front fenced too, a Queenslander on its 10 m lot, an estate home's
+        # garage jutting out in front; not a terrace row's)
+        au_lot = getattr(spec, "au", None) and (not narrow or (Le >= AU_LOT_MIN_FRONT_M and spec.qld and
+                                                              spec.qld.get("fam") != "terrace"))
+        if infer_fences and spec.roof != "flat" and au_lot:
             # Australia: usually no front fence (or a low one); the tall fences stand on the side and rear boundaries,
             # from the front building line back
             fence = []
-            if _hash01(spec.seed, "fence") < AU_FRONT_SHARE:
+            ffk = _au_front_kind(spec) if mside is None else None
+            if ffk is not None:
                 fence = _front_fence(spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin,
                                      drive_ok, (A, B, SHALF))
             if not fence or (bands and bands.intersects([r[1:3] for r in fence], FENCE_SEG_M / 2)):
@@ -8134,7 +8145,8 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
             has_drive = (drive_ok) or mside is not None
             au_lots.append({"spec": spec, "ring": ring, "a": a, "d": d, "out": out, "gmin": gmin,
                             "group": au_fence(spec.seed)[0], "drive": ((1.0 if f <= 0.5 else -1.0) if has_drive else None),
-                            "road": float(DK[edge]) - float(SHALF[kseg]), "front": front_t})
+                            "road": float(DK[edge]) - float(SHALF[kseg]), "front": front_t,
+                            "ffk": ffk if fence else None, "dline": dline, "off": off})
         elif infer_fences and spec.roof != "flat" and not narrow and _hash01(spec.seed, "fence") < FENCE_SHARE:
             fence = _front_fence(spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin,
                                  drive_ok, (A, B, SHALF))
@@ -8293,6 +8305,7 @@ def au_fence(seed):
     return group, (AU_FENCE_LOW_H if _hash01(seed, "au fence low") < AU_FENCE_LOW_SHARE else AU_FENCE_H)
 
 
+AU_LOT_MIN_FRONT_M = 3.0   # m: a narrower front wall than 9 m still makes a fenced lot (a detached house's), down to this
 AU_FRONT_SHARE = 0.12       # houses with any fence along the front (a low one), of those that have the room
 AU_FRONT_H = 1.05           # ... its height
 AU_SIDE_GAP_M = 1.5         # the side boundary's distance from the house's walls (the lot's side setback, half of it)
@@ -8358,7 +8371,10 @@ def _au_lot_fences(lots, others, cents, roads, z_at=None):
     else:
         Z = np.array([float(lots[i]["gmin"]) for i in own[:, 0]])
     rows, yaws = [], {}
+    skip = _au_front_meshes(lots, C, U, own, z_at)    # (the low front fences of a family's own kind: drawn in the mesh)
     for k in range(len(C)):
+        if skip[k]:
+            continue
         i, j = int(own[k, 0]), int(own[k, 1])
         L = lots[i]
         u = (float(U[k, 0]), float(U[k, 1]))
@@ -8370,6 +8386,184 @@ def _au_lot_fences(lots, others, cents, roads, z_at=None):
                      AU_FRONT_H if low else AU_FENCE_H,      # (in front of the house: as low as its front fence)
                      round(_hash01(L["spec"].seed, "au fr", i, j, round(x, 1)), 3)])
     return rows
+
+
+# Phase 4 (2026-12-06): a family's own front fence (the au_era plan's table): (share of its lots with one, (kind, weight)...).
+# "prop": the lot's Colorbond / paling fence, low (au_lot_fences' panels as before); "picket" a white timber picket
+# fence, "brick" a low face-brick wall with piers, "pipe" a galvanised pipe-rail fence: drawn in the house's mesh
+# (_au_front_fence_mesh) along the line au_lot_fences lays for the low panels (side to side, and forward along the
+# sides), cut open where the drive crosses it. Other AU houses: AU_FRONT_SHARE of the prop kind.
+AU_FRONT_FENCES = {
+    "queenslander": (0.55, (("picket", 3), ("prop", 1))),
+    "federation": (0.6, (("picket", 1), ("brick", 1))),
+    "bungalow": (0.6, (("brick", 3), ("picket", 1))),
+    "victorian_cottage": (0.65, (("picket", 1),)),
+    "terrace": (0.5, (("picket", 1),)),
+    "postwar": (0.35, (("pipe", 2), ("prop", 1))),
+    "postwar_highset": (0.35, (("pipe", 2), ("prop", 1))),
+    "brick_veneer": (0.3, (("brick", 3), ("prop", 1))),
+    "project": (0.05, (("prop", 1),)),
+    "estate": (0.08, (("prop", 1),)),
+    "homestead": (0.0, ()),
+}
+AU_FFENCE_H = {"picket": 1.0, "brick": 0.8, "pipe": 1.0}
+AU_FFENCE_BAY_M = 2.4           # m between a mesh fence's posts / piers (each bay on its own ground)
+AU_FFENCE_PICKET = (0.07, 0.14) # m: a picket's width, the spacing
+AU_FFENCE_DRIVE_M = 0.3         # m: the gap past the drive's edge
+
+
+def _au_front_kind(spec):
+    """The front fence kind of an Australian house (AU_FRONT_FENCES by its family), or None for none."""
+    fam = spec.qld.get("fam") if spec.qld else None
+    share, kinds = AU_FRONT_FENCES.get(fam, (AU_FRONT_SHARE, (("prop", 1),)))
+    if not kinds or _hash01(spec.seed, "fence") >= share:
+        return None
+    u = _hash01(spec.seed, "au ffence") * sum(w for _, w in kinds)
+    for k, w in kinds:
+        if u < w:
+            return k
+        u -= w
+    return kinds[-1][0]
+
+
+def _au_front_meshes(lots, C, U, own, z_at=None):
+    """Which of au_lot_fences' panels (C centres, U directions, own (lot, other, low)) to leave out: every low one of a
+    lot whose front fence is drawn in its mesh (its runs, merged and cut at the drive, go to spec.qld["ffence"]), and a
+    prop-fenced lot's low ones over its drive."""
+    skip = np.zeros(len(C), bool)
+    half = FENCE_SEG_M * AU_FRONT_H / AU_FENCE_MODEL_H / 2
+    for i, L in enumerate(lots):
+        if not L.get("ffk"):
+            continue
+        ks = np.flatnonzero((own[:, 0] == i) & (own[:, 2] > 0))
+        if not len(ks):
+            continue
+        dl = L.get("dline")
+        if L["ffk"] == "prop":
+            if dl is not None:
+                for k in ks:
+                    if _seg_gap(C[k] - U[k] * half, C[k] + U[k] * half, dl) < dl[2] + AU_FFENCE_DRIVE_M:
+                        skip[k] = True
+            continue
+        skip[ks] = True
+        runs = []
+        groups = {}
+        for k in ks:        # (panels of one line: the same direction, the same offset across it)
+            u = U[k] / max(float(dnp.hypot(*U[k])), 1e-9)
+            if u[0] < -1e-6 or (abs(u[0]) <= 1e-6 and u[1] < 0):
+                u = -u
+            nrm = np.array([-u[1], u[0]])
+            key = (round(float(u[0]), 2), round(float(u[1]), 2), round(float(dnp.dot(C[k], nrm)) / 0.5))
+            g = groups.setdefault(key, (u, [], []))
+            g[1].append(float(dnp.dot(C[k], u)))
+            g[2].append(float(dnp.dot(C[k], nrm)))
+        for key, (u, ss, oo) in sorted(groups.items()):
+            ss = sorted(ss)
+            nrm = np.array([-u[1], u[0]])
+            off = float(np.mean(oo))
+            a0, a1 = ss[0] - half, ss[0] + half
+            for s_ in ss[1:] + [None]:
+                if s_ is not None and s_ - half <= a1 + 0.3:
+                    a1 = max(a1, s_ + half)
+                    continue
+                runs.extend(_au_cut_run(nrm * off + u * a0, nrm * off + u * a1, dl))
+                if s_ is not None:
+                    a0, a1 = s_ - half, s_ + half
+        o = np.asarray(L.get("off", (0.0, 0.0)), np.float64)      # (to the house's own frame)
+        rr = []
+        for a_, b_ in runs:     # (each run's bay ends on the drawn ground, as the panels stood)
+            nb = max(1, int(math.ceil(float(dnp.hypot(*(b_ - a_))) / AU_FFENCE_BAY_M)))
+            E = np.array([a_ + (b_ - a_) * (j / nb) for j in range(nb + 1)])
+            zs = (np.asarray(z_at(E[:, 0], E[:, 1]), np.float64) if z_at is not None
+                  else np.full(nb + 1, float(L["gmin"])))
+            rr.append((a_ - o, b_ - o, [float(z) for z in zs]))
+        L["spec"].qld["ffence"] = {"kind": L["ffk"], "runs": rr}
+    return skip
+
+
+def _seg_gap(p, q, dl):
+    """The least distance between segment p-q and the drive's centreline dl (start, end, half width), sampled."""
+    a, b = np.asarray(dl[0], np.float64), np.asarray(dl[1], np.float64)
+    ab = b - a
+    l2 = max(float((ab * ab).sum()), 1e-12)
+    best = 1e9
+    for t in np.linspace(0.0, 1.0, 9):
+        x = p + (q - p) * t
+        w = float(np.clip(((x - a) * ab).sum() / l2, 0.0, 1.0))
+        best = min(best, float(dnp.hypot(*(x - (a + ab * w)))))
+    return best
+
+
+def _au_cut_run(p, q, dl):
+    """[(start, end)] of the run p-q with the drive's crossing (dl) cut out, pieces under 0.6 m left out."""
+    Lr = float(dnp.hypot(*(q - p)))
+    if dl is None or Lr < 0.6:
+        return [(p, q)] if Lr >= 0.6 else []
+    n = max(2, int(Lr / 0.2) + 1)
+    out, cur = [], None
+    for j in range(n):
+        t = j / (n - 1)
+        x = p + (q - p) * t
+        clear = _seg_gap(x, x, dl) >= dl[2] + AU_FFENCE_DRIVE_M
+        if clear and cur is None:
+            cur = t
+        if (not clear or j == n - 1) and cur is not None:
+            t1 = t if clear else (j - 1) / (n - 1)
+            if (t1 - cur) * Lr >= 0.6:
+                out.append((p + (q - p) * cur, p + (q - p) * t1))
+            cur = None
+    return out
+
+
+def _au_front_fence_mesh(m, spec, gnd, mat_idx):
+    """The house's own front fence (spec.qld["ffence"]: its kind, its runs in the house's frame), bay by bay on the
+    ground under each."""
+    ff = spec.qld.get("ffence")
+    if not ff:
+        return
+    kind = ff["kind"]
+    h = AU_FFENCE_H[kind] - (0.1 if kind == "brick" and spec.qld.get("fam") == "bungalow" else 0.0)
+    white = mat_idx["bne_bld_fac_white"]
+    fac = str(spec.facade or "")
+    kb = int(fac[len("bne_bld_fac_qbrick"):]) if fac.startswith("bne_bld_fac_qbrick") else 2
+    brick = mat_idx[f"{BRICK_WALL}|q{kb}"]
+    galv = mat_idx[f"{ROOF_COLORBOND}|q2"]
+    pw, ps = AU_FFENCE_PICKET
+    for p, q, zs in ff["runs"]:
+        p, q = np.asarray(p, np.float64), np.asarray(q, np.float64)
+        Lr = float(dnp.hypot(*(q - p)))
+        u = (q - p) / Lr
+        nrm = np.array([-u[1], u[0]])
+        nb = len(zs) - 1
+        bl = Lr / nb
+        for j in range(nb):
+            z = min(zs[j], zs[j + 1])
+            c = p + u * (bl * (j + 0.5))
+            if kind == "brick":
+                _box_tiled(m, c, u, bl / 2, 0.11, z - 0.3, z + h, brick, GABLE_BRICK_UV_M)
+                _box_tiled(m, c, u, bl / 2, 0.13, z + h, z + h + 0.06, brick, GABLE_BRICK_UV_M)    # (its capping)
+            elif kind == "pipe":
+                for zz in (h - 0.03, 0.12):
+                    _box(m, c, u, bl / 2, 0.022, z + zz - 0.022, z + zz + 0.022, galv)
+            else:
+                for zz in (0.25, h - 0.2):          # (the rails behind the pickets)
+                    _box(m, c - nrm * 0.03, u, bl / 2, 0.02, z + zz - 0.04, z + zz + 0.04, white)
+                npk = max(1, int(bl / ps))
+                for t in range(npk):
+                    x = p + u * (bl * j + (t + 0.5) * bl / npk)
+                    for sg in (1.0, -1.0):
+                        a_, b_ = x - u * (pw / 2) + nrm * (sg * 0.01), x + u * (pw / 2) + nrm * (sg * 0.01)
+                        _oquad(m, [(a_[0], a_[1], z - 0.05), (b_[0], b_[1], z - 0.05), (b_[0], b_[1], z + h),
+                                   (a_[0], a_[1], z + h)], np.array([*(nrm * sg), 0.0]), _FLAT_UV, white)
+        for j in range(nb + 1):                     # the posts / piers
+            x = p + u * (bl * j)
+            z = min(zs[max(j - 1, 0)], zs[j], zs[min(j + 1, nb)])
+            if kind == "brick":
+                _box_tiled(m, x, u, 0.18, 0.18, z - 0.3, z + h + 0.15, brick, GABLE_BRICK_UV_M)
+            elif kind == "pipe":
+                _box(m, x, u, 0.03, 0.03, z - 0.3, z + h + 0.02, galv)
+            else:
+                _box(m, x, u, 0.05, 0.05, z - 0.3, z + h + 0.1, white)
 
 
 FOOTPRINT_GATE_M = 40.0   # (was 150 in PR #854: a statue or tower in a park was moved onto a building that far off)  # _nearest_building_footprint: a candidate footprint farther than this from a
