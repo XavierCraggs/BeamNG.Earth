@@ -8372,6 +8372,16 @@ def _au_lot_fences(lots, others, cents, roads, z_at=None):
         Z = np.array([float(lots[i]["gmin"]) for i in own[:, 0]])
     rows, yaws = [], {}
     skip = _au_front_meshes(lots, C, U, own, z_at)    # (the low front fences of a family's own kind: drawn in the mesh)
+    dls = [L["dline"] for L in lots if L.get("dline") is not None]
+    if dls:                     # (no panel across any house's driveway: a neighbour's side fence stood over one)
+        hl = np.where(own[:, 2] > 0, FENCE_SEG_M * AU_FRONT_H / AU_FENCE_MODEL_H, FENCE_SEG_M) / 2
+        for dl in dls:
+            a_, b_ = np.asarray(dl[0], np.float64), np.asarray(dl[1], np.float64)
+            lo, hi = np.minimum(a_, b_) - dl[2] - FENCE_SEG_M, np.maximum(a_, b_) + dl[2] + FENCE_SEG_M
+            near = np.flatnonzero(~skip & (C[:, 0] > lo[0]) & (C[:, 0] < hi[0]) & (C[:, 1] > lo[1]) & (C[:, 1] < hi[1]))
+            for k in near:
+                if _seg_gap(C[k] - U[k] * hl[k], C[k] + U[k] * hl[k], dl) < dl[2] + 0.1:
+                    skip[k] = True
     for k in range(len(C)):
         if skip[k]:
             continue
