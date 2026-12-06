@@ -7662,7 +7662,7 @@ def _au_lot_fences(lots, others, cents, roads, z_at=None):
     panels) for the lots doors() kept: [{spec, ring, a, d, out, gmin, group, drive, road}]."""
     if not lots:
         return []
-    fast.require(700, "au_lot_fences")
+    fast.require(701, "au_lot_fences")
     f64 = lambda v: np.ascontiguousarray(np.asarray(v, np.float64))      # noqa: E731
     rings = [f64(L["ring"])[:, :2].copy() for L in lots]
     seg = FENCE_SEG_M
