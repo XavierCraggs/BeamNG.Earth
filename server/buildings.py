@@ -3053,6 +3053,9 @@ CARPORT_W, CARPORT_L, CARPORT_H, CARPORT_FALL, CARPORT_SIDE_M = 3.0, 6.0, 2.4, 0
 # single garage beside an older house in the carport's place, a free-standing one at the end of a side drive behind
 # a Federation house or a bungalow
 AU_GARAGE_FRONT_MIN_M = 7.5         # m of front wall at least (a single door and the front door beside it) ...
+AU_GARAGE_JUT_FACE = (3.0, 7.5)     # m: a front wall this long with a set-back wall behind it is a jutting garage's face
+AU_GARAGE_JUT_BACK = (0.8, 10.0)    # m: how far back the set-back wall stands
+AU_GARAGE_JUT_MIN_M = 2.0           # m: the set-back wall's length at least (the front door on it)
 AU_GARAGE_DOUBLE_M = 11.0           # ... and for a double door (the front door and a window beside it)
 AU_GARAGE_DOOR = (4.8, 2.1, 2.5)    # m: double door width, height; single door width
 AU_GARAGE_END_M = 0.5               # m from the driveway end of the front wall to the door
@@ -7355,6 +7358,28 @@ def _qld_carport_site(spec, a, d, Le, out, f, edge, off, others, cents, segs, ki
             "wall": {0: -1, 2: 1}.get(j, 0) if kind != "rear" else 0, "kind": kind, "W": W, "L": L}
 
 
+def _au_jutting_garage(ring, E, MID, edge, Le, out):
+    """An estate home whose garage juts out in front (an L or a T outline: the wall nearest the road, edge, is the
+    garage's face, AU_GARAGE_JUT_FACE m long): (edge, distance) of the front door on the set-back wall facing the same
+    way behind it (AU_GARAGE_JUT_BACK m back, at least AU_GARAGE_JUT_MIN_M long, the longest), or None."""
+    if not (AU_GARAGE_JUT_FACE[0] <= Le <= AU_GARAGE_JUT_FACE[1]):
+        return None
+    best = None
+    for i in range(len(ring)):
+        if i == edge:
+            continue
+        L = float(math.hypot(*E[i]))
+        if L < AU_GARAGE_JUT_MIN_M:
+            continue
+        o = np.array([E[i][1], -E[i][0]]) / L
+        if float(dnp.dot(o, out)) < 0.95:
+            continue
+        back = float(dnp.dot(MID[edge] - MID[i], out))
+        if AU_GARAGE_JUT_BACK[0] <= back <= AU_GARAGE_JUT_BACK[1] and (best is None or L > best[1]):
+            best = (i, L)
+    return None if best is None else (best[0], best[1] / 2)
+
+
 def _au_front_garage_site(spec, a, d, Le, out, f, off):
     """The double garage door in the front wall of a project or estate home (Spec.qld["garage"] "front"): at the
     driveway end of the front wall (the far end from the door, as doors() draws the drive), AU_GARAGE_END_M in."""
@@ -7722,7 +7747,14 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
         if gk_ == "front" and Le >= AU_GARAGE_FRONT_MIN_M:
             f = 0.25 if _hash01(spec.seed, "door") < 0.5 else 0.75     # (the front door away from the garage)
         spec.door = (edge, Le * f)          # _walls leaves the ground floor's band plain there
-        if gk_ == "front" and Le >= AU_GARAGE_FRONT_MIN_M:
+        jut = _au_jutting_garage(ring, E, MID, edge, Le, out) if gk_ == "front" and Le < AU_GARAGE_FRONT_MIN_M \
+            else None
+        if jut is not None:                 # (the garage juts out in front: its whole face the door, the front door set back)
+            spec.door = jut
+            w = AU_GARAGE_DOOR[0] if Le >= AU_GARAGE_DOOR[0] + 0.6 else min(AU_GARAGE_DOOR[2], Le - 0.6)
+            p0 = (a - off) + d * ((Le - w) / 2) + out * AU_GARAGE_OUT_M
+            spec.qld["gdoor"] = {"p0": p0, "p1": p0 + d * w, "out": out}
+        elif gk_ == "front" and Le >= AU_GARAGE_FRONT_MIN_M:
             spec.qld["gdoor"] = _au_front_garage_site(spec, a, d, Le, out, f, off)
         elif spec.qld and Le >= 6.0:        # a carport (or a garage beside / at the back) on the driveway side, if there is room
             spec.qld["carport"] = _qld_carport_site(spec, a, d, Le, out, f, edge, off, others, cents, (A, D, L2, SHALF),
