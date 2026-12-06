@@ -7387,6 +7387,67 @@ def _au_jutting_garage(ring, E, MID, edge, Le, out):
     return None if best is None else (best[0], best[1] / 2)
 
 
+def _au_mapped_drive(mdrives, a, d, Le, out):
+    """+1 / -1: a mapped driveway runs out to the road beside this front wall (a, d, Le, out; the anchor frame) at its
+    far / near end half (within AU_MAPPED_DRIVE_M of the wall's line ahead of it, or alongside the house past an end),
+    else None. Australia's garage, carport and lot fences' gap go on that side; no driveway is made up."""
+    M = np.concatenate(mdrives)
+    P = np.concatenate([M[:, :2], M[:, 2:], (M[:, :2] + M[:, 2:]) / 2])
+    v = P - a
+    s = (v * d).sum(1)
+    t = (v * out).sum(1)
+    near = (t > -AU_MAPPED_DRIVE_BACK_M) & (t < AU_MAPPED_DRIVE_M) & (s > -AU_MAPPED_DRIVE_SIDE_M) & \
+        (s < Le + AU_MAPPED_DRIVE_SIDE_M)
+    if not near.any():
+        return None
+    k = np.flatnonzero(near)
+    k = k[int(np.argmin(np.abs(t[k])))]
+    return 1.0 if float(s[k]) >= Le / 2 else -1.0
+
+
+def _au_drive_link(mdrives, p):
+    """(the nearest point (2,) of the mapped driveways to p (a garage's drive start), its distance m)."""
+    M = np.concatenate(mdrives)
+    A_, D_ = M[:, :2], M[:, 2:] - M[:, :2]
+    t = np.clip(((p - A_) * D_).sum(1) / np.maximum((D_ * D_).sum(1), 1e-12), 0.0, 1.0)
+    Q = A_ + t[:, None] * D_
+    dd = dnp.hypot(*(Q - p).T)
+    k = int(np.argmin(dd))
+    return Q[k], float(dd[k])
+
+
+AU_DRIVE_LINK_M = (0.8, 14.0)   # m: a garage this far from its mapped driveway gets an apron to it
+AU_MAPPED_DRIVE_M = 8.0         # m ahead of the front wall's line ...
+AU_MAPPED_DRIVE_BACK_M = 12.0   # ... or behind it (a drive alongside the house) ...
+AU_MAPPED_DRIVE_SIDE_M = 4.0    # ... and at most this far past the wall's ends
+
+
+def _au_drive_start(spec, a, d, Le, out, f, off):
+    """(start (2,) in the anchor frame, width m) of an Australian house's made-up driveway: from the middle of its front
+    garage's door, as wide as the door and a bit; from its side or rear garage's (or carport's) front, beside the house;
+    else None (doors()'s usual drive beside the door)."""
+    q = spec.qld or {}
+    g = q.get("gdoor")
+    if g:
+        p0, p1 = np.asarray(g["p0"], np.float64), np.asarray(g["p1"], np.float64)
+        w = float(dnp.hypot(*(p1 - p0)))
+        return (p0 + p1) / 2 + off + out * 0.2, max(DRIVEWAY_W, w + AU_DRIVE_EXTRA_M), []
+    c = q.get("carport")
+    if c:
+        p = np.asarray(c["p0"], np.float64) + np.asarray(c["s"]) * (c["W"] / 2)
+        if c.get("kind") == "rear":     # (the drive runs up beside the house from the garage's door to the front line)
+            back = p.copy()             # (p0 is the garage's door corner, t0 back)
+            p = p - np.asarray(c["t"]) * float(dnp.dot(p - (a - off), -out))
+            n = max(2, int(float(dnp.hypot(*(back - p))) // 4.0) + 1)
+            lead = [back + (p - back) * (j / (n - 1)) + off for j in range(n - 1)]
+            return p + off + out * 0.2, DRIVEWAY_W, lead
+        return p + off + out * 0.2, DRIVEWAY_W, []
+    return None
+
+
+AU_DRIVE_EXTRA_M = 0.6          # m: a garage's driveway wider than its door
+
+
 def _au_front_garage_site(spec, a, d, Le, out, f, off):
     """The double garage door in the front wall of a project or estate home (Spec.qld["garage"] "front"): at the
     driveway end of the front wall (the far end from the door, as doors() draws the drive), AU_GARAGE_END_M in."""
@@ -7669,8 +7730,15 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
     if not lines:
         return []
     segs, smain, shalf, sminor = [], [], [], []
+    au_tile = any(getattr(sp, "au", None) for sp, _, _ in items)
+    mdrives = []            # Australia: the mapped driveways (not a street to face: the garage's side, _au_mapped_drive)
     for ln in lines:
         pts, half = ln[0], ln[1]
+        if au_tile and len(ln) > 4 and ln[4]:
+            p = np.asarray(pts, np.float64)
+            if len(p) >= 2:
+                mdrives.append(np.concatenate([p[:-1], p[1:]], 1))
+            continue
         main = len(ln) > 3 and ln[3] and ln[2] in MAIN_STREET_CLASSES     # an urban main street
         p = np.asarray(pts, np.float64)
         if len(p) >= 2:
@@ -7782,8 +7850,11 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
         narrow = Le < 9.0
         f = (0.22 if _hash01(spec.seed, "door") < 0.5 else 0.78) if narrow else 0.5
         gk_ = spec.qld.get("garage") if spec.qld else None
+        mside = _au_mapped_drive(mdrives, a, d, Le, out) if mdrives and getattr(spec, "au", None) else None
         if gk_ == "front" and Le >= AU_GARAGE_FRONT_MIN_M:
             f = 0.25 if _hash01(spec.seed, "door") < 0.5 else 0.75     # (the front door away from the garage)
+        if mside is not None and not narrow:    # (a mapped driveway: the garage, carport and drive on its side)
+            f = min(f, 1.0 - f) if mside > 0 else max(f, 1.0 - f)
         spec.door = (edge, Le * f)          # _walls leaves the ground floor's band plain there
         jut = _au_jutting_garage(ring, E, MID, edge, Le, out) if gk_ == "front" and Le < AU_GARAGE_FRONT_MIN_M \
             else None
@@ -7800,10 +7871,33 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
         # brick row houses (an eastern city's): white marble steps up to the door
         if narrow and spec.band == BAND_BRICK and spec.roof == "flat" and _hash01(spec.seed, "stoop") < STOOP_SHARE:
             spec.stoop = (edge, Le * f)
-        if drives is not None and spec.wall and Le >= 7.0:
-            # the driveway beside the door, straight out to the road's edge
+        au_drive = _au_drive_start(spec, a, d, Le, out, f, off) if getattr(spec, "au", None) else None
+        # (Australia's: every house with a garage or a long enough front, brick and render ones too)
+        drive_ok = drives is not None and ((spec.wall and Le >= 7.0) or au_drive is not None or
+                                           (getattr(spec, "au", None) is not None and Le >= 7.0))
+        linked = mside is not None and au_drive is None
+        if mside is not None:   # (the mapped driveway is drawn as a road already: only a short apron from the garage to it)
+            if drives is not None and au_drive is not None:
+                lk, ld = _au_drive_link(mdrives, au_drive[0])
+                linked = ld <= AU_DRIVE_LINK_M[0]           # (the mapped one reaches the garage already)
+                if not (AU_DRIVE_LINK_M[0] < ld < AU_DRIVE_LINK_M[1]) or \
+                        float(dnp.dot(lk - au_drive[0], out)) < 0.4 * ld:
+                    lk = None           # (too far, or not out in front of the garage: round the house, along its wall)
+                if lk is not None and any(_inside(r, au_drive[0] + (lk - au_drive[0]) * u) for _, r in others
+                                          for u in (0.25, 0.5, 0.75, 1.0)):
+                    lk = None           # (through a building)
+                linked = linked or lk is not None
+                if lk is not None:
+                    pts = au_drive[2] + [au_drive[0], lk]
+                    drives.append({"m": DRIVEWAY["m"], "w": au_drive[1], "tl": DRIVEWAY["tl"], "p": DRIVEWAY["p"],
+                                   "n": [[round(float(pp[0]), 3), round(float(pp[1]), 3), 0.0] for pp in pts]})
+        if not linked and drive_ok:     # (else a made-up one: no mapped driveway, or the garage can't reach it)
+            # the driveway beside the door, straight out to the road's edge (Australia's: from the garage's door, as wide)
             g = 0.82 if f <= 0.5 else 0.18
             p0 = a + d * (Le * g) + out * 0.2
+            dw, lead = DRIVEWAY_W, []
+            if au_drive is not None:
+                p0, dw, lead = au_drive
             t = float(np.clip(((p0 - A[kseg]) * D[kseg]).sum() / L2[kseg], 0, 1))
             q = A[kseg] + t * D[kseg]
             v = p0 - q
@@ -7811,8 +7905,8 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
             if SHALF[kseg] + 1.0 < dl < DOOR_ROAD_M:
                 p1 = q + v / dl * (SHALF[kseg] + 0.1)
                 n = max(2, int(dl // 4.0) + 1)
-                pts = [p0 + (p1 - p0) * (j / (n - 1)) for j in range(n)]
-                drives.append({"m": DRIVEWAY["m"], "w": DRIVEWAY_W, "tl": DRIVEWAY["tl"], "p": DRIVEWAY["p"],
+                pts = lead + [p0 + (p1 - p0) * (j / (n - 1)) for j in range(n)]
+                drives.append({"m": DRIVEWAY["m"], "w": dw, "tl": DRIVEWAY["tl"], "p": DRIVEWAY["p"],
                                "n": [[round(float(pp[0]), 3), round(float(pp[1]), 3), 0.0] for pp in pts]})
         if infer_fences and spec.roof != "flat" and not narrow and getattr(spec, "au", None):
             # Australia: usually no front fence (or a low one); the tall fences stand on the side and rear boundaries,
@@ -7820,19 +7914,19 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
             fence = []
             if _hash01(spec.seed, "fence") < AU_FRONT_SHARE:
                 fence = _front_fence(spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin,
-                                     drives is not None and spec.wall and Le >= 7.0, (A, B, SHALF))
+                                     drive_ok, (A, B, SHALF))
             if not fence or (bands and bands.intersects([r[1:3] for r in fence], FENCE_SEG_M / 2)):
                 fence = []      # (else _au_lot_fences draws it, side fence to side fence, at this line)
             # (a low front fence: the side fences run forward to its line, _au_lot_fences)
             front_t = (float(dnp.dot(np.mean([r[1:3] for r in fence], axis=0) - a, -out)) if fence else None)
             # the side, rear and return fences: the whole lot's, shared with its neighbours (_au_lot_fences, after all)
-            has_drive = drives is not None and spec.wall and Le >= 7.0
+            has_drive = (drive_ok) or mside is not None
             au_lots.append({"spec": spec, "ring": ring, "a": a, "d": d, "out": out, "gmin": gmin,
                             "group": au_fence(spec.seed)[0], "drive": ((1.0 if f <= 0.5 else -1.0) if has_drive else None),
                             "road": float(DK[edge]) - float(SHALF[kseg]), "front": front_t})
         elif infer_fences and spec.roof != "flat" and not narrow and _hash01(spec.seed, "fence") < FENCE_SHARE:
             fence = _front_fence(spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin,
-                                 drives is not None and spec.wall and Le >= 7.0, (A, B, SHALF))
+                                 drive_ok, (A, B, SHALF))
             if not bands or not bands.intersects([r[1:3] for r in fence], FENCE_SEG_M / 2):
                 rows.extend(fence)
         p = a + d * (Le * f) + out * DOOR_OUT_M

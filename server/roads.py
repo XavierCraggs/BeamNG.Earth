@@ -15378,6 +15378,18 @@ def _cornered(jcuts, roads):
     return out
 
 
+def _mapped_driveway(seen, fid):
+    """Whether build_tile's road fid is a mapped driveway (service=driveway, Overture's subclass driveway)."""
+    if fid not in seen:
+        return False
+    f, i, _ = seen[fid]
+    subclass = f.attrs.get("subclass")
+    service = f.attrs.get("osm_service")
+    return bool(subclass is not None and subclass[i] == "driveway" or
+                service is not None and service[i] == "driveway" or
+                _rule_value(f.rules.get("subclass"), i) == "driveway")
+
+
 def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=None, widths=None, props=None,
                lines=None, wires=None, town=None, park=None, left_hand=False, structures=(), mph=True, tunnels=None,
                buried=0.0, lamp_region=None, country=None,
@@ -15511,12 +15523,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         for fid, spec, pts, _ in roads:
             if spec.cls != "service" or spec.kind not in BUILT:
                 continue
-            f, i, _ = seen[fid]
-            subclass = f.attrs.get("subclass")
-            service = f.attrs.get("osm_service")
-            if (subclass is not None and subclass[i] == "driveway" or
-                    service is not None and service[i] == "driveway" or
-                    _rule_value(f.rules.get("subclass"), i) == "driveway"):
+            if _mapped_driveway(seen, fid):
                 driveways_out.append((fid, spec, pts))
     if cover_out is not None:
         # the ground carriageways for the decks' parapet test (roadmesh.deck ground=): drawn or painted into the ground,
@@ -16260,7 +16267,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         for wk, ends in drain_runs:
             chunks.extend(drains(wk["pts"], wk["side"], ends, wk["w"]))
     if lines is not None:                           # the centrelines near the tile (buildings' front doors)
-        lines.extend((pts[:, :2], spec.width / 2, spec.cls, spec.urban) for _, spec, pts, _ in roads)
+        # (a mapped driveway marked: Australia's houses put their garage on it, buildings.doors)
+        lines.extend((pts[:, :2], spec.width / 2, spec.cls, spec.urban,
+                      spec.cls == "service" and _mapped_driveway(seen, fid)) for fid, spec, pts, _ in roads)
     clearance = None
     if clearance_out is not None or (props is not None and walks is not None):
         import furniture
