@@ -1794,7 +1794,10 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                "old": bool(old), "awn": bool(old) and _hash01(seed, "qawn") < QLD_AWNING,
                "solar": _hash01(seed, "qsolar") < QLD_SOLAR,
                "whirly": (1 + (_hash01(seed, "qwhirly2") < QLD_WHIRLY2)) if _hash01(seed, "qwhirly") < QLD_WHIRLY else 0,
-               "rural": bool(rural), "carport": None, "tank": False}
+               "rural": bool(rural), "carport": None, "tank": False,
+               # (an Australian family's garage, au_era: "front" double in the front wall, "side" single beside,
+               # "rear" detached at the back; doors() finds its place, gdoor / carport)
+               "garage": fam.pick_garage(_hash01(seed, "au garage")) if fam is not None else None, "gdoor": None}
     spec = Spec(ring=ring, floors=nf, floor_h=floor_h, height=h, roof=roof, roof_mat=roof_mat, facade=facade,
                 band=band, shop=shop and not shed and nf >= 1, plain=plain, seed=seed, min_h=0.0, wall=wall,
                 windows=windows, steeple=(church and area < 2500 and roof not in DOME_ROOFS and not part
@@ -3043,6 +3046,18 @@ SOLAR_N = (6, 20)               # panels per array (by the face's area)
 SOLAR_NORTH_MIN = 0.3           # a face is a candidate if its normal's horizontal part points this far north (1 = due north)
 WHIRLY_R, WHIRLY_H, WHIRLY_SIDES = 0.15, 0.35, 8
 CARPORT_W, CARPORT_L, CARPORT_H, CARPORT_FALL, CARPORT_SIDE_M = 3.0, 6.0, 2.4, 0.2, 1.0
+# Australian garages (au_era families' Spec.qld["garage"]): a double panel-lift door in the front wall of a project or
+# estate home (the garage is part of its outline: the door is drawn proud of the wall at the driveway end), a closed
+# single garage beside an older house in the carport's place, a free-standing one at the end of a side drive behind
+# a Federation house or a bungalow
+AU_GARAGE_FRONT_MIN_M = 9.5         # m of front wall at least (a double door and the front door beside it)
+AU_GARAGE_DOOR = (4.8, 2.1, 2.5)    # m: double door width, height; single door width
+AU_GARAGE_END_M = 0.5               # m from the driveway end of the front wall to the door
+AU_GARAGE_LINTEL_M = 0.45           # m of plain wall over the door (the window sheet's windows hidden)
+AU_GARAGE_OUT_M = 0.03              # m proud of the wall
+AU_GARAGE_REAR_W, AU_GARAGE_REAR_L, AU_GARAGE_REAR_GAP_M = 3.4, 6.0, 2.0     # m: the free-standing garage, its gap behind
+AU_GARAGE_WALL_H = 2.6              # m: a garage's wall at its high side (the skillion falls CARPORT_FALL)
+AU_GARAGE_DOORS = (0, 1, 2, 3)      # HS_ROLLER looks: charcoal, grey, Surfmist-ish, light grey
 AWN_OUT, AWN_DROP, AWN_Z, AWN_MAX = 0.5, 0.3, 2.65, 4       # projection, fall, the hood's top over the floor, most per house
 TANK_D, TANK_H, TANK_SIDES = (2.5, 3.5), 2.0, 12
 # footpath awnings (shop verandahs, Spec.awn, set by doors(), drawn by _qld_verandah): a Colorbond skillion over the footpath of a
@@ -3451,7 +3466,11 @@ def _qld_extras(m, spec, ring, z_eave, gmin, gmax, hs, mat_idx, drawn="box"):
             _qld_whirly(m, spec, rl, mat_idx)
     if q["awn"]:
         _qld_awnings(m, spec, ring, z_eave - spec.height, mat_idx)
-    if q["carport"]:
+    if q.get("gdoor"):
+        _au_garage_door(m, spec, gnd, mat_idx)
+    if q["carport"] and q["carport"].get("kind") in ("side", "rear"):
+        _au_garage_box(m, spec, z_eave, gnd, mat_idx)
+    elif q["carport"]:
         _qld_carport(m, spec, rl, z_eave, gnd, mat_idx)
     elif q["tank"]:
         _qld_tank(m, spec, rl, gnd, mat_idx)
@@ -7287,12 +7306,14 @@ def _rect_hits(R, ring):
     return fast._ef.rect_hits(np.asarray(R, np.float64), np.asarray(ring, np.float64))
 
 
-def _qld_carport_site(spec, a, d, Le, out, f, edge, off, others, cents, segs):
+def _qld_carport_site(spec, a, d, Le, out, f, edge, off, others, cents, segs, kind=None):
     """The carport of a Queensland house (QLD_CARPORT of those with room), or None: on the driveway side of the front wall
     (the end wall nearest the far end of the front from the door), CARPORT_W x CARPORT_L from the front line back, flush with
     the wall. It needs a plain box house, a side wall of nearly its length, CARPORT_SIDE_M clear of every other building
-    of the tile and of any road's edge. a, d, Le, out: the front wall (anchor frame); f: the door's place along it."""
-    if _hash01(spec.seed, "qcarport") >= QLD_CARPORT:
+    of the tile and of any road's edge. a, d, Le, out: the front wall (anchor frame); f: the door's place along it.
+    kind (an Australian family's garage, au_era): "side" a closed single garage in the carport's place, "rear" one
+    standing free behind the house at the end of the side drive (AU_GARAGE_REAR_*); either always (no QLD_CARPORT draw)."""
+    if kind is None and _hash01(spec.seed, "qcarport") >= QLD_CARPORT:
         return None
     ring = drawn_ring(spec)
     n = len(ring)
@@ -7303,15 +7324,19 @@ def _qld_carport_site(spec, a, d, Le, out, f, edge, off, others, cents, segs):
     al = a - off
     corner = al + d * Le if sgn > 0 else al
     j = (edge + 1) % n if sgn > 0 else (edge - 1) % n
-    if float(math.hypot(*(ring[(j + 1) % n] - ring[j]))) < CARPORT_L - 1.0:
+    side_l = float(math.hypot(*(ring[(j + 1) % n] - ring[j])))
+    if side_l < CARPORT_L - 1.0 and kind != "rear":
         return None
     s_dir, t_dir = d * sgn, -out
+    W, L, t0 = CARPORT_W, CARPORT_L, 0.0
+    if kind == "rear":
+        W, L, t0 = AU_GARAGE_REAR_W, AU_GARAGE_REAR_L, side_l + AU_GARAGE_REAR_GAP_M
 
     def rc(s0, s1, t0, t1):
         R = np.array([corner + s_dir * s0 + t_dir * t0, corner + s_dir * s1 + t_dir * t0,
                       corner + s_dir * s1 + t_dir * t1, corner + s_dir * s0 + t_dir * t1])
         return R if _area2(R) > 0 else R[::-1]
-    R = rc(0.0, CARPORT_W + 0.05 + CARPORT_SIDE_M, -CARPORT_SIDE_M, CARPORT_L + CARPORT_SIDE_M)
+    R = rc(0.0, W + 0.05 + CARPORT_SIDE_M, t0 - CARPORT_SIDE_M, t0 + L + CARPORT_SIDE_M)
     for k in np.flatnonzero(dnp.hypot(*(cents - corner).T) < 40.0):
         if others[k][0] is not spec and _rect_hits(R, others[k][1] - off):
             return None
@@ -7321,7 +7346,112 @@ def _qld_carport_site(spec, a, d, Le, out, f, edge, off, others, cents, segs):
     Q = A[None] + T[..., None] * D[None]
     if float((dnp.hypot(*(Q - pts[:, None, :]).transpose(2, 0, 1)) - SH[None]).min()) < 1.0:
         return None                                 # a road's edge too near (or under it)
-    return {"p0": corner + s_dir * 0.05, "s": s_dir, "t": t_dir, "wall": {0: -1, 2: 1}.get(j, 0)}
+    return {"p0": corner + s_dir * 0.05 + t_dir * t0, "s": s_dir, "t": t_dir,
+            "wall": {0: -1, 2: 1}.get(j, 0) if kind != "rear" else 0, "kind": kind, "W": W, "L": L}
+
+
+def _au_front_garage_site(spec, a, d, Le, out, f, off):
+    """The double garage door in the front wall of a project or estate home (Spec.qld["garage"] "front"): at the
+    driveway end of the front wall (the far end from the door, as doors() draws the drive), AU_GARAGE_END_M in."""
+    sgn = 1.0 if f <= 0.5 else -1.0
+    al = a - off
+    end = al + d * Le if sgn > 0 else al
+    s_in = -d * sgn
+    p0 = end + s_in * AU_GARAGE_END_M + out * AU_GARAGE_OUT_M
+    return {"p0": p0, "p1": p0 + s_in * AU_GARAGE_DOOR[0], "out": out}
+
+
+def _au_plain_look(spec):
+    """(look, m per texture repeat) of a house's wall without windows: its weatherboard or render, its face brick on
+    the plain brick texture."""
+    fac = str(spec.facade or "")
+    if fac.startswith("bne_bld_fac_qbrick"):
+        return f"{BRICK_WALL}|q{fac[len('bne_bld_fac_qbrick'):]}", GABLE_BRICK_UV_M
+    if spec.wall:
+        return spec.wall, SIDING_UV_M
+    return f"{SIDING}|q0", SIDING_UV_M
+
+
+def _au_garage_door(m, spec, gnd, mat_idx):
+    """The front garage's panel-lift door (Spec.qld["gdoor"]) and the plain wall over it, proud of the front wall."""
+    g = spec.qld["gdoor"]
+    p0, p1, out = np.array(g["p0"]), np.array(g["p1"]), np.array(g["out"])
+    g0, g1 = gnd(*p0), gnd(*p1)
+    zb, zt = min(g0, g1) - 0.05, max(g0, g1) + AU_GARAGE_DOOR[1]
+    w = float(math.hypot(*(p1 - p0)))
+    door = mat_idx[f"qhs_roller|{AU_GARAGE_DOORS[int(_hash01(spec.seed, 'au gdoor') * len(AU_GARAGE_DOORS))]}"]
+    su = 1.5
+    nrm = np.array([*out, 0.0])
+    _oquad(m, [(p0[0], p0[1], zb), (p1[0], p1[1], zb), (p1[0], p1[1], zt), (p0[0], p0[1], zt)], nrm,
+           ((0.0, zb / su), (w / su, zb / su), (w / su, zt / su), (0.0, zt / su)), door)
+    look, uvm = _au_plain_look(spec)
+    zl = zt + AU_GARAGE_LINTEL_M
+    q0, q1 = p0 - (p1 - p0) / w * 0.15, p1 + (p1 - p0) / w * 0.15     # (a little wider than the door)
+    _oquad(m, [(q0[0], q0[1], zt), (q1[0], q1[1], zt), (q1[0], q1[1], zl), (q0[0], q0[1], zl)], nrm,
+           ((0.0, zt / uvm), ((w + 0.3) / uvm, zt / uvm), ((w + 0.3) / uvm, zl / uvm), (0.0, zl / uvm)), mat_idx[look])
+
+
+def _au_garage_box(m, spec, z_eave, gnd, mat_idx):
+    """A closed single garage (Spec.qld["carport"] of kind "side": against the house's side wall; "rear": free
+    standing behind it): walls, a roller door facing the street, a Colorbond skillion falling away from the house."""
+    cp = spec.qld["carport"]
+    s, t = np.array(cp["s"]), np.array(cp["t"])
+    W, L = cp["W"], cp["L"]
+    A = np.array(cp["p0"])
+    B, D = A + s * W, A + t * L
+    C = B + t * L
+    gz = [gnd(p[0], p[1]) for p in (A, B, C, D)]
+    zh = max(gz) + AU_GARAGE_WALL_H
+    if cp["kind"] == "side":
+        zh = min(zh, z_eave - 0.35)
+        if zh - max(gz) < 2.3:
+            return
+    zo = zh - CARPORT_FALL
+    if cp["kind"] == "rear" and _hash01(spec.seed, "au rear look") < 0.6:
+        look, uvm = (f"{SIDING}|q{(0, 1, 2)[int(_hash01(spec.seed, 'au rear c') * 3)]}", SIDING_UV_M)
+    else:
+        look, uvm = _au_plain_look(spec)
+    wall = mat_idx[look]
+
+    def p3(p, z):
+        return (float(p[0]), float(p[1]), float(z))
+
+    def face(P, Q, zP, zQ, gP, gQ, nrm):
+        w = float(math.hypot(*(Q - P)))
+        _oquad(m, [p3(P, gP - 0.1), p3(Q, gQ - 0.1), p3(Q, zQ), p3(P, zP)], np.array([*nrm, 0.0]),
+               ((0.0, (gP - 0.1) / uvm), (w / uvm, (gQ - 0.1) / uvm), (w / uvm, zQ / uvm), (0.0, zP / uvm)), wall)
+    face(A, B, zh, zo, gz[0], gz[1], -t)        # the street face (its door over it)
+    face(B, C, zo, zo, gz[1], gz[2], s)
+    face(C, D, zo, zh, gz[2], gz[3], t)
+    if cp["kind"] == "rear":
+        face(D, A, zh, zh, gz[3], gz[0], -s)
+    dw = AU_GARAGE_DOOR[2]
+    if W >= dw + 0.4:
+        c = (A + B) / 2 - t * AU_GARAGE_OUT_M
+        q0, q1 = c - s * (dw / 2), c + s * (dw / 2)
+        g0, g1 = gnd(*q0), gnd(*q1)
+        zb, zt = min(g0, g1) - 0.05, min(max(g0, g1) + AU_GARAGE_DOOR[1], zo - 0.15)
+        su = 1.5
+        _oquad(m, [p3(q0, zb), p3(q1, zb), p3(q1, zt), p3(q0, zt)], np.array([*(-t), 0.0]),
+               ((0.0, zb / su), (dw / su, zb / su), (dw / su, zt / su), (0.0, zt / su)),
+               mat_idx[f"qhs_roller|{AU_GARAGE_DOORS[int(_hash01(spec.seed, 'au gdoor') * len(AU_GARAGE_DOORS))]}"])
+    tk = _qld_trim(spec)
+    roof = mat_idx[f"{ROOF_COLORBOND}|q{tk if tk is not None else (1, 2, 7)[int(_hash01(spec.seed, 'qgut') * 3)]}"]
+    ru, rv = ROOF_UV_M_OF[ROOF_COLORBOND]
+    o = 0.15                                    # the roof's overhang
+    A2, B2, C2, D2 = A - s * o - t * o, B + s * o - t * o, C + s * o + t * o, D - s * o + t * o
+    k = CARPORT_FALL / W
+    zA, zB = zh + k * o, zo - k * o
+    sl = math.hypot(W + 2 * o, zA - zB)
+    uv = ((0.0, 0.0), (sl / rv, 0.0), (sl / rv, (L + 2 * o) / ru), (0.0, (L + 2 * o) / ru))
+    _oquad(m, [p3(A2, zA + 0.1), p3(B2, zB + 0.1), p3(C2, zB + 0.1), p3(D2, zA + 0.1)], np.array([0.0, 0.0, 1.0]), uv, roof)
+    _oquad(m, [p3(A2, zA), p3(B2, zB), p3(C2, zB), p3(D2, zA)], np.array([0.0, 0.0, -1.0]), uv, roof)
+    for P, Q, nrm in ((A2, B2, -t), (B2, C2, s), (C2, D2, t), (D2, A2, -s)):
+        zP = zA if P is A2 or P is D2 else zB
+        zQ = zA if Q is A2 or Q is D2 else zB
+        w = float(math.hypot(*(Q - P)))
+        _oquad(m, [p3(P, zP), p3(Q, zQ), p3(Q, zQ + 0.1), p3(P, zP + 0.1)], np.array([*nrm, 0.0]),
+               ((0.0, 0.0), (w / ru, 0.0), (w / ru, 0.1 / rv), (0.0, 0.1 / rv)), roof)
 
 
 def _qld_awning_site(spec, a, d, Le, out, off, others, cents, segs, kseg, minor):
@@ -7410,7 +7540,7 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
         cents = np.array([r.mean(0) for _, r in others]).reshape(-1, 2) - off
         for sp, _, _ in items:
             if sp.qld:
-                sp.qld["carport"], sp.qld["tank"] = None, False
+                sp.qld["carport"], sp.qld["tank"], sp.qld["gdoor"] = None, False, None
             if sp.awn is not None:
                 sp.awn.clear()
     for spec, gmin, gmax in items:
@@ -7495,9 +7625,15 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
             continue
         narrow = Le < 9.0
         f = (0.22 if _hash01(spec.seed, "door") < 0.5 else 0.78) if narrow else 0.5
+        gk_ = spec.qld.get("garage") if spec.qld else None
+        if gk_ == "front" and Le >= AU_GARAGE_FRONT_MIN_M:
+            f = 0.25 if _hash01(spec.seed, "door") < 0.5 else 0.75     # (the front door away from the garage)
         spec.door = (edge, Le * f)          # _walls leaves the ground floor's band plain there
-        if spec.qld and Le >= 6.0:          # a carport on the driveway side, if there is room
-            spec.qld["carport"] = _qld_carport_site(spec, a, d, Le, out, f, edge, off, others, cents, (A, D, L2, SHALF))
+        if gk_ == "front" and Le >= AU_GARAGE_FRONT_MIN_M:
+            spec.qld["gdoor"] = _au_front_garage_site(spec, a, d, Le, out, f, off)
+        elif spec.qld and Le >= 6.0:        # a carport (or a garage beside / at the back) on the driveway side, if there is room
+            spec.qld["carport"] = _qld_carport_site(spec, a, d, Le, out, f, edge, off, others, cents, (A, D, L2, SHALF),
+                                                    kind=gk_ if gk_ in ("side", "rear") else None)
         # brick row houses (an eastern city's): white marble steps up to the door
         if narrow and spec.band == BAND_BRICK and spec.roof == "flat" and _hash01(spec.seed, "stoop") < STOOP_SHARE:
             spec.stoop = (edge, Le * f)

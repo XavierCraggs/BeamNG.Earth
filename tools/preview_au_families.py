@@ -60,7 +60,7 @@ def main(argv=None):
         items = [(s, g0, g1) for s, g0, g1 in items]
         b.doors(items, [(np.array([(-20.0, -12.0), (L + 20.0, -12.0)]), 4.0)], 0.0, 0.0, [],
                 z_at=lambda x, y: np.zeros(len(x)))
-        img = pv.render(pv.house_tris(items), lambda x, y: 0.0, (-70, 22, np.array([L / 2, 6, 2.0]), L * 0.62 + 8),
+        img = pv.render(pv.house_tris(items), lambda x, y: 0.0, (-62, 34, np.array([L / 2, 9, 2.0]), L * 0.62 + 10),
                         size=(900, 520))
         ImageDraw.Draw(img).text((10, 8), fam, fill=(0, 0, 0))
         img.save(out / f"{fam}.png")

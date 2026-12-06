@@ -306,13 +306,23 @@ def of_layer(bf, rf, state):
 # pink, 7 pale yellow), render and face brick (QLD_BRICK: 0 cream, 1 blond, 2 red-brown, 3 chocolate, 4 salmon).
 class Family:
     __slots__ = ("name", "one", "hipped", "pitch", "roofs", "siding", "render", "brick", "sidings", "bricks",
-                 "high", "low", "porch", "eave")
+                 "high", "low", "porch", "eave", "garage")
 
     def __init__(self, name, one, hipped, pitch, roofs, siding, render, brick, sidings, bricks, high=0.0, low=0.0,
-                 porch=0.0, eave=(0.45, 0.15)):
+                 porch=0.0, eave=(0.45, 0.15), garage=(0.0, 0.0, 0.0)):
         self.name, self.one, self.hipped, self.pitch, self.roofs = name, one, hipped, pitch, roofs
         self.siding, self.render, self.brick, self.sidings, self.bricks = siding, render, brick, sidings, bricks
         self.high, self.low, self.porch, self.eave = high, low, porch, eave
+        self.garage = garage        # shares: a double garage in the front wall, a single one beside, one at the back
+
+    def pick_garage(self, u):
+        """"front", "side", "rear" or None."""
+        acc = 0.0
+        for kind, share in zip(("front", "side", "rear"), self.garage):
+            acc += share
+            if u < acc:
+                return kind
+        return None
 
     def pick_pitch(self, u):
         return self.pitch[0] + self.pitch[1] * (2.0 * u - 1.0)
@@ -343,25 +353,25 @@ _GALV_OLD = ("q2", "q2", "q2", "q10", "q12", "q1", "q3")       # old iron roofs:
 _TERRA = ("q0", "q1", "q2")
 FAMILIES = {f.name: f for f in (
     Family("queenslander", 1.0, 0.85, (30.0, 4.0), ((1, "cb", _GALV_OLD),), 1.0, 0.0, 0.0,
-           ("q0", "q0", "q0", "q1", "q1", "q2", "q4"), (), high=0.65, low=0.3, porch=0.85, eave=(0.35, 0.15)),
+           ("q0", "q0", "q0", "q1", "q1", "q2", "q4"), (), high=0.65, low=0.3, porch=0.85, eave=(0.35, 0.15), garage=(0.0, 0.1, 0.1)),
     Family("postwar_highset", 1.0, 0.55, (22.0, 3.0), ((6, "cb", ("q2", "q2", "q1", "q3", "q10")), (4, "tile", _TERRA)),
            0.85, 0.0, 0.15, ("q0", "q1", "q4", "q5", "q6", "q7", "q2"), ("q2", "q0"), high=0.45, low=0.35,
-           porch=0.15, eave=(0.3, 0.15)),
+           porch=0.15, eave=(0.3, 0.15), garage=(0.0, 0.2, 0.05)),
     Family("postwar", 1.0, 0.5, (22.0, 3.0), ((35, "cb", ("q2", "q10", "q1")), (65, "tile", _TERRA)),
            0.75, 0.0, 0.25, ("q0", "q1", "q4", "q5", "q6", "q7", "q5", "q4"), ("q2", "q0", "q4"), low=0.5,
-           porch=0.1, eave=(0.3, 0.15)),
+           porch=0.1, eave=(0.3, 0.15), garage=(0.0, 0.3, 0.15)),
     Family("brick_veneer", 0.9, 0.85, (21.0, 2.0), ((85, "tile", ("q0", "q1", "q2", "q2", "q3")), (15, "cb", ("q1", "q2", "q3"))),
-           0.0, 0.1, 0.9, ("q0", "q1"), ("q0", "q0", "q1", "q3", "q4", "q2"), porch=0.1, eave=(0.55, 0.1)),
+           0.0, 0.1, 0.9, ("q0", "q1"), ("q0", "q0", "q1", "q3", "q4", "q2"), porch=0.1, eave=(0.55, 0.1), garage=(0.15, 0.45, 0.0)),
     Family("project", 0.6, 0.9, (22.5, 1.0), ((80, "tile", ("q2", "q3", "q0", "q3")), (20, "cb", ("q1", "q6", "q3"))),
-           0.0, 0.15, 0.85, ("q0",), ("q1", "q1", "q3", "q2", "q0"), porch=0.15, eave=(0.45, 0.15)),
+           0.0, 0.15, 0.85, ("q0",), ("q1", "q1", "q3", "q2", "q0"), porch=0.15, eave=(0.45, 0.15), garage=(0.85, 0.0, 0.0)),
     Family("estate", 0.55, 0.85, (23.0, 2.0), ((65, "cb", ("q0", "q0", "q3", "q3", "q4", "q5", "q1")), (35, "tile", ("q3",))),
-           0.0, 0.6, 0.4, ("q0",), ("q0", "q1", "q3"), porch=0.0, eave=(0.3, 0.2)),
+           0.0, 0.6, 0.4, ("q0",), ("q0", "q1", "q3"), porch=0.0, eave=(0.3, 0.2), garage=(0.95, 0.0, 0.0)),
     Family("federation", 0.95, 0.8, (36.0, 3.0), ((75, "tile", ("q0", "q1")), (25, "cb", ("q10", "q2"))),
-           0.15, 0.0, 0.85, ("q1", "q3"), ("q2", "q2", "q2", "q3"), low=0.0, porch=0.7, eave=(0.35, 0.15)),
+           0.15, 0.0, 0.85, ("q1", "q3"), ("q2", "q2", "q2", "q3"), low=0.0, porch=0.7, eave=(0.35, 0.15), garage=(0.0, 0.1, 0.5)),
     Family("bungalow", 1.0, 0.2, (27.0, 2.0), ((60, "tile", _TERRA), (40, "cb", ("q2", "q10", "q12"))),
-           0.5, 0.0, 0.5, ("q1", "q1", "q3", "q0"), ("q2", "q3"), porch=0.6, eave=(0.6, 0.2)),
+           0.5, 0.0, 0.5, ("q1", "q1", "q3", "q0"), ("q2", "q3"), porch=0.6, eave=(0.6, 0.2), garage=(0.0, 0.1, 0.55)),
     Family("victorian_cottage", 0.9, 0.6, (30.0, 3.0), ((1, "cb", _GALV_OLD),), 0.5, 0.2, 0.3,
-           ("q0", "q1", "q4", "q3"), ("q2", "q0"), porch=0.7, eave=(0.3, 0.1)),
+           ("q0", "q1", "q4", "q3"), ("q2", "q0"), porch=0.7, eave=(0.3, 0.1), garage=(0.0, 0.0, 0.15)),
     Family("terrace", 0.6, 0.3, (30.0, 2.0), ((1, "cb", _GALV_OLD),), 0.2, 0.5, 0.3,
            ("q0", "q1", "q4"), ("q2", "q0", "q3"), porch=0.6, eave=(0.2, 0.1)),
     Family("homestead", 1.0, 0.95, (28.0, 3.0), ((1, "cb", ("q2", "q2", "q10", "q12", "q1")),), 0.8, 0.0, 0.2,
