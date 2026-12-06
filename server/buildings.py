@@ -271,6 +271,9 @@ LOOKS["qhs_stair_conc"] = (CONCRETE, (0.78, 0.77, 0.75))        # a masonry hous
 HS_ROLLER = ((0.30, 0.30, 0.31), (0.55, 0.56, 0.57), (0.88, 0.88, 0.84), (0.70, 0.70, 0.68))   # roller doors
 for _k, _c in enumerate(HS_ROLLER):
     LOOKS[f"qhs_roller|{_k}"] = (METALWALL, _c)
+# Colorbond roller doors (Australian garages, _au_roller): QLD_METAL's colours on the corrugated wall sheet, ribs across
+for _k, _c in enumerate(QLD_METAL):
+    LOOKS[f"qroller|{_k}"] = (METALWALL, _c)
 # a raised house's front door is a leaf in the mesh (the stock door prop brings its own steps and rails: doors() leaves
 # it out there): timber brown, white, navy, green
 HS_DOOR = ((0.28, 0.17, 0.11), (0.95, 0.95, 0.92), (0.18, 0.26, 0.36), (0.30, 0.40, 0.30))
@@ -1909,7 +1912,8 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False):
     if len(mid) and band is BAND_BRICK and not spec.wall and not spec.plain and spec.facade.startswith("bne_bld_fac_qbrick"):
         _qld_brick_scale(spec, ring, P, UV, mid)        # one brick scale on every face
     if len(mid) and spec.qld and spec.qld.get("gdoor"):
-        P, UV, mid = _au_garage_cut(m, spec, P, UV, mid, band, mat_idx)     # no window over a front garage's door
+        P, UV, mid = _au_garage_cut(m, spec, P, UV, mid, band, mat_idx,      # no window over a front garage's door
+                                    z_eave - float(spec.height or 0.0))
     if len(mid):
         m.quads(P, UV, mid, mats)
 
@@ -3059,10 +3063,13 @@ AU_GARAGE_JUT_MIN_M = 2.0           # m: the set-back wall's length at least (th
 AU_GARAGE_DOUBLE_M = 11.0           # ... and for a double door (the front door and a window beside it)
 AU_GARAGE_DOOR = (4.8, 2.1, 2.5)    # m: double door width, height; single door width
 AU_GARAGE_END_M = 0.5               # m from the driveway end of the front wall to the door
-AU_GARAGE_OUT_M = 0.03              # m proud of the wall
+AU_GARAGE_OUT_M = 0.0               # m: the front garage's line off the wall (on it: the door is set in, AU_GARAGE_INSET_M)
+AU_GARAGE_INSET_M = 0.2             # m the front garage's door stands behind the wall's face (jambs and head round it)
+AU_GARAGE_BOX_OUT_M = 0.03          # m a side / rear garage's door stands proud of its wall
+AU_ROLLER_RIB_M = 0.6               # m per repeat of the wall sheet's corrugation turned on its side (a roller door's ribs)
+AU_ROLLER_COLOURS = (1, 1, 0, 3, 7, 2, 6)       # QLD_METAL: Surfmist, Monument, Woodland Grey, Classic Cream, Shale Grey, Dune
 AU_GARAGE_REAR_W, AU_GARAGE_REAR_L, AU_GARAGE_REAR_GAP_M = 3.4, 6.0, 2.0     # m: the free-standing garage, its gap behind
 AU_GARAGE_WALL_H = 2.6              # m: a garage's wall at its high side (the skillion falls CARPORT_FALL)
-AU_GARAGE_DOORS = (0, 1, 2, 3)      # HS_ROLLER looks: charcoal, grey, Surfmist-ish, light grey
 AU_GARAGE_SIDE_M = 0.4              # m of the front wall cleared of windows each side of the garage door ...
 AU_GARAGE_CLEAR_M = 0.45            # ... and over it (_au_garage_cut)
 AU_GARAGE_PLANE_M = 0.2             # m: a wall quad this near the front wall's plane is on it
@@ -7403,21 +7410,48 @@ def _au_plain_look(spec):
     return f"{SIDING}|q0", SIDING_UV_M
 
 
+def _au_roller(m, spec, q0, q1, zb, zt, nrm2, mat_idx):
+    """A Colorbond roller door from q0 to q1 (zb..zt) facing nrm2: the corrugated sheet with its ribs across the door,
+    in the roof's Colorbond colour (a tiled roof: AU_ROLLER_COLOURS, hashed)."""
+    tk = _qld_trim(spec)
+    k = tk if tk is not None else AU_ROLLER_COLOURS[int(_hash01(spec.seed, "au gdoor") * len(AU_ROLLER_COLOURS))]
+    w = float(math.hypot(*(np.asarray(q1) - np.asarray(q0))))
+    r = AU_ROLLER_RIB_M
+    _oquad(m, [(q0[0], q0[1], zb), (q1[0], q1[1], zb), (q1[0], q1[1], zt), (q0[0], q0[1], zt)],
+           np.array([nrm2[0], nrm2[1], 0.0]), ((zb / r, 0.0), (zb / r, w / r), (zt / r, w / r), (zt / r, 0.0)),
+           mat_idx[f"qroller|{k}"])
+
+
 def _au_garage_door(m, spec, gnd, mat_idx):
-    """The front garage's panel-lift door (Spec.qld["gdoor"]) and the plain wall over it, proud of the front wall."""
+    """The front garage's roller door (Spec.qld["gdoor"]) set AU_GARAGE_INSET_M into the front wall, its jambs and head
+    in the wall's plain look (_au_garage_cut left the opening)."""
     g = spec.qld["gdoor"]
     p0, p1, out = np.array(g["p0"]), np.array(g["p1"]), np.array(g["out"])
-    g0, g1 = gnd(*p0), gnd(*p1)
-    zb, zt = min(g0, g1) - 0.05, max(g0, g1) + AU_GARAGE_DOOR[1]
+    if "zt" in g:
+        zb, zt = g["zb"] - 0.05, g["zt"]
+    else:
+        g0, g1 = gnd(*p0), gnd(*p1)
+        zb, zt = min(g0, g1) - 0.05, max(g0, g1) + AU_GARAGE_DOOR[1]
     w = float(math.hypot(*(p1 - p0)))
-    door = mat_idx[f"qhs_roller|{AU_GARAGE_DOORS[int(_hash01(spec.seed, 'au gdoor') * len(AU_GARAGE_DOORS))]}"]
-    su = 1.5
-    nrm = np.array([*out, 0.0])
-    _oquad(m, [(p0[0], p0[1], zb), (p1[0], p1[1], zb), (p1[0], p1[1], zt), (p0[0], p0[1], zt)], nrm,
-           ((0.0, zb / su), (w / su, zb / su), (w / su, zt / su), (0.0, zt / su)), door)
+    dv = (p1 - p0) / max(w, 1e-6)
+    ins = out * AU_GARAGE_INSET_M
+    _au_roller(m, spec, p0 - ins, p1 - ins, zb, zt, out, mat_idx)
+    if not g.get("open"):           # (no opening cut in the wall: the door was laid on it)
+        return
+    look, uvm = _au_plain_look(spec)
+    mat = mat_idx[look]
+    d_ = AU_GARAGE_INSET_M
+    for P, nrm in ((p0, dv), (p1, -dv)):        # the jambs
+        a_, b_ = P, P - ins
+        _oquad(m, [(a_[0], a_[1], zb), (b_[0], b_[1], zb), (b_[0], b_[1], zt), (a_[0], a_[1], zt)],
+               np.array([nrm[0], nrm[1], 0.0]), ((0.0, zb / uvm), (d_ / uvm, zb / uvm), (d_ / uvm, zt / uvm),
+                                                 (0.0, zt / uvm)), mat)
+    a0, a1, b1, b0 = p0, p1, p1 - ins, p0 - ins     # the head (its underside)
+    _oquad(m, [(a0[0], a0[1], zt), (a1[0], a1[1], zt), (b1[0], b1[1], zt), (b0[0], b0[1], zt)],
+           np.array([0.0, 0.0, -1.0]), ((0.0, 0.0), (w / uvm, 0.0), (w / uvm, d_ / uvm), (0.0, d_ / uvm)), mat)
 
 
-def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx):
+def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx, z_floor):
     """The walls' quads (building_walls_np's P (n, 12), UV (n, 8), mid (n,)) with the front garage's stretch of the front
     wall (Spec.qld["gdoor"]) cleared from the ground to AU_GARAGE_CLEAR_M over the door: the laid-over windows (slot 2)
     there dropped; a window sheet's quad (face brick) cut at the window bays' edges round the door (whole bays, never a
@@ -7439,7 +7473,7 @@ def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx):
     sd = rel[:, :, 0] * dvec[0] + rel[:, :, 1] * dvec[1]          # along the wall
     od = rel[:, :, 0] * out[0] + rel[:, :, 1] * out[1]            # off its plane
     z = P3[:, :, 2]
-    zg = float(z.min())
+    zg = float(z_floor)                 # (the ground floor's level: the door stands on it)
     on = (np.abs(od).max(1) < AU_GARAGE_PLANE_M) & (sd.max(1) > g_lo) & (sd.min(1) < g_hi)
     if not on.any():
         return P, UV, mid
@@ -7501,8 +7535,14 @@ def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx):
                 keepP.append(np.array(pp))
                 keepU.append(np.array(uu))
                 keepM.append(mid[k])
-        pp, _, _ = piece(k, c0, c1, za, zc)
-        _oquad(m, pp, nrm, ((c0 / uvm, za / uvm), (c1 / uvm, za / uvm), (c1 / uvm, zc / uvm), (c0 / uvm, zc / uvm)), plain)
+        zt_ = zg + AU_GARAGE_DOOR[1]            # the door's opening (0..w along the wall, the ground to zt_) left open
+        for (pa, pb, qa, qb) in ((c0, max(c0, 0.0), za, zc), (min(c1, w), c1, za, zc),
+                                 (max(c0, 0.0), min(c1, w), max(za, zt_), zc)):
+            if pb - pa > 0.01 and qb - qa > 0.01:
+                pp, _, _ = piece(k, pa, pb, qa, qb)
+                _oquad(m, pp, nrm, ((pa / uvm, qa / uvm), (pb / uvm, qa / uvm), (pb / uvm, qb / uvm), (pa / uvm, qb / uvm)),
+                       plain)
+        g["open"], g["zb"], g["zt"] = True, za, zt_
     if not keepM:
         return np.zeros((0, 12)), np.zeros((0, 8)), np.zeros(0, np.asarray(mid).dtype)
     return (np.ascontiguousarray(np.array(keepP).reshape(-1, 12)), np.ascontiguousarray(np.array(keepU).reshape(-1, 8)),
@@ -7545,14 +7585,12 @@ def _au_garage_box(m, spec, z_eave, gnd, mat_idx):
         face(D, A, zh, zh, gz[3], gz[0], -s)
     dw = AU_GARAGE_DOOR[2]
     if W >= dw + 0.4:
-        c = (A + B) / 2 - t * AU_GARAGE_OUT_M
+        c = (A + B) / 2 - t * AU_GARAGE_BOX_OUT_M
         q0, q1 = c - s * (dw / 2), c + s * (dw / 2)
         g0, g1 = gnd(*q0), gnd(*q1)
         zb, zt = min(g0, g1) - 0.05, min(max(g0, g1) + AU_GARAGE_DOOR[1], zo - 0.15)
         su = 1.5
-        _oquad(m, [p3(q0, zb), p3(q1, zb), p3(q1, zt), p3(q0, zt)], np.array([*(-t), 0.0]),
-               ((0.0, zb / su), (dw / su, zb / su), (dw / su, zt / su), (0.0, zt / su)),
-               mat_idx[f"qhs_roller|{AU_GARAGE_DOORS[int(_hash01(spec.seed, 'au gdoor') * len(AU_GARAGE_DOORS))]}"])
+        _au_roller(m, spec, q0, q1, zb, zt, -t, mat_idx)
     tk = _qld_trim(spec)
     roof = mat_idx[f"{ROOF_COLORBOND}|q{tk if tk is not None else (1, 2, 7)[int(_hash01(spec.seed, 'qgut') * 3)]}"]
     ru, rv = ROOF_UV_M_OF[ROOF_COLORBOND]
