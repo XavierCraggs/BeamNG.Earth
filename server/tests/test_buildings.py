@@ -122,8 +122,10 @@ class RegionStyleTest(unittest.TestCase):
         # the tints are multipliers: 0..1, the sheds' and barns' keep the shared ones
         for k in (*[f"{bld.ROOF_COLORBOND}|q{i}" for i in range(13)], *[f"{bld.ROOF_QTILE}|q{i}" for i in range(4)]):
             self.assertTrue(all(0.0 <= v <= 1.0 for v in bld.LOOKS[k][1]), k)
+        # (Australia's sheds and barns: corrugated Colorbond / zincalume at its own repeat, AU_SHED_ROOFS, 2026-12-06)
         barn = bld.plan(rect(0, 0, 12, 20), {"class": "barn"}, lat=-27.47, lon=153.02)
-        self.assertNotIn("|q", barn.roof_mat)
+        self.assertIn(barn.roof_mat.split("|")[1], bld.AU_SHED_ROOFS)
+        self.assertTrue(barn.roof_mat.startswith(bld.ROOF_COLORBOND))
 
     def test_other_regions_roofs_unchanged(self):
         """build() of buildings outside Queensland (every region's style, tagged metal / tile roofs, custom roof colours,

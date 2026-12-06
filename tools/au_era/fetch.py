@@ -1,5 +1,5 @@
-import sys, json, math, pickle
-sys.path.insert(0, __import__("os").path.join(__import__("os").path.dirname(__file__), "..", "..", "server")); sys.path.insert(0, "/home/user/BeamNG.Earth/tools")
+import os, sys, json, math, pickle
+_here = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [os.path.join(_here, "..", "..", "server"), os.path.join(_here, "..")]
 from fetch_country_bounds import Fetcher
 import overture, fetch_country_bounds as _f
 _o=_f.Fetcher.get
@@ -19,7 +19,7 @@ SUBS = {
 class Cell:
     def __init__(s, b): s.b = b
     def bounds(s): return s.b
-r = overture.Reader("/home/user/era/cache", Fetcher())
+r = overture.Reader(os.path.join(_here, "data", "cache"), Fetcher())
 for name in (sys.argv[1:] or SUBS):
     lat, lon = SUBS[name]; d = 0.6/111; dl = d/math.cos(math.radians(lat))
     c = Cell((lon-dl, lat-d, lon+dl, lat+d))
@@ -27,6 +27,6 @@ for name in (sys.argv[1:] or SUBS):
     for layer in ("buildings", "roads"):
         f, _ = r.query(layer, c)
         out[layer] = f
-    pickle.dump(out, open(f"data/{name}.pkl", "wb"))
+    pickle.dump(out, open(os.path.join(_here, "data", f"{name}.pkl"), "wb"))
     print(name, {k: len(v.attrs.get("cx", [])) for k, v in out.items() if k in ("buildings", "roads")}, flush=True)
 r.close()

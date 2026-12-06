@@ -233,8 +233,11 @@ QLD_TILE = ((1.0, 0.66, 0.57), (0.89, 0.57, 0.50), (0.72, 0.47, 0.44), (0.44, 0.
 QLD_TILE_W = (2, 2, 1, 2)
 # painted weatherboard (on the siding sheet, mean 0.82): white (240,238,230), cream (236,226,196), pale grey
 # (205,208,204), heritage green (110,130,105), pale blue (190,205,212)
-QLD_SIDING = ((1.0, 0.99, 0.96), (1.0, 0.96, 0.83), (0.98, 0.99, 0.97), (0.52, 0.62, 0.50), (0.90, 0.97, 1.0))
-QLD_SIDING_W = (4, 3, 2, 1, 1)
+# ... and the post-war fibro pastels (au_era families only: weight 0 in the region's mix): mint (200,225,205), pale pink
+# (235,205,200), pale yellow (240,230,180)
+QLD_SIDING = ((1.0, 0.99, 0.96), (1.0, 0.96, 0.83), (0.98, 0.99, 0.97), (0.52, 0.62, 0.50), (0.90, 0.97, 1.0),
+              (0.89, 1.0, 0.91), (1.0, 0.87, 0.85), (1.0, 0.96, 0.75))
+QLD_SIDING_W = (4, 3, 2, 1, 1, 0, 0, 0)
 # face brick on the sash-on-red-brick sheet (taken as red brick, BRICK_WALL's mean (0.72, 0.57, 0.51)): cream
 # (214,190,150), blond (196,170,128), red-brown (150,78,56), chocolate (98,62,48), salmon (190,120,95)
 QLD_BRICK = ((0.89, 1.0, 0.88), (0.91, 1.0, 0.84), (0.82, 0.54, 0.43), (0.54, 0.43, 0.37), (1.0, 0.80, 0.70))
@@ -1034,6 +1037,9 @@ STYLES = {
 AU_STATE_STYLE = {"QLD": "australia", "NT": "australia", "WA": "australia_west"}
 AU_STYLES = frozenset(("australia", "australia_south", "australia_west"))
 AU_LOWSET_SOUTH = 0.03
+# Australian shed and outbuilding roofs (QLD_METAL): zincalume / galvanised (Shale Grey) most, then Paperbark, Classic
+# Cream, Surfmist, Woodland Grey, Windspray, Manor Red
+AU_SHED_ROOFS = ("q2", "q2", "q2", "q8", "q7", "q1", "q3", "q5", "q10")
 
 
 def region_style(lat, lon):
@@ -1167,6 +1173,13 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     if attrs.get("pier"):           # a quay structure alongside one (ships.pier_alongside): a low deck
         return ships.pier_spec(ring, seed)
     style = region_style(lat, lon)
+    # (an Australian house's family by its era, au_era: its roofs, walls, pitch, storeys, stumps, verandah, eaves)
+    fam = None
+    if style.name in AU_STYLES and attrs.get("_au_era") is not None:
+        import au_era
+        fam = au_era.family_of(attrs, lat, lon, rural)
+    style_pitch = fam.pick_pitch(_hash01(seed, "au pitch")) if fam is not None else style.pitch
+    house_max = 450.0 if fam is not None else 260.0      # m2: an untagged footprint up to this is a house
     _, _, hl, hw = oriented_box(ring)
     box_fill = area / max(4 * hl * hw, 1e-6)
     cls = (attrs.get("class") or "").lower()
@@ -1330,11 +1343,11 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             # Bishop's and Moab's photos (2026-10-14): one-storey shops with false fronts, ranch houses
             nf = 1 if seed < WEST_TOWN_ONE_STOREY else 2
         elif style.name in AU_STYLES and cls != "apartments" and (
-                cls in HOUSE_CLASSES or (area < 260 and not shop and not industrial)):
+                cls in HOUSE_CLASSES or (area < house_max and not shop and not industrial)):
             # a Queensland suburb's untagged detached houses are mostly single-storey low-set (the regional
             # towns, Brisbane's outer suburbs): QLD_ONE_STOREY of them one storey (hashed on the footprint's own seed), the rest two;
             # a high-set house is one raised storey (Spec.hs, below), never counted as a second one
-            nf = 1 if _hash01(seed, "qstoreys") < QLD_ONE_STOREY else 2
+            nf = 1 if _hash01(seed, "qstoreys") < (fam.one if fam is not None else QLD_ONE_STOREY) else 2
         elif cls in HOUSE_CLASSES or (area < 220 and not shop):
             nf = 1 if seed < 0.3 else 2
         elif industrial:
@@ -1363,7 +1376,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     elif roof_given == "round":
         roof = "round"                              # (a barrel vault: hangars, halls; was drawn gabled)
     else:
-        detached_house = (cls in HOUSE_CLASSES or (area < 260 and not shop)) and not industrial and not row
+        detached_house = (cls in HOUSE_CLASSES or (area < house_max and not shop)) and not industrial and not row
         if measured_rise is not None and not church:
             # France's measured roofs (bdtopo.py: IGN BD TOPO's roof rise, no shape): flat under RISE_FLAT_M, else a
             # pitched roof of the region's forms (Aix-en-Provence's old town, rises of 1.2-4.5 m: attached houses
@@ -1381,9 +1394,14 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         elif barn:
             roof = "gabled"
         elif shed and area < 80:
-            roof = "gabled" if seed > 0.4 else "flat"
+            if style.name in AU_STYLES:     # (a garden or farm shed: a low gable or a skillion of corrugated sheet)
+                roof = "gabled" if seed > 0.4 else "skillion"
+            else:
+                roof = "gabled" if seed > 0.4 else "flat"
         elif detached_house:
-            if style.flat and _hash01(seed, "flat roof") < style.flat:
+            if fam is not None:
+                roof = "gabled" if _hash01(seed, "au hip") < 1.0 - fam.hipped else "hipped"
+            elif style.flat and _hash01(seed, "flat roof") < style.flat:
                 roof = "flat"
             else:
                 roof = "gabled" if seed < 1.0 - style.hipped else "hipped"
@@ -1422,7 +1440,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         s1 = skeleton_rise(ring, attrs.get("_holes") if holed else ())
         if s1 > 0.3:
             rh_ = mapped_roof_h(roof, attrs.get("roof_height"))
-            k_ = rh_ / s1 if rh_ else dmath.tan(math.radians(style.pitch or PITCH.get(roof, PITCH["gabled"])))
+            k_ = rh_ / s1 if rh_ else dmath.tan(math.radians(style_pitch or PITCH.get(roof, PITCH["gabled"])))
             k_ = min(max(k_, dmath.tan(math.radians(MAPPED_PITCH[0]))), dmath.tan(math.radians(MAPPED_PITCH[1])))
             skel, skel_pitch = True, math.degrees(dmath.atan(k_))
             skel_cap = None if rh_ else SKEL_CAP_M
@@ -1444,7 +1462,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         elif attrs.get("roof_height") and np.isfinite(attrs["roof_height"]) and roof != "flat":
             h = max(2.5, h - float(attrs["roof_height"]))
         elif roof != "flat" and h_src != "ign_bdtopo_eave":     # (BD TOPO's height without a rise: the eaves')
-            h = max(2.5, h - roof_rise(roof, shw, style.pitch or PITCH.get(roof, PITCH["gabled"])))
+            h = max(2.5, h - roof_rise(roof, shw, style_pitch or PITCH.get(roof, PITCH["gabled"])))
         elif roof == "flat" and h_src == "ign_bdtopo" and measured_rise is not None \
                 and measured_rise >= RISE_FLAT_M:
             # a measured rise the outline cannot carry as a pitched roof (flattened above), or a block's lift housing:
@@ -1498,10 +1516,17 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             band = (BAND_OFFICE if seed < 0.5 else BAND_OFFICE2) if tall else BAND_PANEL
         else:
             u_brick = _hash01(seed, "brick")
-            detached = (cls in HOUSE_CLASSES or (area < 260 and not shop)) and not row and neighbours == 0
+            detached = (cls in HOUSE_CLASSES or (area < house_max and not shop)) and not row and neighbours == 0
             # (style.brick_house was 0.35)
-            brick = u_brick < brick_share(lat, lon) * (1.15 if row else style.brick_house if detached else 1.0) * ERA_BRICK.get(ep, 1.0)
-            if brick:
+            fam_wall = fam.pick_wall(_hash01(seed, "au wall")) if fam is not None and detached else None
+            if fam_wall is not None:
+                brick = fam_wall == "brick"
+            else:
+                brick = u_brick < brick_share(lat, lon) * (1.15 if row else style.brick_house if detached else 1.0) * ERA_BRICK.get(ep, 1.0)
+            if brick and fam_wall is not None:
+                band = BAND_BRICK
+                facade = f"bne_bld_fac_qbrick{fam.pick(fam.bricks, _hash01(seed, 'au brick'))[1:]}"
+            elif brick:
                 band = BAND_BRICK
                 bricks = style.brick_tints or BRICK_TINTS
                 facade = bricks[int(seed * 7919) % len(bricks)]
@@ -1518,9 +1543,9 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                     band = (BAND_SASH, BAND_TALL, BAND_PANEL)[int(seed * 104729) % 3]
         plain = False
     wall = None
-    house = (cls in HOUSE_CLASSES or (area < 260 and not shop and not industrial)) and not row and not shed \
+    house = (cls in HOUSE_CLASSES or (area < house_max and not shop and not industrial)) and not row and not shed \
         and not part \
-        and neighbours == 0 and area < 300         # a long "residential" block is not a house (Fells Point)
+        and neighbours == 0 and area < (450 if fam is not None else 300)    # a long "residential" block is not a house (Fells Point; an Australian family: homesteads, estates)
     if house and band is not BAND_BRICK and nf <= 3:
         # detached houses: siding in the East and South, stucco in the West; windows laid over the wall
         u = _hash01(seed, "wall")
@@ -1530,9 +1555,14 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             if u < acc:
                 kind = k
                 break
+        fam_wall = fam.pick_wall(_hash01(seed, "au wall")) if fam is not None else None
+        if fam_wall is not None:                # (an Australian family's: weatherboard or render, au_era)
+            kind = SIDING if fam_wall == "siding" else STUCCO
         if kind is not None:
             tints = style.wall_tints
-            if style.looks and kind in style.looks:     # the region's own paints (Queensland weatherboard)
+            if fam_wall == "siding":
+                wall = f"{SIDING}|{fam.pick(fam.sidings, _hash01(seed, 'wc'))}"
+            elif style.looks and kind in style.looks:     # the region's own paints (Queensland weatherboard)
                 own = style.looks[kind]
                 wall = f"{kind}|{own[int(_hash01(seed, 'wc') * len(own))]}"
             elif style.wood and kind == SIDING:   # chalets: stained wood
@@ -1673,6 +1703,10 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         roof_mat = custom_look(ROOF_METAL, (0.10, 0.14, 0.28))
     elif roof == "flat" and not (barn or shed) and _gen_ground_on() and parse_color(attrs.get("roof_color")) is None:
         roof_mat = membrane_look(seed, style)       # (no photo to read the roof's colour from: genground)
+    elif style.name in AU_STYLES and (barn or shed) and roof != "flat":
+        # (Australia's sheds: corrugated Colorbond / zincalume at its own repeat, AU_SHED_ROOFS; the standing-seam
+        # sheet's 6 m repeat read as a flat colour on a 3 m garden shed, Xavier 2026-12-06)
+        roof_mat = f"{ROOF_COLORBOND}|{AU_SHED_ROOFS[int(_hash01(seed, 'roof') * len(AU_SHED_ROOFS))]}"
     elif roof == "flat" or barn or shed:
         roof_mat = ROOF_FLAT if roof == "flat" else ROOF_METAL
         roof_mat = f"{roof_mat}|{int(_hash01(seed, 'roof') * len(ROOF_TINTS[roof_mat]))}"
@@ -1680,6 +1714,9 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         # a tall building's sloped or curved top with no roof material mapped: metal (the Chrysler Building's
         # stainless-steel arches came out in the region's asphalt shingles; Overture drops OSM's stainless_steel)
         roof_mat = f"{ROOF_METAL}|{int(_hash01(seed, 'roof') * len(ROOF_TINTS[ROOF_METAL]))}"
+    elif fam is not None:     # an Australian family's roofs (au_era)
+        mat, tint = fam.pick_roof(_hash01(seed, "au roof"), _hash01(seed, "roof"))
+        roof_mat = f"{ROOF_COLORBOND if mat == 'cb' else ROOF_QTILE}|{tint}"
     else:       # the region's pitched roofs (the US: slate or shingle by the seed, their first four tints)
         mat, tints = style.roofs[min(int(seed * len(style.roofs)), len(style.roofs) - 1)]
         roof_mat = f"{mat}|{tints[int(_hash01(seed, 'roof') * len(tints))]}"
@@ -1709,8 +1746,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             facade = f"{SIDING}|{int(_hash01(seed, 'sc') * (len(tints) - 2))}"
     # a front porch (the photos of Lancaster, Ocean City, Frederick, Moab: most houses have one): pitched-roof
     # houses, a regional share; doors() puts it on the front door's wall
-    porch = (house and roof != "flat" and not barn and not shed and area < 300
-             and _hash01(seed, "porch") < style.porch)
+    porch = (house and roof != "flat" and not barn and not shed and area < (450 if fam is not None else 300)
+             and _hash01(seed, "porch") < (fam.porch if fam is not None else style.porch))
     if porch:   # pitched roofs draw the walls on the oriented box: an L-shaped house's door wall can be inside it
         _, _, hl, hw = oriented_box(ring)
         porch = area >= 0.9 * 4 * hl * hw
@@ -1739,7 +1776,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         # a detached house on stumps (timber: SIDING walls) or on a masonry base (brick, render): see highset()
         wk = wall.split("|")[0] if wall else None
         if wk == SIDING:
-            hs = (HS_TIMBER, None, 0.0, HS_LOWSET_SHARE if style.name == "australia" else AU_LOWSET_SOUTH)
+            hs = (HS_TIMBER, None, 0.0, HS_LOWSET_SHARE if style.name == "australia" else AU_LOWSET_SOUTH) \
+                if fam is None else (HS_TIMBER, None, 0.0, fam.low, fam.high)    # (a family's: high-set on flat ground too)
         elif wk == STUCCO:
             hs = (HS_RENDER, wall, SIDING_UV_M)
         elif band is BAND_BRICK and facade.startswith("bne_bld_fac_qbrick"):
@@ -1751,7 +1789,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         # doors() adds the carport and the water tank (they need the neighbours and the road)
         old = (wall is not None and wall.split("|")[0] == SIDING) or (
             band is BAND_BRICK and facade.startswith("bne_bld_fac_qbrick"))
-        qld = {"eave": QLD_EAVE_M[0] + QLD_EAVE_M[1] * _hash01(seed, "qeave"),
+        eave_ = fam.eave if fam is not None else QLD_EAVE_M
+        qld = {"eave": eave_[0] + eave_[1] * _hash01(seed, "qeave"),
                "old": bool(old), "awn": bool(old) and _hash01(seed, "qawn") < QLD_AWNING,
                "solar": _hash01(seed, "qsolar") < QLD_SOLAR,
                "whirly": (1 + (_hash01(seed, "qwhirly2") < QLD_WHIRLY2)) if _hash01(seed, "qwhirly") < QLD_WHIRLY else 0,
@@ -1768,11 +1807,13 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                 porch=porch, cls=cls,
                 deck=garage and roof == "flat",
                 pitch=math.degrees(dmath.atan2(dome_rise(roof, hw, rh), max(float(hw), 0.1))) if roof in DOME_ROOFS
-                else (mapped_pitch(roof, shw, attrs.get("roof_height")) or style.pitch),
+                else (mapped_pitch(roof, shw, attrs.get("roof_height")) or style_pitch),
                 gable=gable, hs=hs, qld=qld,
                 # a Queensland building that may stand on a main street: doors() decides its footpath awning (Spec.awn)
+                # (never a house: a flat-roofed house's awning came out as a slab over its own roof, Bundaberg
+                # 24.876 S 152.357 E, Xavier 2026-12-06)
                 awn={} if style.name in AU_STYLES and qld is None and roof == "flat" and not (
-                    shed or barn or church or garage or industrial or terminal or plain) else None,
+                    shed or barn or church or garage or industrial or terminal or plain or (house and not shop)) else None,
                 au=bool(lat is not None and lon is not None and climate.in_australia(lat, lon)) or None,
                 across=across, hi=hi, roof_h=mapped_roof_h(roof, attrs.get("roof_height")), hf=hf, skel=skel,
                 skel_cap=skel_cap, slope_dir=_slope_dir(roof, attrs.get("roof_direction")))
@@ -2255,7 +2296,8 @@ def _hs_floor(spec, gmin, gmax):
         return None
     seed = spec.seed
     if hs[0] == HS_TIMBER:
-        if drop >= HS_DROP_M:
+        if drop >= HS_DROP_M or (len(hs) > 4 and _hash01(seed, "au highset") < hs[4]):
+            # (on a slope; or an Australian family's high-set house on flat ground too: a Queenslander, au_era)
             return max(gmin + HS_FLOOR_M + HS_FLOOR_SPAN_M * _hash01(seed, "hsfloor"), gmax + HS_UPHILL_MIN_M)
         if _hash01(seed, "lowset") < (hs[3] if len(hs) > 3 else HS_LOWSET_SHARE):
             return gmax + HS_LOWSET_M[0] + HS_LOWSET_M[1] * _hash01(seed, "lowsetm")
@@ -6412,12 +6454,31 @@ def ml_box_centres(f, frame):
     return got
 
 
+AU_ERA = os.environ.get("BNE_AU_ERA", "on").lower() not in {"off", "false", "0"}
+
+
+def _au_eras(f, rf):
+    """au_era.of_layer for an Australian buildings layer (its centre in Australia), else None."""
+    if not AU_ERA or not isinstance(f, mapgeom.Features) or not len(f.lonlat):
+        return None
+    ll = f.lonlat
+    lat = float(ll[:, 1].min() + ll[:, 1].max()) / 2
+    lon = float(ll[:, 0].min() + ll[:, 0].max()) / 2
+    if not climate.box_australia(lat, lon):
+        return None
+    state = climate.au_state(lat, lon)
+    if state is None:
+        return None
+    import au_era
+    return au_era.of_layer(f, rf if isinstance(rf, mapgeom.Features) else None, state)
+
+
 def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=(), west_town=False, roads_xy=None,
                    tunnels_xy=None, garages_xy=None, supports=None, bridges_xy=None, water_xy=None, decks=None,
                    ml_roads_xy=None, ways_xy=None, skip=frozenset(), min_size=None, own=None, house_land_layers=(),
                    passage_xy=None, rails_xy=None, roofs=None, photo=None, bag3d=None, tanks=None,
                    industrial=None, parts_min_top=None, nyc=None, carriageways=None, clear_stats=None, years=None,
-                   colours=None, structures=None):
+                   colours=None, structures=None, road_layers=None):
     """[(Spec, gmin, gmax)] of the buildings whose footprint centroid is in the tile [x0, x1) x [y0, y1) (own: the
     tile's box when it says which points are its own, roads.box_owns: a geotile's)
     (anchor frame), rings relative to (x0, y0). layers: mapgeom.Features of buildings (one per map cell; a
@@ -6435,7 +6496,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     takes the record's parts (its setbacks), drawn as the map's parts are. carriageways: carriageway_segments' roads,
     the footprints kept off them (road_clearance; clear_stats its counts). years: osmyears.Fetch, OSM's construction
     years by way (a building's _year, its parts' too: era, tower_era). colours: osmcolours.Fetch, OSM's colours by way
-    or relation, a building's or a part's facade_color / roof_color where Overture's is empty."""
+    or relation, a building's or a part's facade_color / roof_color where Overture's is empty. road_layers: the road
+    layers of the same map cells as layers, in the same order (an Australian house's era reads its streets: au_era)."""
     year_idx = years.years() if years is not None else None
     col_idx = osmcolours.Index(colours.colours()) if colours is not None else None
     # building id -> [(ring in the anchor frame, (own height, bottom), own attrs)]
@@ -6453,11 +6515,13 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     # (the mapped chimneys: those OSM maps as buildings by their way, the others drawn after the loop)
     pp_records, pp_free = _power_structures(frame, x0, y0, x1, y1, structures)
     rings, attrs, looks, mins = [], [], [], []
-    for f in layers:
+    for li_, f in enumerate(layers):
         if f is None or len(f.kind) == 0:
             continue
         a = f.attrs
         ids = getattr(f, "ids", None)
+        # (Australia: each house's era and family from its map cell, au_era.of_layer; plan() reads at["_au_era"])
+        au_eras = _au_eras(f, road_layers[li_] if road_layers is not None and li_ < len(road_layers) else None)
         rows = range(len(f.kind))
         ml_c = None
         if isinstance(f, mapgeom.Features):     # only the buildings whose centre may be in the tile (the exact test below)
@@ -6535,6 +6599,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                         at["height"] = float(pp_records[rec_][1])
             if key is not None:         # (plan's random choices keyed on the feature, not where the anchor puts it)
                 at["seed_id"] = str(key)
+            if au_eras is not None and au_eras[i] is not None:
+                at["_au_era"] = au_eras[i]
             if row_years is not None and row_years.get(i):
                 at["_year" if OSM_YEARS_ALL_ERAS else "_osm_year"] = int(row_years[i])
             if roofs is not None:
@@ -8182,6 +8248,7 @@ def road_tile_items(
         own=box if hasattr(box, "owns") else None,
         part_layers=[c.layers.get("building_parts") for c in cds],
         roofs=measured_roofs(md, frame, x0, y0, x1, y1),
+        road_layers=[c.layers.get("roads") for c in cds],
         photo=photo,
         bag3d=bag3d,
         nyc=nyc,
@@ -8719,7 +8786,7 @@ def far_items(frame, tile, ty, md, ground, lamp_region=None, urban_fn=None, widt
     cds = mapcells.load_cells(md, keys, layers)
     items = tile_buildings(frame, x0, y0, x1, y1, [c.layers.get("buildings") for c in cds], ground, own=own,
                            part_layers=[c.layers.get("building_parts") for c in cds], nyc=nyc, years=years,
-                           colours=colours,
+                           colours=colours, road_layers=[c.layers.get("roads") for c in cds],
                            house_land_layers=[c.layers.get("land_use") for c in cds],
                            roofs=measured_roofs(md, frame, x0, y0, x1, y1),
                            west_town=district_town(frame, tile, ty, md),
