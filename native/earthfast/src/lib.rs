@@ -98,6 +98,7 @@ mod levelrules;
 mod tapers;
 mod islands;
 mod aubuild;
+mod aulots;
 mod austates;
 mod aulines;
 mod ribbons;
@@ -6830,6 +6831,9 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<austates::AuStates>()?;
     m.add_function(wrap_pyfunction!(aubuild::qld_brick_uv, m)?)?;
     m.add_function(wrap_pyfunction!(aubuild::au_fence_keep, m)?)?;
+    m.add_function(wrap_pyfunction!(aulots::au_lot_fences, m)?)?;
+    m.add_function(wrap_pyfunction!(aulots::au_trim, m)?)?;
+    m.add_function(wrap_pyfunction!(aulots::au_solar, m)?)?;
     m.add_function(wrap_pyfunction!(aulines::line_dists, m)?)?;
     m.add_function(wrap_pyfunction!(aulines::lines_clear, m)?)?;
     m.add_function(wrap_pyfunction!(aulines::line_nearest, m)?)?;
@@ -8095,6 +8099,9 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // outlines, climate.au_state / in_australia); aulines (line_nearest, segs_min_dist, lines_clear, line_dists:
     // aurails' / kantstolpar's / warnsigns' distance tests); bld_roof's au / gable options and bld_lid's uv_v (the AU
     // eaves, rake, gable infill and roof sheet scale); credit_features' veg:nvis
-    m.add("VERSION", 699)?;  // (699: Australian scenery, above the friday merge's 698; 698: winter's far slot leases above the roads' 697, friday merge; 694: QP_FORMAT 11 landing knot bounds whatever the centre's credit, tq255; roads-worse-fix holds 693: the branch landing second renumbers above the other; 690: QP_FORMAT 10 landing_dig, tq252 (R2's profile_pin_field qtaper and the face-edge holds cut in tq259 r15, Codex r259m); 687: roadsys_end_digs, tq240 S1; 688: square.rs keep, SQ_FORMAT 3: a deck end at a tunnel's mouth keeps its ground; 689: keep_ends pass, dig_w = max(kept base, mouth), roadsys_pins_legacy kw, roadsys_end_digs removed, SQ_FORMAT 4)
+    // 700: AU housing v2 (the AU branch's second number, to fold into its one number at the merge): aulots::au_lot_fences
+    // (the lots' boundary fences, whole), au_trim (an _AuRoof's soffit, fascia, gutters, barge boards, downpipes),
+    // au_solar (its solar array); aubuild::FenceKeep shared with au_fence_keep
+    m.add("VERSION", 701)?;  // (701: au_lot_fences front / low kinds, 15 params (a 700 build crashed the road blocks); 700: AU housing v2; 699: Australian scenery, above the friday merge's 698; 698: winter's far slot leases above the roads' 697, friday merge; 694: QP_FORMAT 11 landing knot bounds whatever the centre's credit, tq255; roads-worse-fix holds 693: the branch landing second renumbers above the other; 690: QP_FORMAT 10 landing_dig, tq252 (R2's profile_pin_field qtaper and the face-edge holds cut in tq259 r15, Codex r259m); 687: roadsys_end_digs, tq240 S1; 688: square.rs keep, SQ_FORMAT 3: a deck end at a tunnel's mouth keeps its ground; 689: keep_ends pass, dig_w = max(kept base, mouth), roadsys_pins_legacy kw, roadsys_end_digs removed, SQ_FORMAT 4)
     Ok(())
 }

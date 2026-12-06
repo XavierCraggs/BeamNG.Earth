@@ -37,25 +37,60 @@ class FenceTest(unittest.TestCase):
                 self.assertEqual(len({r[0] for r in rows}), 1, "one kind and colour a house")
             else:
                 self.assertTrue(all(r[6] == 1.3 for r in rows), "the stock fence is untouched")
-    def test_side_and_rear_fences_start_at_the_front_building_line(self):
-        """The user, in game: a lone paling panel in a front yard looked wrong; the tall fences are on the side and rear boundaries."""
-        ring = np.array([(-6.0, 22.0), (6.0, 22.0), (6.0, 31.0), (-6.0, 31.0)])
-        spec = buildings.Spec(seed=("fence", 3), au=True)
-        roads_ = (np.array([[-40.0, 0.0]]), np.array([[80.0, 0.0]]), np.array([3.5]))
-        args = (spec, ring, ring[0], np.array([1.0, 0.0]), 12.0, np.array([0.0, -1.0]), 10.0)
-        rows = buildings._au_side_fences(*args, [(spec, ring)], ring.mean(0)[None], roads_)
-        self.assertGreater(len(rows), 6)
-        self.assertEqual(len({r[0] for r in rows}), 1, "one kind and colour a house")
-        self.assertTrue(all(r[0].startswith("au_fence") and r[6] == buildings.AU_FENCE_H for r in rows))
-        self.assertTrue(all(r[2] >= 22.0 for r in rows), "none in the front yard")
-        sides = [r for r in rows if abs(abs(r[1]) - 6.0 - buildings.AU_SIDE_GAP_M) < 0.01]
-        self.assertGreaterEqual(len(sides), 4, "both sides")
-        self.assertTrue(any(abs(r[2] - (31.0 + buildings.AU_REAR_M)) < 0.01 for r in rows), "and the rear")
-        # a neighbour's house in the way takes that piece out
-        other = np.array([(7.0, 24.0), (19.0, 24.0), (19.0, 33.0), (7.0, 33.0)])
-        some = buildings._au_side_fences(*args, [(spec, ring), (spec, other)], np.array([ring.mean(0), other.mean(0)]), roads_)
-        self.assertLess(len(some), len(rows))
-        self.assertTrue(all(not (7.0 < r[1] < 19.0 and 24.0 < r[2] < 33.0) for r in some))
+    def _street(self, gap=6.0, slope=None):
+        """Two houses side by side facing a road (y = -14), one behind them facing the next road (y = 70)."""
+        road = [(np.array([(-80.0, -14.0), (80.0, -14.0)]), 4.0), (np.array([(-80.0, 70.0), (80.0, 70.0)]), 4.0)]
+        rings = [np.array([(-12.0 - gap / 2, 0.0), (-gap / 2, 0.0), (-gap / 2, 10.0), (-12.0 - gap / 2, 10.0)]),
+                 np.array([(gap / 2, 0.0), (12.0 + gap / 2, 0.0), (12.0 + gap / 2, 10.0), (gap / 2, 10.0)]),
+                 np.array([(-6.0, 36.0), (6.0, 36.0), (6.0, 46.0), (-6.0, 46.0)])]
+        items = []
+        for k, ring in enumerate(rings):
+            for i in range(200):
+                spec = buildings.plan(ring, {"class": "house", "seed_id": f"lot{k}-{i}"}, lat=-27.47, lon=153.03)
+                if spec.roof != "flat":
+                    break
+            items.append((spec, 0.0, 0.0))
+        return buildings.doors(items, road, 0.0, 0.0, z_at=slope)
+
+    def test_neighbours_share_one_side_fence_half_way_between_them(self):
+        """Xavier 2026-12-05: neighbours share a fence; before, each house had its own 1.5 m off its walls (two fences
+        3 m apart, with gaps where a panel touched a building)."""
+        rows = [r for r in self._street() if str(r[0]).startswith("au_fence")]
+        mid = [r for r in rows if abs(r[1]) < 0.1 and r[4] % 180.0 == 90.0 and r[2] > 0]     # (behind the fronts)
+        self.assertGreaterEqual(len(mid), 2, "a side fence on the shared boundary, half way between the walls")
+        self.assertEqual(len({r[0] for r in mid}), 1, "one fence: one kind and colour")
+        self.assertFalse([r for r in rows if 0.5 < abs(abs(r[1]) - 3.0) < 1.6 and r[4] % 180.0 == 90.0 and r[2] < 10],
+                         "no second fence beside it")
+        self.assertTrue(all(r[6] == buildings.AU_FENCE_H for r in rows if r[2] > 0))
+
+    def test_back_to_back_lots_share_the_block_midline(self):
+        rows = [r for r in self._street() if str(r[0]).startswith("au_fence")]
+        rear = [r for r in rows if r[4] % 180.0 == 0.0 and r[2] > 15.0]
+        self.assertTrue(rear)
+        self.assertTrue(all(abs(r[2] - 28.0) < 0.1 for r in rear), sorted({r[2] for r in rear}))     # (-14 + 4 and 70 - 4)
+
+    def test_a_side_fence_is_whole_panels_end_to_end_on_the_ground(self):
+        rows = [r for r in self._street(slope=lambda x, y: 0.1 * np.asarray(y)) if str(r[0]).startswith("au_fence")]
+        side = sorted((r for r in rows if abs(r[1]) < 0.1 and r[4] % 180.0 == 90.0 and r[2] > 0), key=lambda r: r[2])
+        ys = [r[2] for r in side]
+        self.assertTrue(all(b_ - a_ <= buildings.FENCE_SEG_M + 1e-6 for a_, b_ in zip(ys, ys[1:])), ys)
+        for r in side:      # on the ground: the lowest of its ends and middle (z = 0.1 y)
+            self.assertAlmostEqual(r[3], round(0.1 * (r[2] - buildings.FENCE_SEG_M / 2), 2), delta=0.02)
+
+    def test_a_shared_boundary_is_one_fence_not_two(self):
+        """The two lots' lines on one boundary overlap: the later lot's are cut to what the earlier one leaves."""
+        rows = [r for r in self._street() if str(r[0]).startswith("au_fence")]
+        for k, r in enumerate(rows):
+            for q in rows[k + 1:]:
+                if r[4] % 180.0 == q[4] % 180.0:
+                    self.assertGreater(math.hypot(r[1] - q[1], r[2] - q[2]), 0.5, (r, q))     # (a short piece: two panels overlap)
+
+    def test_offset_ring_and_simplify(self):
+        ring = np.array([(0.0, 0), (20, 0), (20, 14), (9, 14), (9, 8), (0, 8)])
+        o = buildings.offset_ring(ring, [0.5, 0.5, 0.0, 0.5, 0.5, 0.0])
+        np.testing.assert_allclose(o, [(0, -0.5), (20.5, -0.5), (20.5, 14), (8.5, 14), (8.5, 8.5), (0, 8.5)], atol=1e-9)
+        jog = np.array([(0.0, 0), (6, 0), (6, 0.2), (12, 0.2), (12, 9), (0, 9)])
+        self.assertEqual(len(buildings._ring_simplify(jog, buildings.AU_ROOF_JOG_M)), 4)
 
     def test_a_house_in_australia_has_tall_fences_behind_its_front_wall_only(self):
         road = [(np.array([(-80.0, -14.0), (80.0, -14.0)]), 4.0)]
