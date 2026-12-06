@@ -1908,6 +1908,8 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False):
         LOBBY_BAND if lobby else None)
     if len(mid) and band is BAND_BRICK and not spec.wall and not spec.plain and spec.facade.startswith("bne_bld_fac_qbrick"):
         _qld_brick_scale(spec, ring, P, UV, mid)        # one brick scale on every face
+    if len(mid) and spec.qld and spec.qld.get("gdoor"):
+        P, UV, mid = _au_garage_cut(m, spec, P, UV, mid, band, mat_idx)     # no window over a front garage's door
     if len(mid):
         m.quads(P, UV, mid, mats)
 
@@ -3050,14 +3052,17 @@ CARPORT_W, CARPORT_L, CARPORT_H, CARPORT_FALL, CARPORT_SIDE_M = 3.0, 6.0, 2.4, 0
 # estate home (the garage is part of its outline: the door is drawn proud of the wall at the driveway end), a closed
 # single garage beside an older house in the carport's place, a free-standing one at the end of a side drive behind
 # a Federation house or a bungalow
-AU_GARAGE_FRONT_MIN_M = 9.5         # m of front wall at least (a double door and the front door beside it)
+AU_GARAGE_FRONT_MIN_M = 7.5         # m of front wall at least (a single door and the front door beside it) ...
+AU_GARAGE_DOUBLE_M = 11.0           # ... and for a double door (the front door and a window beside it)
 AU_GARAGE_DOOR = (4.8, 2.1, 2.5)    # m: double door width, height; single door width
 AU_GARAGE_END_M = 0.5               # m from the driveway end of the front wall to the door
-AU_GARAGE_LINTEL_M = 0.45           # m of plain wall over the door (the window sheet's windows hidden)
 AU_GARAGE_OUT_M = 0.03              # m proud of the wall
 AU_GARAGE_REAR_W, AU_GARAGE_REAR_L, AU_GARAGE_REAR_GAP_M = 3.4, 6.0, 2.0     # m: the free-standing garage, its gap behind
 AU_GARAGE_WALL_H = 2.6              # m: a garage's wall at its high side (the skillion falls CARPORT_FALL)
 AU_GARAGE_DOORS = (0, 1, 2, 3)      # HS_ROLLER looks: charcoal, grey, Surfmist-ish, light grey
+AU_GARAGE_SIDE_M = 0.4              # m of the front wall cleared of windows each side of the garage door ...
+AU_GARAGE_CLEAR_M = 0.45            # ... and over it (_au_garage_cut)
+AU_GARAGE_PLANE_M = 0.2             # m: a wall quad this near the front wall's plane is on it
 AWN_OUT, AWN_DROP, AWN_Z, AWN_MAX = 0.5, 0.3, 2.65, 4       # projection, fall, the hood's top over the floor, most per house
 TANK_D, TANK_H, TANK_SIDES = (2.5, 3.5), 2.0, 12
 # footpath awnings (shop verandahs, Spec.awn, set by doors(), drawn by _qld_verandah): a Colorbond skillion over the footpath of a
@@ -7358,7 +7363,8 @@ def _au_front_garage_site(spec, a, d, Le, out, f, off):
     end = al + d * Le if sgn > 0 else al
     s_in = -d * sgn
     p0 = end + s_in * AU_GARAGE_END_M + out * AU_GARAGE_OUT_M
-    return {"p0": p0, "p1": p0 + s_in * AU_GARAGE_DOOR[0], "out": out}
+    w = AU_GARAGE_DOOR[0] if Le >= AU_GARAGE_DOUBLE_M else AU_GARAGE_DOOR[2]
+    return {"p0": p0, "p1": p0 + s_in * w, "out": out}
 
 
 def _au_plain_look(spec):
@@ -7384,11 +7390,98 @@ def _au_garage_door(m, spec, gnd, mat_idx):
     nrm = np.array([*out, 0.0])
     _oquad(m, [(p0[0], p0[1], zb), (p1[0], p1[1], zb), (p1[0], p1[1], zt), (p0[0], p0[1], zt)], nrm,
            ((0.0, zb / su), (w / su, zb / su), (w / su, zt / su), (0.0, zt / su)), door)
+
+
+def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx):
+    """The walls' quads (building_walls_np's P (n, 12), UV (n, 8), mid (n,)) with the front garage's stretch of the front
+    wall (Spec.qld["gdoor"]) cleared from the ground to AU_GARAGE_CLEAR_M over the door: the laid-over windows (slot 2)
+    there dropped; a window sheet's quad (face brick) cut at the window bays' edges round the door (whole bays, never a
+    window cut in half: the sheet's plain strips are on its bay edges) and the cut's lower part drawn in the house's
+    plain look instead (_au_plain_look). Python on the few front-garage houses; the kernel's own door strip is for one
+    front door."""
+    g = spec.qld["gdoor"]
+    out = np.array(g["out"], np.float64)
+    p0 = np.array(g["p0"], np.float64) - out * AU_GARAGE_OUT_M
+    p1 = np.array(g["p1"], np.float64) - out * AU_GARAGE_OUT_M
+    w = float(math.hypot(*(p1 - p0)))
+    if w < 1.0:
+        return P, UV, mid
+    dvec = (p1 - p0) / w
+    g_lo, g_hi = -AU_GARAGE_SIDE_M, w + AU_GARAGE_SIDE_M         # the stretch to clear, along dvec from p0
+    P3 = np.asarray(P, np.float64).reshape(-1, 4, 3)
+    U2 = np.asarray(UV, np.float64).reshape(-1, 4, 2)
+    rel = P3[:, :, :2] - p0[None, None]
+    sd = rel[:, :, 0] * dvec[0] + rel[:, :, 1] * dvec[1]          # along the wall
+    od = rel[:, :, 0] * out[0] + rel[:, :, 1] * out[1]            # off its plane
+    z = P3[:, :, 2]
+    zg = float(z.min())
+    on = (np.abs(od).max(1) < AU_GARAGE_PLANE_M) & (sd.max(1) > g_lo) & (sd.min(1) < g_hi)
+    if not on.any():
+        return P, UV, mid
+    keepP, keepU, keepM = [], [], []
     look, uvm = _au_plain_look(spec)
-    zl = zt + AU_GARAGE_LINTEL_M
-    q0, q1 = p0 - (p1 - p0) / w * 0.15, p1 + (p1 - p0) / w * 0.15     # (a little wider than the door)
-    _oquad(m, [(q0[0], q0[1], zt), (q1[0], q1[1], zt), (q1[0], q1[1], zl), (q0[0], q0[1], zl)], nrm,
-           ((0.0, zt / uvm), ((w + 0.3) / uvm, zt / uvm), ((w + 0.3) / uvm, zl / uvm), (0.0, zl / uvm)), mat_idx[look])
+    plain = mat_idx[look]
+    nrm = np.array([*out, 0.0])
+    bays = float(band[1]) if band and len(band) > 1 and band[1] else 0.0
+
+    def piece(k, a, b, za, zb):
+        """Quad k's part between along-wall a..b and heights za..zb, its UVs interpolated (u along the wall, v up)."""
+        s_, z_, uv_ = sd[k], z[k], U2[k]
+        i0, i1 = int(np.argmin(s_ + z_ * 1e-6)), int(np.argmax(s_ - z_ * 1e-6))
+        ka, kb = s_[i1] - s_[i0], float(z_.max() - z_.min())
+        su = (uv_[i1, 0] - uv_[i0, 0]) / ka if abs(ka) > 1e-9 else 0.0
+        top, bot = int(np.argmax(z_)), int(np.argmin(z_))
+        sv = (uv_[top, 1] - uv_[bot, 1]) / kb if kb > 1e-9 else 0.0
+        o_ = float(od[k].mean())
+        out_p, out_u = [], []
+        for (ss, zz) in ((a, za), (b, za), (b, zb), (a, zb)):
+            xy = p0 + dvec * ss + out * o_
+            out_p.append((xy[0], xy[1], zz))
+            out_u.append((uv_[i0, 0] + su * (ss - s_[i0]), uv_[bot, 1] + sv * (zz - z_[bot])))
+        n_old = np.cross(P3[k, 1] - P3[k, 0], P3[k, 2] - P3[k, 0])
+        n_new = np.cross(np.subtract(out_p[1], out_p[0]), np.subtract(out_p[2], out_p[0]))
+        if float(dnp.dot(n_old, n_new)) < 0:
+            out_p, out_u = out_p[::-1], out_u[::-1]
+        return out_p, out_u, (su, uv_[i0, 0] - su * s_[i0])
+    for k in range(len(mid)):
+        if not on[k]:
+            keepP.append(P3[k])
+            keepU.append(U2[k])
+            keepM.append(mid[k])
+            continue
+        if int(mid[k]) == 2:            # a laid-over window on the stretch: none
+            continue
+        a, b = float(sd[k].min()), float(sd[k].max())
+        za, zb = float(z[k].min()), float(z[k].max())
+        zc = min(zb, zg + AU_GARAGE_DOOR[1] + AU_GARAGE_CLEAR_M)
+        if zc <= za + 0.05:
+            keepP.append(P3[k])
+            keepU.append(U2[k])
+            keepM.append(mid[k])
+            continue
+        c0, c1 = max(a, g_lo), min(b, g_hi)
+        if bays > 0 and int(mid[k]) == 0:       # (the window sheet: out to its bays' edges, u = k / bays)
+            _, _, (su, u0) = piece(k, a, b, za, zb)
+            if abs(su) > 1e-9:
+                ua, ub = sorted((u0 + su * c0, u0 + su * c1))
+                ua, ub = math.floor(ua * bays) / bays, math.ceil(ub * bays) / bays
+                ca, cb = sorted(((ua - u0) / su, (ub - u0) / su))
+                c0, c1 = max(a, ca), min(b, cb)
+        parts = [(a, c0, za, zb), (c1, b, za, zb)]
+        if zb > zc + 0.05:
+            parts.append((c0, c1, zc, zb))          # the wall over the cleared stretch keeps its sheet
+        for (pa, pb, qa, qb) in parts:
+            if pb - pa > 0.02:
+                pp, uu, _ = piece(k, pa, pb, qa, qb)
+                keepP.append(np.array(pp))
+                keepU.append(np.array(uu))
+                keepM.append(mid[k])
+        pp, _, _ = piece(k, c0, c1, za, zc)
+        _oquad(m, pp, nrm, ((c0 / uvm, za / uvm), (c1 / uvm, za / uvm), (c1 / uvm, zc / uvm), (c0 / uvm, zc / uvm)), plain)
+    if not keepM:
+        return np.zeros((0, 12)), np.zeros((0, 8)), np.zeros(0, np.asarray(mid).dtype)
+    return (np.ascontiguousarray(np.array(keepP).reshape(-1, 12)), np.ascontiguousarray(np.array(keepU).reshape(-1, 8)),
+            np.ascontiguousarray(np.array(keepM, dtype=np.asarray(mid).dtype)))
 
 
 def _au_garage_box(m, spec, z_eave, gnd, mat_idx):
