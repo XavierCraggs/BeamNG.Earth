@@ -73,12 +73,26 @@ pub fn au_era_outlines<'py>(py: Python<'py>, ll: PyReadonlyArray2<'py, f64>, s: 
         for (k, p) in pts.iter().enumerate() {
             let (bx, by) = key(p);
             let mut best = f64::INFINITY;
-            for dx in -1..=1 {
-                for dy in -1..=1 {
+            // (its own bin first, then the 8 round it, each skipped when its box lies farther than the best so far)
+            for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)] {
+                {
+                    if best.is_finite() {
+                        let (x0, y0) = ((bx + dx) as f64 * bin_m, (by + dy) as f64 * bin_m);
+                        let ex = (x0 - p[0]).max(0.0).max(p[0] - (x0 + bin_m));
+                        let ey = (y0 - p[1]).max(0.0).max(p[1] - (y0 + bin_m));
+                        if ex * ex + ey * ey > best * best * (1.0 + 1e-6) + 1e-9 {
+                            continue;
+                        }
+                    }
                     if let Some(v) = bins.get(&(bx + dx, by + dy)) {
                         for &j in v {
                             if own[j] != own[k] {
-                                let d = (p[0] - pts[j][0]).dhypot(p[1] - pts[j][1]);
+                                let (dx_, dy_) = (p[0] - pts[j][0], p[1] - pts[j][1]);
+                                // (only a point that may be nearer costs a hypot: the least hypot is the same)
+                                if best.is_finite() && dx_ * dx_ + dy_ * dy_ > best * best * (1.0 + 1e-9) {
+                                    continue;
+                                }
+                                let d = dx_.dhypot(dy_);
                                 if d < best {
                                     best = d;
                                 }
