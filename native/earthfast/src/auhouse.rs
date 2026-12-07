@@ -1184,3 +1184,108 @@ pub fn au_seg_gaps<'py>(py: Python<'py>, p: PyReadonlyArray2<'py, f64>, q: PyRea
     }).collect();
     out.into_pyarray(py)
 }
+
+/// buildings._prism into the mesh: the four sides of a thin upright box.
+#[allow(clippy::too_many_arguments)]
+fn prism_m(m: &mut BldMesh, c: P2, u: P2, hx: f64, hy: f64, z0: f64, z1: f64, mat: Mat) {
+    let (v0, v1) = (-u[1], u[0]);
+    let k: Vec<P2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].iter()
+        .map(|&(sx, sy): &(f64, f64)| [(c[0] + u[0] * sx * hx) + v0 * sy * hy, (c[1] + u[1] * sx * hx) + v1 * sy * hy])
+        .collect();
+    for i in 0..4 {
+        let (a, b) = (k[i], k[(i + 1) % 4]);
+        m.put_quad([at(a, z0), at(b, z0), at(b, z1), at(a, z1)], FLAT_UV, mat);
+    }
+}
+
+#[inline]
+fn norm3(x: P3) -> f64 {
+    (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt()
+}
+
+/// buildings._beam: a square rail w thick from a to b (its four long faces).
+fn beam_m(m: &mut BldMesh, a: P3, b: P3, w: f64, mat: Mat) {
+    let ax = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let l = norm3(ax);
+    if l < 1e-6 {
+        return;
+    }
+    let ax = [ax[0] / l, ax[1] / l, ax[2] / l];
+    let mut h = [-ax[1], ax[0], 0.0];
+    if norm3(h) < 1e-6 {
+        h = [1.0, 0.0, 0.0];
+    }
+    let nh = norm3(h);
+    let h = [h[0] / nh, h[1] / nh, h[2] / nh];
+    let v = [ax[1] * h[2] - ax[2] * h[1], ax[2] * h[0] - ax[0] * h[2], ax[0] * h[1] - ax[1] * h[0]];
+    let hp: P3 = std::array::from_fn(|i| h[i] * w / 2.0);
+    let hn: P3 = std::array::from_fn(|i| -h[i] * w / 2.0);
+    let vp: P3 = std::array::from_fn(|i| v[i] * w / 2.0);
+    let c: [P3; 4] = [std::array::from_fn(|i| hp[i] + vp[i]), std::array::from_fn(|i| hn[i] + vp[i]),
+                      std::array::from_fn(|i| hn[i] - vp[i]), std::array::from_fn(|i| hp[i] - vp[i])];
+    for i in 0..4 {
+        let (p, q) = (c[i], c[(i + 1) % 4]);
+        let ad3 = |x: P3, y: P3| -> P3 { [x[0] + y[0], x[1] + y[1], x[2] + y[2]] };
+        oquad_m(m, [ad3(a, p), ad3(b, p), ad3(b, q), ad3(a, q)], std::array::from_fn(|i| (p[i] + q[i]) / 2.0),
+                FLAT_UV, mat);
+    }
+}
+
+/// buildings._hs_stair's flight: one flight from top at o + f2 s0 down k steps to the ground g, its sides (timber
+/// stringers, or solid sides in the base's look down to g0 / g1) and its handrails (rail: the straight flight's rail
+/// on along the landing to the wall). mats: (stair, sides, rail); k_: w2, skin_uv, rail_min, rail_h, rail_w,
+/// stair width.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub fn au_hs_flight(m: &Bound<'_, BldMesh>, mats: &Bound<'_, PyAny>, o: (f64, f64), f2: (f64, f64), s0: f64, k: i64,
+                    top: f64, g: f64, tread: f64, timber: bool, rail_on: bool, g0: f64, g1: f64, k_: [f64; 6])
+                    -> PyResult<()> {
+    let tok = |i: usize| -> PyResult<Mat> { mat_of(&mats.get_item(i)?) };
+    let (mat, skin, rail) = (tok(0)?, tok(1)?, tok(2)?);
+    let [w2, skin_uv, rail_min, rail_h, rail_w, stair_w] = k_;
+    let mut mm = m.borrow_mut();
+    let m = &mut *mm;
+    let kf = k as f64;
+    let rise = (top - g) / kf;
+    let (o0, o1, fx, fy) = (o.0, o.1, f2.0, f2.1);
+    let (lx, ly) = (-fy, fx);
+    let pp = |s: f64, z: f64, t: f64| -> P3 { [(o0 + fx * s) + lx * t, (o1 + fy * s) + ly * t, z] };
+    for i in 1..=k {
+        let s = s0 + (i - 1) as f64 * tread;
+        let (zh, zl) = (top - (i - 1) as f64 * rise, top - i as f64 * rise);
+        m.put_quad([pp(s, zl, -w2), pp(s, zl, w2), pp(s, zh, w2), pp(s, zh, -w2)],
+                   [[0.0, zl], [stair_w, zl], [stair_w, zh], [0.0, zh]], mat);
+        if i < k {
+            m.put_quad([pp(s, zl, -w2), pp(s + tread, zl, -w2), pp(s + tread, zl, w2), pp(s, zl, w2)],
+                       [[0.0, s], [tread, s], [tread, s + stair_w], [0.0, s + stair_w]], mat);
+        }
+    }
+    let s1 = s0 + (k - 1) as f64 * tread;
+    let zf = g + rise;
+    if timber {
+        m.put_quad([pp(s0, top - 0.3, w2), pp(s0, top, w2), pp(s1, zf, w2), pp(s1, g, w2)],
+                   [[0.0, 0.0], [0.0, 0.3], [tread * kf, 0.3], [tread * kf, 0.0]], mat);
+        m.put_quad([pp(s0, top - 0.3, -w2), pp(s1, g, -w2), pp(s1, zf, -w2), pp(s0, top, -w2)],
+                   [[0.0, 0.0], [tread * kf, 0.0], [tread * kf, 0.3], [0.0, 0.3]], mat);
+    } else {
+        for (t, sg) in [(w2, 1.0), (-w2, -1.0)] {
+            let q = [pp(s0, g0, t), pp(s0, top, t), pp(s1, zf, t), pp(s1, g1, t)];
+            let uv = [[0.0, g0 / skin_uv], [0.0, top / skin_uv], [(s1 - s0) / skin_uv, zf / skin_uv],
+                      [(s1 - s0) / skin_uv, g1 / skin_uv]];
+            oquad_m(m, q, [lx * sg, ly * sg, 0.0], uv, skin);
+        }
+    }
+    if top - g >= rail_min {
+        for t in [w2 - 0.05, -(w2 - 0.05)] {
+            let (a3, b3) = (pp(s0, top + rail_h, t), pp(s1, zf + rail_h, t));
+            for (p3, zb) in [(a3, top), (b3, g)] {
+                prism_m(m, [p3[0], p3[1]], [fx, fy], rail_w / 2.0, rail_w / 2.0, zb, p3[2], rail);
+            }
+            beam_m(m, a3, b3, rail_w, rail);
+            if rail_on {
+                beam_m(m, pp(0.05, top + rail_h, t), a3, rail_w, rail);
+            }
+        }
+    }
+    Ok(())
+}

@@ -2612,25 +2612,6 @@ HS_RAIL_MIN_M = 0.6         # m of rise from which a stair has handrails
 HS_RAIL_H, HS_RAIL_W = 0.9, 0.05
 
 
-def _beam(m, a, b, w, mat):
-    """A square rail w thick from 3-point a to b (its four long faces)."""
-    a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
-    ax = b - a
-    L = float(dnp.norm(ax))
-    if L < 1e-6:
-        return
-    ax = ax / L
-    h = np.array([-ax[1], ax[0], 0.0])
-    if dnp.norm(h) < 1e-6:
-        h = np.array([1.0, 0.0, 0.0])
-    h = h / dnp.norm(h)
-    v = np.cross(ax, h)
-    c = [h * w / 2 + v * w / 2, -h * w / 2 + v * w / 2, -h * w / 2 - v * w / 2, h * w / 2 - v * w / 2]
-    for i in range(4):
-        p, q = c[i], c[(i + 1) % 4]
-        _oquad(m, [tuple(a + p), tuple(b + p), tuple(b + q), tuple(a + q)], (p + q) / 2, _FLAT_UV, mat)
-
-
 def _hs_stair(m, spec, hs, ring, mat_idx):
     """The front stair of a raised house, down from its door (spec.door) to the ground: a landing at the door (none
     under a verandah: the stair starts at the deck, beside its middle post), risers and treads between two stringers."""
@@ -2744,48 +2725,16 @@ def _hs_stair(m, spec, hs, ring, mat_idx):
             return
 
     def flight(o, f2, s0, k, top, g, tread, first):
-        """Draw one flight from top at o + f2 s0 down k steps to the ground g (its sides, its rails)."""
-        rise = (top - g) / k
-        l2 = np.array([-f2[1], f2[0]])
-        o0, o1_, fx, fy = float(o[0]), float(o[1]), float(f2[0]), float(f2[1])
-        lx, ly = -fy, fx
-
-        def P(s, z, t):     # o + f2 s + l2 t on Python floats (the same products and sums as numpy's, per axis)
-            s, t = float(s), float(t)
-            return (o0 + fx * s) + lx * t, (o1_ + fy * s) + ly * t, float(z)
-        for i in range(1, k + 1):
-            s = s0 + (i - 1) * tread
-            zh, zl = top - (i - 1) * rise, top - i * rise
-            m.quad(P(s, zl, -w2), P(s, zl, w2), P(s, zh, w2), P(s, zh, -w2),
-                   (0.0, zl), (HS_STAIR_W, zl), (HS_STAIR_W, zh), (0.0, zh), mat)             # riser (faces out)
-            if i < k:
-                m.quad(P(s, zl, -w2), P(s + tread, zl, -w2), P(s + tread, zl, w2), P(s, zl, w2),
-                       (0.0, s), (tread, s), (tread, s + HS_STAIR_W), (0.0, s + HS_STAIR_W), mat)    # tread (faces up)
-        s1 = s0 + (k - 1) * tread
-        zf = g + rise                                       # the last nose
-        if timber:
-            m.quad(P(s0, top - 0.3, w2), P(s0, top, w2), P(s1, zf, w2), P(s1, g, w2),
-                   (0.0, 0.0), (0.0, 0.3), (tread * k, 0.3), (tread * k, 0.0), mat)            # stringer, +l2 side
-            m.quad(P(s0, top - 0.3, -w2), P(s1, g, -w2), P(s1, zf, -w2), P(s0, top, -w2),
-                   (0.0, 0.0), (tread * k, 0.0), (tread * k, 0.3), (0.0, 0.3), mat)            # stringer, -l2 side
-        else:       # solid sides in the base's look, down to the ground (a step's front riser closes the foot)
+        """Draw one flight from top at o + f2 s0 down k steps to the ground g (its sides, its rails:
+        earthfast.au_hs_flight; a masonry flight's sides down to the ground at its head and foot, asked here)."""
+        g0 = g1 = 0.0
+        if not timber:
             g0 = min(g, hs.ground(*(o + f2 * s0))) - HS_BURY_M
-            for t, sg in ((w2, 1.0), (-w2, -1.0)):
-                g1 = min(g, hs.ground(*(o + f2 * s1))) - HS_BURY_M     # (down to the ground: a half-way flight's foot)
-                q = [P(s0, g0, t), P(s0, top, t), P(s1, zf, t), P(s1, g1, t)]
-                uv = [(0.0, g0 / skin_uv), (0.0, top / skin_uv), ((s1 - s0) / skin_uv, zf / skin_uv),
-                      ((s1 - s0) / skin_uv, g1 / skin_uv)]
-                _oquad(m, q, np.array([*(l2 * sg), 0.0]), uv, skin)
-        if top - g >= HS_RAIL_MIN_M:        # a handrail each side: posts at the top and the foot, the rail HS_RAIL_H over the noses
-            rail = mat_idx[HS_RAIL_TIMBER if timber else HS_RAIL]
-            for t in (w2 - 0.05, -(w2 - 0.05)):
-                a3, b3 = np.array(P(s0, top + HS_RAIL_H, t)), np.array(P(s1, zf + HS_RAIL_H, t))
-                for p3, zb in ((a3, top), (b3, g)):
-                    _prism(m, p3[:2], f2, HS_RAIL_W / 2, HS_RAIL_W / 2, zb, float(p3[2]), rail)
-                _beam(m, a3, b3, HS_RAIL_W, rail)
-                if first and not porch and s0 > 0.2:      # (a straight flight: the rail goes on along the landing to the wall)
-                    w3 = np.array(P(0.05, top + HS_RAIL_H, t))
-                    _beam(m, w3, a3, HS_RAIL_W, rail)
+            g1 = min(g, hs.ground(*(o + f2 * (s0 + (k - 1) * tread)))) - HS_BURY_M
+        fast._ef.au_hs_flight(m, (mat, skin, mat_idx[HS_RAIL_TIMBER if timber else HS_RAIL]),
+                              (float(o[0]), float(o[1])), (float(f2[0]), float(f2[1])), float(s0), int(k), float(top),
+                              float(g), float(tread), timber, bool(first and not porch and s0 > 0.2), float(g0),
+                              float(g1), [float(w2), float(skin_uv), HS_RAIL_MIN_M, HS_RAIL_H, HS_RAIL_W, HS_STAIR_W])
     if switch is None:
         o, f2, s0_, k, g, tread = plans[0]
         if top - g < 0.12:
