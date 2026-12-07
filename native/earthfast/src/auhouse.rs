@@ -580,3 +580,259 @@ pub fn au_walls<'py>(py: Python<'py>, p: PyReadonlyArray2<'py, f64>, uv: PyReado
     let _ = emit.len();
     Ok((emit.out12(py), rest.out12(py), opened))
 }
+
+// ------------------------------------------------------------------------------------------------- roofs
+
+/// buildings._ring_simplify: the ring without the vertices standing less than tol off the line through their
+/// neighbours, at least 4 left and the area within 4 %.
+fn ring_simplify(r0: &[P2], tol: f64) -> Vec<P2> {
+    let mut r = r0.to_vec();
+    let a0 = crate::bldmesh::area2(&r).abs();
+    while r.len() > 4 {
+        let n = r.len();
+        let mut best = 0usize;
+        let mut bv = f64::NAN;
+        for i in 0..n {
+            let (p, q) = (r[(i + n - 1) % n], r[(i + 1) % n]);
+            let e = [q[0] - p[0], q[1] - p[1]];
+            let l = e[0].dhypot(e[1]);
+            let l = if l >= 1e-9 || l.is_nan() { l } else { 1e-9 };
+            let off = (e[0] * (r[i][1] - p[1]) - e[1] * (r[i][0] - p[0])).abs() / l;
+            if i == 0 || off < bv {
+                best = i;
+                bv = off;
+            }
+        }
+        if bv >= tol {
+            break;
+        }
+        let mut r2 = r.clone();
+        r2.remove(best);
+        if (crate::bldmesh::area2(&r2).abs() - a0).abs() > 0.04 * a0 {
+            break;
+        }
+        r = r2;
+    }
+    r
+}
+
+/// buildings.offset_ring: each edge i pushed out by dist[i], the corners where the pushed lines meet; None where an edge
+/// turns over, a mitre runs far out or the area does not grow.
+pub(crate) fn offset_ring(r: &[P2], dist: &[f64]) -> Option<Vec<P2>> {
+    let n = r.len();
+    if n < 3 {
+        return None;
+    }
+    let e: Vec<P2> = (0..n).map(|i| [r[(i + 1) % n][0] - r[i][0], r[(i + 1) % n][1] - r[i][1]]).collect();
+    let l: Vec<f64> = e.iter().map(|v| v[0].dhypot(v[1])).collect();
+    if l.iter().any(|&x| x < 1e-6) {
+        return None;
+    }
+    let u: Vec<P2> = (0..n).map(|i| [e[i][0] / l[i], e[i][1] / l[i]]).collect();
+    let nn: Vec<P2> = u.iter().map(|v| [v[1], -v[0]]).collect();
+    let dmax = dist.iter().copied().fold(f64::NAN, |a, b| if a.is_nan() || b > a { b } else { a });
+    let lim = 4.0 * pmax(dmax, 0.05);
+    let mut out = vec![[0.0; 2]; n];
+    for i in 0..n {
+        let j = (i + n - 1) % n;
+        let p1 = [r[j][0] + nn[j][0] * dist[j], r[j][1] + nn[j][1] * dist[j]];
+        let d1 = u[j];
+        let p2 = [r[i][0] + nn[i][0] * dist[i], r[i][1] + nn[i][1] * dist[i]];
+        let d2 = u[i];
+        let den = d1[0] * d2[1] - d1[1] * d2[0];
+        if den.abs() < 1e-9 {
+            out[i] = p2;
+            continue;
+        }
+        let w = [p2[0] - p1[0], p2[1] - p1[1]];
+        let t = (w[0] * d2[1] - w[1] * d2[0]) / den;
+        out[i] = [p1[0] + d1[0] * t, p1[1] + d1[1] * t];
+        if (out[i][0] - r[i][0]).dhypot(out[i][1] - r[i][1]) > lim {
+            return None;
+        }
+    }
+    for i in 0..n {
+        let e2 = [out[(i + 1) % n][0] - out[i][0], out[(i + 1) % n][1] - out[i][1]];
+        if e2[0] * e[i][0] + e2[1] * e[i][1] <= 0.0 {
+            return None;
+        }
+    }
+    if crate::bldmesh::area2(&out) < crate::bldmesh::area2(r) - 1e-9 {
+        return None;
+    }
+    Some(out)
+}
+
+/// The two lowest corners of a gable triangle (argsort(z, stable)[:2]).
+fn lowest2(t: &[P3; 3]) -> (usize, usize) {
+    let mut idx = [0usize, 1, 2];
+    idx.sort_by(|&a, &b| t[a][2].partial_cmp(&t[b][2]).unwrap_or(std::cmp::Ordering::Equal));
+    (idx[0], idx[1])
+}
+
+/// buildings._gable_edges: the edges of ring whose both ends a gable triangle stands on.
+fn gable_edges(r: &[P2], gab: &[P3]) -> Vec<usize> {
+    let n = r.len();
+    let mut out: Vec<usize> = Vec::new();
+    for t in 0..gab.len() / 3 {
+        let tt: [P3; 3] = [gab[3 * t], gab[3 * t + 1], gab[3 * t + 2]];
+        let (i0, i1) = lowest2(&tt);
+        let lo = [[tt[i0][0], tt[i0][1]], [tt[i1][0], tt[i1][1]]];
+        for i in 0..n {
+            let (a, b) = (r[i], r[(i + 1) % n]);
+            let ab = [b[0] - a[0], b[1] - a[1]];
+            let l2 = ab[0] * ab[0] + ab[1] * ab[1];
+            if l2 < 1e-9 {
+                continue;
+            }
+            let ok = lo.iter().all(|p| {
+                let s = ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l2;
+                (-1e-3..=1.0 + 1e-3).contains(&s)
+                    && (a[0] + ab[0] * s - p[0]).dhypot(a[1] + ab[1] * s - p[1]) <= 0.02
+            });
+            if ok {
+                if !out.contains(&i) {
+                    out.push(i);
+                }
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn flat3(v: &[f64]) -> Vec<P3> {
+    v.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+}
+
+fn arr2<'py>(py: Python<'py>, v: Vec<f64>, cols: usize) -> Bound<'py, PyArray2<f64>> {
+    let n = v.len() / cols;
+    Array2::from_shape_vec((n, cols), v).unwrap().into_pyarray(py)
+}
+
+fn ring_arr<'py>(py: Python<'py>, r: &[P2]) -> Bound<'py, PyArray2<f64>> {
+    arr2(py, r.iter().flat_map(|p| [p[0], p[1]]).collect(), 2)
+}
+
+/// The roof an Australian house's skeleton roof drew (buildings._AuRoof's fields and what to draw).
+type SkelOut<'py> = (Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>,
+                     Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>,
+                     Bound<'py, PyArray1<f64>>, f64, Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>,
+                     Bound<'py, PyArray2<f64>>);
+
+/// buildings._au_skel_roof (see there) without the drawing: ring (n, 2) simplified (jog m), counter-clockwise, its
+/// straight-skeleton roof at slope k from z_eave (cap: its rise at most, 0 none; gabled), the eave ring (each edge out
+/// by ex, a gable's 0) and the roof again from it (dropped ex * k); lite: no eave ring. The gable triangles proud of
+/// their wall by 2 cm, with uvs (guv m per repeat; 0: the plain cell). The roof's uvs: skeleton_roof_uv at uv_m, or at 1
+/// divided by own (u m, v m) (_skel_uv). Returns
+/// None when the skeleton failed, else (gable P (3g, 3), gable UV (3g, 2), roof P (3m, 3), roof UV (3m, 2), ring,
+/// eave ring, dist (n,), ze, grad (m, 2), the gable triangles as the skeleton gave them (3g, 3), the gutter's ring:
+/// the eave ring out by gutter_m on the edges with an overhang, or the eave ring).
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub fn au_skel_roof<'py>(py: Python<'py>, ring: PyReadonlyArray2<'py, f64>, k: f64, z_eave: f64, cap: f64, gabled: bool,
+                         ex: f64, jog: f64, lite: bool, guv: f64, uv_m: f64, own: Option<(f64, f64)>, gutter_m: f64)
+                         -> Option<SkelOut<'py>> {
+    let ra = ring.as_array();
+    let r0: Vec<P2> = (0..ra.nrows()).map(|i| [ra[[i, 0]], ra[[i, 1]]]).collect();
+    let mut r = ring_simplify(&r0, jog);
+    if crate::bldmesh::area2(&r) < 0.0 {
+        r.reverse();
+    }
+    let tp = |v: &[P2]| -> Vec<(f64, f64)> { v.iter().map(|p| (p[0], p[1])).collect() };
+    let mut dist = vec![ex; r.len()];
+    let (mut tri, mut grad, mut gab) = crate::roofs::skeleton_roof_core(tp(&r), Vec::new(), k, z_eave, cap, gabled);
+    if grad.is_empty() {
+        return None;
+    }
+    let mut eave: Option<Vec<P2>> = None;
+    let mut ze = z_eave;
+    if !lite {
+        if gabled {
+            for i in gable_edges(&r, &flat3(&gab)) {
+                dist[i] = 0.0;
+            }
+        }
+        eave = offset_ring(&r, &dist);
+        if let Some(ev) = &eave {
+            let drop = ex * k;
+            let (t2, g2, b2) = crate::roofs::skeleton_roof_core(tp(ev), Vec::new(), k, z_eave - drop,
+                                                               if cap != 0.0 { cap + drop } else { 0.0 }, gabled);
+            if !g2.is_empty() && b2.len() == gab.len() {
+                tri = t2;
+                grad = g2;
+                gab = b2;
+                ze = z_eave - drop;
+            } else {
+                eave = None;
+            }
+        }
+    }
+    let eave = match eave {
+        Some(e) => e,
+        None => {
+            dist = vec![0.0; r.len()];
+            r.clone()
+        }
+    };
+    // the gutter's ring (_au_ring_eaves): the eave ring pushed out gutter_m on the overhanging edges
+    let gd: Vec<f64> = dist.iter().map(|&d| if d > 0.0 { gutter_m } else { 0.0 }).collect();
+    let gut = offset_ring(&eave, &gd).unwrap_or_else(|| eave.clone());
+    // the gables, proud of the wall under them
+    let n = r.len();
+    let rm = {
+        let mut s = [0.0; 2];
+        for p in &r {
+            s[0] += p[0];
+            s[1] += p[1];
+        }
+        [s[0] / n as f64, s[1] / n as f64]
+    };
+    let mut gp: Vec<f64> = Vec::new();
+    let mut gu: Vec<f64> = Vec::new();
+    let g3 = flat3(&gab);
+    for t in 0..g3.len() / 3 {
+        let mut tt: [P3; 3] = [g3[3 * t], g3[3 * t + 1], g3[3 * t + 2]];
+        let (l0, l1) = lowest2(&tt);
+        let base = [tt[l1][0] - tt[l0][0], tt[l1][1] - tt[l0][1]];
+        let bl = pmax(base[0].dhypot(base[1]), 1e-9);
+        let bd = [base[0] / bl, base[1] / bl];
+        let mut nrm = [bd[1], -bd[0]];
+        let tm = [((tt[0][0] + tt[1][0]) + tt[2][0]) / 3.0, ((tt[0][1] + tt[1][1]) + tt[2][1]) / 3.0];
+        if (tm[0] - rm[0]) * nrm[0] + (tm[1] - rm[1]) * nrm[1] < 0.0 {
+            nrm = [-nrm[0], -nrm[1]];
+        }
+        for q in tt.iter_mut() {
+            q[0] += nrm[0] * 0.02;
+            q[1] += nrm[1] * 0.02;
+        }
+        let mut uv: [P2; 3] = if guv > 0.0 {
+            std::array::from_fn(|i| [(tt[i][0] * bd[0] + tt[i][1] * bd[1]) / guv, tt[i][2] / guv])
+        } else {
+            [[0.0, 0.995], [0.02, 0.995], [0.01, 0.999]]
+        };
+        let u = [tt[1][0] - tt[0][0], tt[1][1] - tt[0][1], tt[1][2] - tt[0][2]];
+        let v = [tt[2][0] - tt[0][0], tt[2][1] - tt[0][1], tt[2][2] - tt[0][2]];
+        if facing(u, v, [nrm[0], nrm[1], 0.0]) < 0.0 {
+            tt.reverse();
+            uv.reverse();
+        }
+        for i in 0..3 {
+            gp.extend_from_slice(&tt[i]);
+            gu.extend_from_slice(&uv[i]);
+        }
+    }
+    let m = grad.len() / 2;
+    tri.truncate(9 * m);
+    let txy: Vec<[f64; 2]> = tri.chunks_exact(3).map(|c| [c[0], c[1]]).collect();
+    let gxy: Vec<[f64; 2]> = grad.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+    let mut ruv = crate::roofs::skeleton_uv_core(&txy, &gxy, if own.is_some() { 1.0 } else { uv_m });
+    if let Some((ou, ov)) = own {
+        for c in ruv.chunks_exact_mut(2) {
+            c[0] /= ou;
+            c[1] /= ov;
+        }
+    }
+    Some((arr2(py, gp, 3), arr2(py, gu, 2), arr2(py, tri, 3), arr2(py, ruv, 2), ring_arr(py, &r), ring_arr(py, &eave),
+          dist.into_pyarray(py), ze, arr2(py, grad, 2), arr2(py, gab, 3), ring_arr(py, &gut)))
+}

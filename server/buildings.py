@@ -4368,149 +4368,34 @@ def _skel_roof(m, spec, ring, z_eave, rm, fac):
 AU_ROOF_JOG_M = 0.35
 
 
-def _ring_simplify(r, tol):
-    """ring (k, 2) without the vertices that stand less than tol off the line through their neighbours (a jog or a
-    straight run's extra point), at least 4 left and the area within 4 %. Pure."""
-    r = np.asarray(r, np.float64)[:, :2]
-    a0 = abs(_area2(r))
-    while len(r) > 4:
-        p, q = np.roll(r, 1, 0), np.roll(r, -1, 0)
-        e = q - p
-        L = np.maximum(dnp.hypot(e[:, 0], e[:, 1]), 1e-9)
-        off = np.abs(e[:, 0] * (r[:, 1] - p[:, 1]) - e[:, 1] * (r[:, 0] - p[:, 0])) / L
-        i = int(np.argmin(off))
-        if off[i] >= tol:
-            break
-        r2 = np.delete(r, i, 0)
-        if abs(abs(_area2(r2)) - a0) > 0.04 * a0:
-            break
-        r = r2
-    return r
-
-
-def offset_ring(ring, dist):
-    """ring (k, 2), counter-clockwise, each edge i pushed out by dist[i] (m; 0 keeps it on its line), the corners where
-    the pushed lines meet (a straight joint: the next edge's start pushed); None where an edge turns over or the area
-    does not grow. Pure."""
-    r = np.asarray(ring, np.float64)[:, :2]
-    n = len(r)
-    if n < 3:
-        return None
-    e = np.roll(r, -1, 0) - r
-    L = dnp.hypot(e[:, 0], e[:, 1])
-    if (L < 1e-6).any():
-        return None
-    u = e / L[:, None]
-    nn = np.stack([u[:, 1], -u[:, 0]], 1)
-    dist = np.asarray(dist, np.float64)
-    out = np.empty_like(r)
-    for i in range(n):
-        j = i - 1
-        p1, d1 = r[j] + nn[j] * dist[j], u[j]
-        p2, d2 = r[i] + nn[i] * dist[i], u[i]
-        den = d1[0] * d2[1] - d1[1] * d2[0]
-        if abs(den) < 1e-9:
-            out[i] = p2
-            continue
-        w = p2 - p1
-        t = (w[0] * d2[1] - w[1] * d2[0]) / den
-        out[i] = p1 + d1 * t
-        if float(dnp.hypot(*(out[i] - r[i]))) > 4.0 * max(float(dist.max()), 0.05):
-            return None         # (a very sharp corner: its mitre runs far out)
-    e2 = np.roll(out, -1, 0) - out
-    if ((e2 * e).sum(1) <= 0.0).any() or _area2(out) < _area2(r) - 1e-9:
-        return None
-    return out
-
-
-def _gable_edges(ring, gab):
-    """The edges of ring whose both ends a gable triangle of the skeleton stands on (its two lowest corners)."""
-    r = np.asarray(ring, np.float64)[:, :2]
-    g = np.asarray(gab, np.float64)
-    out = set()
-    n = len(r)
-    for t in range(len(g) // 3):
-        T = g[3 * t:3 * t + 3]
-        lo = T[np.argsort(T[:, 2], kind="stable")[:2], :2]
-        for i in range(n):
-            a, b = r[i], r[(i + 1) % n]
-            ab = b - a
-            L2 = float((ab * ab).sum())
-            if L2 < 1e-9:
-                continue
-            ok = True
-            for p in lo:
-                tt = float(((p - a) * ab).sum()) / L2
-                if not (-1e-3 <= tt <= 1 + 1e-3) or float(dnp.hypot(*(a + ab * tt - p))) > 0.02:
-                    ok = False
-                    break
-            if ok:
-                out.add(i)
-                break
-    return out
-
-
 class _AuRoof:
     """The roof _au_skel_roof drew: the walls' ring (simplified), the eave ring, each edge's overhang, the eave height ze,
     the slope triangles (tri, grad), the gable triangles."""
-    __slots__ = ("ring", "eave", "dist", "ze", "tri", "grad", "gab", "k")
+    __slots__ = ("ring", "eave", "dist", "ze", "tri", "grad", "gab", "k", "gut")
 
 
 def _au_skel_roof(m, spec, ring, z_eave, rm, mat_idx, lite=False):
     """An Australian house's skeleton roof (see above): an _AuRoof, or None when the skeleton failed (the caller's
-    other roof)."""
-    fast.require(242, "skeleton_roof_uv")
+    other roof). In Rust (earthfast.au_skel_roof, 702): the walls' ring without its jogs (AU_ROOF_JOG_M), the skeleton,
+    the eave ring (each edge out by the eave, a gable's edge not: far, lite, none), the skeleton again from it, the
+    gable triangles 2 cm proud of their wall in the house's gable look, the roof's uvs (_skel_uv's) and the gutter ring."""
+    fast.require(702, "au_skel_roof")
     k = dmath.tan(math.radians(roof_pitch(spec)))
-    holes = [np.ascontiguousarray(np.asarray(h, np.float64)[:, :2]) for h in spec.holes or ()]
-    r = _ring_simplify(ring, AU_ROOF_JOG_M)
-    if _area2(r) < 0:
-        r = r[::-1]
-    r = np.ascontiguousarray(r)
-    gabled = spec.roof == "gabled"
-    cap = float(spec.skel_cap or 0.0)
-    ex = _eaves(spec)[0]
-    dist = np.full(len(r), ex)
-    tri, grad, gab = fast._ef.skeleton_roof(r, holes, float(k), float(z_eave), cap, gabled)
-    if not len(grad):
-        return None
-    if gabled:
-        ge = _gable_edges(r, gab)
-        dist[list(ge)] = 0.0
-    eave = None if lite and AU_LITE_SIMPLE else offset_ring(r, dist)     # (far: no overhang, the one skeleton)
-    ze = z_eave
-    if eave is not None:
-        drop = ex * k
-        t2, g2, b2 = fast._ef.skeleton_roof(np.ascontiguousarray(eave), holes, float(k), float(z_eave - drop),
-                                            float(cap + drop) if cap else 0.0, gabled)
-        if len(g2) and len(b2) == len(gab):
-            tri, grad, gab, ze = t2, g2, b2, z_eave - drop
-        else:
-            eave = None
-    if eave is None:
-        eave, dist = r.copy(), np.zeros(len(r))
     gk = getattr(spec, "gable", None)
-    gmat, guv = (mat_idx[gk[0]], float(gk[1])) if gk else (mat_idx[spec.facade], None)
-    gab = np.asarray(gab, np.float64)
-    for t in range(len(gab) // 3):
-        T = gab[3 * t:3 * t + 3].copy()
-        lo = np.argsort(T[:, 2], kind="stable")[:2]
-        base = T[lo[1], :2] - T[lo[0], :2]
-        bl = max(float(dnp.hypot(*base)), 1e-9)
-        bd = base / bl
-        nrm = np.array([bd[1], -bd[0]])
-        if float(((T[:, :2].mean(0) - r.mean(0)) * nrm).sum()) < 0:
-            nrm = -nrm
-        T[:, :2] += nrm * 0.02                  # (proud of the wall under it, which its foot overlaps by the drop)
-        if guv:
-            uv = [(float((p[:2] * bd).sum()) / guv, float(p[2]) / guv) for p in T]
-        else:
-            uv = [(0.0, 0.995), (0.02, 0.995), (0.01, 0.999)]
-        _otri(m, [tuple(float(x) for x in p) for p in T], np.array([*nrm, 0.0]), uv, gmat)
-    tri = np.ascontiguousarray(np.asarray(tri, np.float64)[:3 * len(grad), :3])
-    m.tris(tri, _skel_uv(spec, tri, grad), rm)
+    gmat, guv = (mat_idx[gk[0]], float(gk[1])) if gk else (mat_idx[spec.facade], 0.0)
+    out = fast._ef.au_skel_roof(np.ascontiguousarray(np.asarray(ring, np.float64)[:, :2]), float(k), float(z_eave),
+                                float(spec.skel_cap or 0.0), spec.roof == "gabled", float(_eaves(spec)[0]),
+                                AU_ROOF_JOG_M, bool(lite and AU_LITE_SIMPLE), guv, float(ROOF_UV_M),
+                                ROOF_UV_M_OF.get(spec.roof_mat.split("|")[0]), GUTTER_M)
+    if out is None:
+        return None
+    gP, gUV, tri, uv, r, eave, dist, ze, grad, gab, gut = out
+    if len(gP):
+        m.tris(gP, gUV, gmat)
+    m.tris(tri, uv, rm)
     info = _AuRoof()
-    info.ring, info.eave, info.dist, info.ze, info.tri, info.grad, info.gab, info.k = \
-        r, eave, dist, float(ze), tri, np.asarray(grad, np.float64), gab, float(k)
+    info.ring, info.eave, info.dist, info.ze, info.tri, info.grad, info.gab, info.k, info.gut = \
+        r, eave, dist, float(ze), tri, grad, gab, float(k), gut
     return info
 
 
@@ -4528,9 +4413,7 @@ def _au_ring_eaves(m, spec, info, gnd, mat_idx):
     soffit = mat_idx[("bne_bld_fac_white", "bne_bld_fac_cream", "bne_bld_fac_grey")[int(_hash01(seed, "qsoff") * 3)]]
     r, E, dist, ze = info.ring, info.eave, info.dist, info.ze
     n = len(r)
-    G = offset_ring(E, np.where(dist > 0, GUTTER_M, 0.0))
-    if G is None:
-        G = E
+    G = info.gut                            # (the gutter's ring: the eave ring out by GUTTER_M on the overhanging edges)
     # downpipes: at the walls' convex corners under a gutter, one or two of them (hashed), 0.3 m along the eave edge
     e = np.roll(r, -1, 0) - r
     turn = np.roll(e, 1, 0)[:, 0] * e[:, 1] - np.roll(e, 1, 0)[:, 1] * e[:, 0]

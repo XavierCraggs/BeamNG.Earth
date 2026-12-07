@@ -109,7 +109,7 @@ fn ring2(ring: &PyReadonlyArray2<'_, f64>) -> PyResult<Vec<[f64; 2]>> {
 }
 
 /// buildings._area2: twice the signed area (counter-clockwise positive), dnp.dot's sums of x . roll(y) and roll(x) . y.
-fn area2(xy: &[[f64; 2]]) -> f64 {
+pub(crate) fn area2(xy: &[[f64; 2]]) -> f64 {
     let n = xy.len();
     let x: Vec<f64> = xy.iter().map(|p| p[0]).collect();
     let y: Vec<f64> = xy.iter().map(|p| p[1]).collect();
