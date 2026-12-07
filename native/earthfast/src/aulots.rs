@@ -309,7 +309,7 @@ pub fn au_solar<'py>(py: Python<'py>, tri: PyReadonlyArray2<'py, f64>, grad: PyR
 
 /// numpy's float64 sum of a contiguous array (pairwise_sum: under 8 terms in order; else 8 running sums, combined
 /// ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7)), then the rest in order; blocks of 128 halved recursively).
-fn np_sum(a: &[f64]) -> f64 {
+pub(crate) fn np_sum(a: &[f64]) -> f64 {
     let n = a.len();
     if n < 8 {
         return a.iter().fold(-0.0, |s, &x| s + x);

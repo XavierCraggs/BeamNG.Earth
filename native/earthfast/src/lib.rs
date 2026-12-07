@@ -100,6 +100,7 @@ mod islands;
 mod aubuild;
 mod aulots;
 mod auhouse;
+mod auera;
 mod austates;
 mod aulines;
 mod ribbons;
@@ -6837,6 +6838,8 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(aulots::au_solar, m)?)?;
     m.add_function(wrap_pyfunction!(auhouse::au_walls, m)?)?;
     m.add_function(wrap_pyfunction!(auhouse::au_skel_roof, m)?)?;
+    m.add_function(wrap_pyfunction!(auera::au_era_outlines, m)?)?;
+    m.add_function(wrap_pyfunction!(auera::au_era_bend, m)?)?;
     m.add_function(wrap_pyfunction!(aulines::line_dists, m)?)?;
     m.add_function(wrap_pyfunction!(aulines::lines_clear, m)?)?;
     m.add_function(wrap_pyfunction!(aulines::line_nearest, m)?)?;
