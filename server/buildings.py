@@ -1962,12 +1962,12 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False):
     if len(mid) and band is BAND_BRICK and not spec.wall and not spec.plain and spec.facade.startswith("bne_bld_fac_qbrick") \
             and not au_win:
         _qld_brick_scale(spec, ring, P, UV, mid)        # one brick scale on every face
-    if len(mid) and spec.qld and spec.qld.get("gdoor") and not au_lite:
-        P, UV, mid = _au_garage_cut(m, spec, P, UV, mid, band, mat_idx)     # no window over a front garage's door
-    if len(mid) and spec.qld and spec.qld.get("party") and not hole and not au_lite:
-        P, UV, mid = _au_party_cut(m, spec, P, UV, mid, mat_idx)            # an attached house's party walls: blind
-    if au_win and len(mid):
-        P, UV, mid = _au_rooms(m, spec, ring, z_eave, P, UV, mid, mat_idx, lite)  # windows by room, not every bay
+    q = spec.qld
+    gd = q.get("gdoor") if q and not au_lite else None
+    party = q.get("party") if q and not hole and not au_lite else None
+    if len(mid) and (gd or party or au_win):
+        # (in Rust, earthfast.au_walls: the front garage's cut, the blind party walls, the windows by room)
+        P, UV, mid = _au_walls(m, spec, ring, z_eave, P, UV, mid, band, mat_idx, gd, party, au_win, lite)
     if len(mid):
         m.quads(P, UV, mid, mats)
 
@@ -3035,40 +3035,6 @@ AU_FOOTPATH_M = 2.2         # m from the kerb to a terrace's front fence (the fo
 AU_PALISADE = (0.45, 0.8)   # m: its plinth, the railing over it
 
 
-def _au_party_cut(m, spec, P, UV, mid, mat_idx):
-    """The wall quads (building_walls_np's P (n, 12), UV (n, 8), mid (n,)) on an attached house's party walls
-    (Spec.qld["party"]: (p, q) segments) redrawn in its plain look, no windows; the laid-over windows there dropped."""
-    P3 = np.asarray(P, np.float64).reshape(-1, 4, 3)
-    on = np.zeros(len(P3), bool)
-    dirs = np.zeros((len(P3), 2))
-    for p, q in spec.qld["party"]:
-        p, q = np.asarray(p, np.float64), np.asarray(q, np.float64)
-        L = float(dnp.hypot(*(q - p)))
-        if L < 0.5:
-            continue
-        d = (q - p) / L
-        rel = P3[:, :, :2] - p[None, None]
-        sd = rel[:, :, 0] * d[0] + rel[:, :, 1] * d[1]
-        od = rel[:, :, 0] * -d[1] + rel[:, :, 1] * d[0]
-        hit = (np.abs(od).max(1) < AU_PARTY_TOL_M) & (sd.min(1) > -AU_PARTY_TOL_M) & (sd.max(1) < L + AU_PARTY_TOL_M)
-        dirs[hit & ~on] = d
-        on |= hit
-    if not on.any():
-        return P, UV, mid
-    mid = np.asarray(mid)
-    rep = on & (mid != 2)
-    if rep.any():
-        look, uvm = _au_plain_look(spec)
-        Q = P3[rep]
-        d = dirs[rep]
-        u = (Q[:, :, 0] * d[:, None, 0] + Q[:, :, 1] * d[:, None, 1]) / uvm
-        v = Q[:, :, 2] / uvm
-        m.quads(np.ascontiguousarray(Q.reshape(-1, 12)), np.ascontiguousarray(np.stack([u, v], 2).reshape(-1, 8)),
-                np.zeros(len(Q), mid.dtype), [mat_idx[look]])
-    keep = ~on
-    return (np.ascontiguousarray(np.asarray(P).reshape(-1, 12)[keep]),
-            np.ascontiguousarray(np.asarray(UV).reshape(-1, 8)[keep]), np.ascontiguousarray(mid[keep]))
-
 
 # An Australian house's windows by room (Xavier, 2026-12-07: "so many windows everywhere on every brick house"): the
 # window sheet's brick band and the laid-over sashes put a window every bay on every wall. _au_rooms redraws those
@@ -3096,154 +3062,44 @@ def _au_rooms_ok(spec, band, hole):
     return band is BAND_BRICK and not spec.plain and str(spec.facade or "").startswith("bne_bld_fac_qbrick")
 
 
-def _au_room_plan(role, L, floor, seed):
-    """The window groups (kinds) along a wall of role front / rear / side, L m long, on floor (0: the ground)."""
-    h = lambda k: _hash01(seed, f"au room {role} {floor} {k}")     # noqa: E731
-    if role == "front":
-        out = ["living" if floor == 0 else "bed"]
-        if L >= 6.0:
-            out.append("bed")
-        if L >= 11.0 and h(0) < 0.6:
-            out.append("bed")
-    elif role == "rear":
-        out = ["slider" if floor == 0 else "bed"]
-        if L >= 7.0:
-            out.append("bed" if h(0) < 0.5 else "wet")
-        if L >= 11.0:
-            out.append("wet")
-    else:
-        out = []
-        if L >= 4.0 and h(0) < 0.85:
-            out.append("wet")
-        if L >= 9.0 and h(1) < 0.55:
-            out.append("bed")
-        if L >= 14.0 and h(2) < 0.5:
-            out.append("wet")
-    return out
+_AU_ROOM_ORDER = ("living", "bed", "wet", "slider")     # (earthfast.au_walls' kinds rows)
 
 
-def _au_rooms(m, spec, ring, z_eave, P, UV, mid, mat_idx, lite=False):
-    """The wall quads (building_walls_np's P, UV, mid) of an _au_rooms_ok house: the window sheet's quads (slot 0 on a
-    brick sheet) redrawn in the house's plain look, its laid-over sashes (slot 2) dropped, and the windows laid by
-    room instead (see AU_ROOM_KINDS). Returns what is left for the caller to draw (the rest, as it was)."""
-    mid = np.asarray(mid)
-    P3 = np.asarray(P, np.float64).reshape(-1, 4, 3)
+def _au_walls(m, spec, ring, z_eave, P, UV, mid, band, mat_idx, gd, party, rooms, lite):
+    """_walls' Australian passes on the kernel's wall quads (P, UV, mid), in Rust (earthfast.au_walls, 702): a front
+    garage's stretch of the front wall (Spec.qld["gdoor"], gd) cleared from the ground to AU_GARAGE_CLEAR_M over the door,
+    its window sheet cut at whole bays round it and the cut drawn in the house's plain look (_au_plain_look); the quads on
+    an attached house's party walls (party: (p, q) segments) drawn plain, their laid-over windows dropped; and the windows
+    by room (rooms: _au_rooms_ok): the window sheet's quads (slot 0 on a brick sheet) redrawn plain, the laid-over sashes
+    (slot 2) dropped and the windows laid in groups by room (AU_ROOM_KINDS, by wall role front / rear / side, kept clear
+    of the corners, the front door and a garage door; one night cell a group; far, lite: one quad a group, the small
+    ones left out). Returns the quads left for the caller to draw."""
+    fast.require(702, "au_walls")
     sheet = not spec.wall
-    rep = (mid == 0) if sheet else np.zeros(len(mid), bool)
-    if rep.any():
-        look, uvm = _au_plain_look(spec)
-        Q = P3[rep]
-        e = Q[:, 1, :2] - Q[:, 0, :2]
-        el = dnp.hypot(e[:, 0], e[:, 1])
-        ok = el > 1e-6
-        d = np.where(ok[:, None], e / np.where(ok, el, 1.0)[:, None], np.array([[1.0, 0.0]]))
-        u = (Q[:, :, 0] * d[:, None, 0] + Q[:, :, 1] * d[:, None, 1]) / uvm
-        v = Q[:, :, 2] / uvm
-        m.quads(np.ascontiguousarray(Q.reshape(-1, 12)), np.ascontiguousarray(np.stack([u, v], 2).reshape(-1, 8)),
-                np.zeros(len(Q), mid.dtype), [mat_idx[look]])
-    keep = ~rep & (mid != 2)
-    _au_room_windows(m, spec, np.asarray(ring, np.float64)[:, :2], float(z_eave), mat_idx, lite)
-    return (np.ascontiguousarray(np.asarray(P).reshape(-1, 12)[keep]),
-            np.ascontiguousarray(np.asarray(UV).reshape(-1, 8)[keep]), np.ascontiguousarray(mid[keep]))
-
-
-def _au_room_windows(m, spec, ring, z_eave, mat_idx, lite=False):
-    """Lay _au_rooms' window groups on each wall of ring, floor by floor (one quad per sash, in one call). On Python
-    floats (a numpy call per wall cost more than the walls). Far (lite): a group is one quad, its sashes stretched."""
-    n = len(ring)
-    if n < 3:
-        return
-    q = spec.qld
-    seed = spec.seed
-    fh = float(spec.floor_h)
-    nf = max(1, int(spec.floors))
-    z_g = z_eave - nf * fh
-    R = [(float(x), float(y)) for x, y in np.asarray(ring, np.float64)[:, :2]]
-    E = []                          # (ax, ay, dx, dy, L, ox, oy) per edge (outward normal of the counter-clockwise ring)
-    for i in range(n):
-        (ax, ay), (bx, by) = R[i], R[(i + 1) % n]
-        L = math.hypot(bx - ax, by - ay)
-        dx, dy = ((bx - ax) / L, (by - ay) / L) if L > 1e-9 else (1.0, 0.0)
-        E.append((ax, ay, dx, dy, L, dy, -dx))
-    front = int(spec.front) if spec.front is not None and 0 <= int(spec.front) < n else None
-    if front is None and spec.door and 0 <= int(spec.door[0]) < n:
-        front = int(spec.door[0])
-    door = spec.door if spec.door and 0 <= int(spec.door[0]) < n else None
-    gd = q.get("gdoor")
-    G = (float(gd["p0"][0]), float(gd["p0"][1]), float(gd["p1"][0]), float(gd["p1"][1])) if gd else None
-    party = [(float(p[0]), float(p[1]), float(r[0]), float(r[1])) for p, r in q.get("party") or ()]
-    Q, UVs, H = [], [], []
-    v0, v1 = WIN_UV[2], WIN_UV[3]
-    for i, (ax, ay, dx, dy, L, ox, oy) in enumerate(E):
-        if L < 1.5:
-            continue
-        mx, my = ax + dx * L / 2, ay + dy * L / 2
-        on_party = False
-        for px, py, rx, ry in party:            # (as _au_on_party: the wall's middle on a party wall)
-            ex, ey = rx - px, ry - py
-            l2 = ex * ex + ey * ey
-            t = min(max(((mx - px) * ex + (my - py) * ey) / l2, 0.0), 1.0) if l2 > 1e-12 else 0.0
-            if math.hypot(px + ex * t - mx, py + ey * t - my) < AU_PARTY_TOL_M:
-                on_party = True
-                break
-        if on_party:
-            continue
-        if i == front:
-            role = "front"
-        elif front is not None and ox * E[front][5] + oy * E[front][6] < -0.7:
-            role = "rear"
-        else:
-            role = "side"
-        gspan = None
-        if G is not None:                       # a garage door along this wall: its span on it, kept clear
-            g0 = (G[0] - ax) * dx + (G[1] - ay) * dy
-            g1 = (G[2] - ax) * dx + (G[3] - ay) * dy
-            o0 = (G[0] - ax) * ox + (G[1] - ay) * oy
-            o1 = (G[2] - ax) * ox + (G[3] - ay) * oy
-            if abs(o0) < 0.6 and abs(o1) < 0.6 and max(g0, g1) > 0.0 and min(g0, g1) < L:
-                gspan = (min(g0, g1) - 0.3, max(g0, g1) + 0.3)
-        for f in range(nf):
-            kinds = _au_room_plan(role, L, f, f"{seed}|{i}")
-            if not kinds:
-                continue
-            # the wall's free stretches: corners, the front door and a garage door kept clear
-            blocked = []
-            if f == 0 and door is not None and int(door[0]) == i:
-                blocked.append((float(door[1]) - AU_ROOM_DOOR_M, float(door[1]) + AU_ROOM_DOOR_M))
-            if f == 0 and gspan is not None:
-                blocked.append(gspan)
-            free = [(AU_ROOM_CORNER_M, L - AU_ROOM_CORNER_M)]
-            for b0, b1 in blocked:
-                free = [x for f0, f1 in free for x in ((f0, min(f1, b0)), (max(f0, b1), f1)) if x[1] - x[0] > 0.3]
-            zf = z_g + f * fh
-            for j, k in enumerate(kinds):          # each group in the widest free stretch, at a hashed place in it
-                ns, sw, sh, sill = AU_ROOM_KINDS[k]
-                w = ns * sw
-                if not free:
-                    break
-                fi = max(range(len(free)), key=lambda x: free[x][1] - free[x][0])
-                f0, f1 = free[fi]
-                if f1 - f0 < w:
-                    continue
-                s0 = f0 + (f1 - f0 - w) * (0.2 + 0.6 * _hash01(seed, f"au room at {i} {f} {j}"))
-                free[fi:fi + 1] = [x for x in ((f0, s0 - AU_ROOM_GAP_M), (s0 + w + AU_ROOM_GAP_M, f1))
-                                   if x[1] - x[0] > 0.3]
-                if lite and k == "wet":
-                    continue                           # (far: the small windows left out, after taking their place)
-                zb = zf + sill
-                zt = min(zb + sh, zf + fh - 0.25)
-                if zt - zb < 0.4:
-                    continue
-                cu0, cu1 = WIN_CELLS[int(_hash01(seed, f"au room lit {i} {f} {j}") * len(WIN_CELLS))]
-                bx0, by0 = ax + ox * WIN_OUT_M, ay + oy * WIN_OUT_M
-                for t in range(1 if lite else ns):
-                    sa, sb = (s0, s0 + w) if lite else (s0 + t * sw, s0 + (t + 1) * sw)
-                    px, py, rx, ry = bx0 + dx * sa, by0 + dy * sa, bx0 + dx * sb, by0 + dy * sb
-                    Q.append(((px, py, zb), (rx, ry, zb), (rx, ry, zt), (px, py, zt)))
-                    UVs.append(((cu0, v0), (cu1, v0), (cu1, v1), (cu0, v1)))
-                    H.append((ox, oy, 0.0))
-    if Q:
-        _oquads(m, Q, UVs, H, mat_idx["bne_bld_fac_white"])
+    door = spec.door
+    f64 = lambda v: np.ascontiguousarray(np.asarray(v, np.float64))     # noqa: E731
+    gdt = None
+    if gd:
+        zt = gd.get("zt")
+        gdt = (*(float(v) for v in gd["p0"]), *(float(v) for v in gd["p1"]), *(float(v) for v in gd["out"]),
+               float("nan") if zt is None else float(zt))
+    segs = f64([[*p_, *q_] for p_, q_ in party] if party else np.zeros((0, 4))).reshape(-1, 4)
+    look, uvm = _au_plain_look(spec)
+    bays = float(band[1]) if band and len(band) > 1 and band[1] else 0.0
+    (Pe, UVe, me), (P, UV, mid), opened = fast._ef.au_walls(
+        f64(P).reshape(-1, 12), f64(UV).reshape(-1, 8), np.ascontiguousarray(np.asarray(mid), np.int64),
+        f64(np.asarray(ring, np.float64)[:, :2]),
+        (float(z_eave), float(spec.floor_h), int(spec.floors), -1 if spec.front is None else int(spec.front),
+         int(door[0]) if door else -1, float(door[1]) if door else 0.0, bays, bool(lite)),
+        (repr(spec.seed), str(spec.seed)), gdt, segs, bool(rooms), sheet,
+        f64([AU_ROOM_KINDS[k] for k in _AU_ROOM_ORDER]), f64(WIN_CELLS), (WIN_UV[2], WIN_UV[3]),
+        [AU_GARAGE_OUT_M, AU_GARAGE_SIDE_M, AU_GARAGE_PLANE_M, AU_GARAGE_DOOR[1], AU_GARAGE_CLEAR_M, uvm,
+         AU_PARTY_TOL_M, AU_ROOM_CORNER_M, AU_ROOM_GAP_M, AU_ROOM_DOOR_M, WIN_OUT_M])
+    if opened:
+        gd["open"] = True
+    if len(me):
+        m.quads(Pe, UVe, me, [mat_idx[look], mat_idx["bne_bld_fac_white"]])
+    return P, UV, mid
 
 
 AU_PAIR_FILL = 0.85         # a pair's two outlines fill this much of their joint box at least: one roof over both
@@ -8379,125 +8235,6 @@ def _au_garage_ground(spec, hs, gmin, gmax):
     g["zg"], g["zt"] = min(ga, gb), max(ga, gb) + AU_GARAGE_DOOR[1]
     g.pop("open", None)
 
-
-def _cross3(u, v):
-    """The cross product of two 3-sequences, on Python floats."""
-    return (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
-
-
-def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx):
-    """The walls' quads (building_walls_np's P (n, 12), UV (n, 8), mid (n,)) with the front garage's stretch of the front
-    wall (Spec.qld["gdoor"]) cleared from the ground to AU_GARAGE_CLEAR_M over the door: the laid-over windows (slot 2)
-    there dropped; a window sheet's quad (face brick) cut at the window bays' edges round the door (whole bays, never a
-    window cut in half: the sheet's plain strips are on its bay edges) and the cut's lower part drawn in the house's
-    plain look instead (_au_plain_look). Python on the few front-garage houses; the kernel's own door strip is for one
-    front door."""
-    g = spec.qld["gdoor"]
-    out = np.array(g["out"], np.float64)
-    p0 = np.array(g["p0"], np.float64) - out * AU_GARAGE_OUT_M
-    p1 = np.array(g["p1"], np.float64) - out * AU_GARAGE_OUT_M
-    w = float(math.hypot(*(p1 - p0)))
-    if w < 1.0:
-        return P, UV, mid
-    dvec = (p1 - p0) / w
-    g_lo, g_hi = -AU_GARAGE_SIDE_M, w + AU_GARAGE_SIDE_M         # the stretch to clear, along dvec from p0
-    P3 = np.asarray(P, np.float64).reshape(-1, 4, 3)
-    U2 = np.asarray(UV, np.float64).reshape(-1, 4, 2)
-    rel = P3[:, :, :2] - p0[None, None]
-    sd = rel[:, :, 0] * dvec[0] + rel[:, :, 1] * dvec[1]          # along the wall
-    od = rel[:, :, 0] * out[0] + rel[:, :, 1] * out[1]            # off its plane
-    z = P3[:, :, 2]
-    zt_ = float(g.get("zt", float(np.asarray(P).reshape(-1, 4, 3)[:, :, 2].min()) + AU_GARAGE_DOOR[1]))  # the door's top
-    on = (np.abs(od).max(1) < AU_GARAGE_PLANE_M) & (sd.max(1) > g_lo) & (sd.min(1) < g_hi)
-    if not on.any():
-        return P, UV, mid
-    keepP, keepU, keepM = [], [], []
-    look, uvm = _au_plain_look(spec)
-    plain = mat_idx[look]
-    nrm = np.array([*out, 0.0])
-    bays = float(band[1]) if band and len(band) > 1 and band[1] else 0.0
-
-    # (piece() on Python floats: numpy on 4-corner arrays cost ~1.5 ms a garage house, near and far meshes)
-    sdl, zl, Ul, Pl = sd.tolist(), z.tolist(), U2.tolist(), P3.tolist()
-    odm = od.mean(1).tolist()
-    px, py, dx_, dy_, ox, oy = (float(v) for v in (*p0, *dvec, *out))
-
-    def _first(vals, best):
-        j = 0
-        for i_ in range(1, 4):
-            if best(vals[i_], vals[j]):
-                j = i_
-        return j
-
-    def piece(k, a, b, za, zb):
-        """Quad k's part between along-wall a..b and heights za..zb, its UVs interpolated (u along the wall, v up)."""
-        s_, z_, uv_ = sdl[k], zl[k], Ul[k]
-        i0 = _first([s_[i_] + z_[i_] * 1e-6 for i_ in range(4)], lambda x, y: x < y)
-        i1 = _first([s_[i_] - z_[i_] * 1e-6 for i_ in range(4)], lambda x, y: x > y)
-        ka, kb = s_[i1] - s_[i0], max(z_) - min(z_)
-        su = (uv_[i1][0] - uv_[i0][0]) / ka if abs(ka) > 1e-9 else 0.0
-        top, bot = _first(z_, lambda x, y: x > y), _first(z_, lambda x, y: x < y)
-        sv = (uv_[top][1] - uv_[bot][1]) / kb if kb > 1e-9 else 0.0
-        o_ = odm[k]
-        out_p, out_u = [], []
-        for (ss, zz) in ((a, za), (b, za), (b, zb), (a, zb)):
-            out_p.append((px + dx_ * ss + ox * o_, py + dy_ * ss + oy * o_, zz))
-            out_u.append((uv_[i0][0] + su * (ss - s_[i0]), uv_[bot][1] + sv * (zz - z_[bot])))
-        q0, q1, q2 = Pl[k][0], Pl[k][1], Pl[k][2]
-        n_old = _cross3([q1[j_] - q0[j_] for j_ in range(3)], [q2[j_] - q0[j_] for j_ in range(3)])
-        n_new = _cross3([out_p[1][j_] - out_p[0][j_] for j_ in range(3)], [out_p[2][j_] - out_p[0][j_] for j_ in range(3)])
-        if n_old[0] * n_new[0] + n_old[1] * n_new[1] + n_old[2] * n_new[2] < 0:
-            out_p, out_u = out_p[::-1], out_u[::-1]
-        return out_p, out_u, (su, uv_[i0][0] - su * s_[i0])
-    prev = 0
-    for k in np.flatnonzero(on).tolist():       # (the quads off the door's stretch kept as they are, in runs)
-        if k > prev:
-            keepP.extend(P3[prev:k])
-            keepU.extend(U2[prev:k])
-            keepM.extend(mid[prev:k])
-        prev = k + 1
-        a, b = float(sd[k].min()), float(sd[k].max())
-        za, zb = float(z[k].min()), float(z[k].max())
-        zc = min(zb, zt_ + AU_GARAGE_CLEAR_M)
-        if int(mid[k]) == 2 and za < zt_ + AU_GARAGE_CLEAR_M:   # a laid-over window over the door: none (one a storey
-            continue                                            # up, over a lower-level garage, stays)
-        if zc <= za + 0.05:
-            keepP.append(P3[k])
-            keepU.append(U2[k])
-            keepM.append(mid[k])
-            continue
-        c0, c1 = max(a, g_lo), min(b, g_hi)
-        if bays > 0 and int(mid[k]) == 0:       # (the window sheet: out to its bays' edges, u = k / bays)
-            _, _, (su, u0) = piece(k, a, b, za, zb)
-            if abs(su) > 1e-9:
-                ua, ub = sorted((u0 + su * c0, u0 + su * c1))
-                ua, ub = math.floor(ua * bays) / bays, math.ceil(ub * bays) / bays
-                ca, cb = sorted(((ua - u0) / su, (ub - u0) / su))
-                c0, c1 = max(a, ca), min(b, cb)
-        parts = [(a, c0, za, zb), (c1, b, za, zb)]
-        if zb > zc + 0.05:
-            parts.append((c0, c1, zc, zb))          # the wall over the cleared stretch keeps its sheet
-        for (pa, pb, qa, qb) in parts:
-            if pb - pa > 0.02:
-                pp, uu, _ = piece(k, pa, pb, qa, qb)
-                keepP.append(np.array(pp))
-                keepU.append(np.array(uu))
-                keepM.append(mid[k])
-        for (pa, pb, qa, qb) in ((c0, max(c0, 0.0), za, zc), (min(c1, w), c1, za, zc),
-                                 (max(c0, 0.0), min(c1, w), max(za, zt_), zc)):
-            if pb - pa > 0.01 and qb - qa > 0.01:
-                pp, _, _ = piece(k, pa, pb, qa, qb)
-                _oquad(m, pp, nrm, ((pa / uvm, qa / uvm), (pb / uvm, qa / uvm), (pb / uvm, qb / uvm), (pa / uvm, qb / uvm)),
-                       plain)
-        g["open"] = True
-    if prev < len(mid):
-        keepP.extend(P3[prev:])
-        keepU.extend(U2[prev:])
-        keepM.extend(mid[prev:])
-    if not keepM:
-        return np.zeros((0, 12)), np.zeros((0, 8)), np.zeros(0, np.asarray(mid).dtype)
-    return (np.ascontiguousarray(np.array(keepP).reshape(-1, 12)), np.ascontiguousarray(np.array(keepU).reshape(-1, 8)),
-            np.ascontiguousarray(np.array(keepM, dtype=np.asarray(mid).dtype)))
 
 
 def _au_garage_box(m, spec, z_eave, gnd, mat_idx):
