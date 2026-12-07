@@ -703,9 +703,10 @@ pub fn au_lot_fences<'py>(py: Python<'py>, a: PyReadonlyArray2<'py, f64>, d: PyR
         let ns = ((ls / step).ceil() as usize + 1).max(2);
         let dt = ls / (ns - 1) as f64;            // np.linspace(0, ls, ns): k * step, the last one ls
         let tk = |k: usize| if k == ns - 1 { ls } else { k as f64 * dt };
+        let roads = fk.roads_near(bbox(p, qq, 0.06));   // (the samples' ends lie within 0.05 m of the line's box)
         let ok: Vec<bool> = (0..ns).map(|k| {
             let c = add(p, mul(u, tk(k)));
-            fk.at(c[0], c[1], u[0], u[1], 0.05, &near)
+            fk.at_roads(c[0], c[1], u[0], u[1], 0.05, &near, &roads)
         }).collect();
         let mut runs: Vec<(f64, f64, bool, bool)> = Vec::new();
         let mut start: Option<usize> = None;
