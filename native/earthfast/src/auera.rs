@@ -167,3 +167,107 @@ pub fn au_era_bend<'py>(py: Python<'py>, ll: PyReadonlyArray2<'py, f64>, co: PyR
     }
     (bend.into_pyarray(py), length.into_pyarray(py))
 }
+
+/// au_attached.party_walls (see there): for the rings (all, as one (N, 2) array with counts cnt) whose indices are
+/// `which`, every edge sampled every step m (at least 2 samples, at the samples' middles) against the other rings'
+/// edges in the sample's cell (cell_m; each edge's box grown by tol on the grid): a sample within tol of another ring's
+/// edge, its foot inside that edge and the two edges within cos of parallel, is a hit. An edge whose hits cover at
+/// least min_m (and which is that long) is a party edge, from its first hit sample to its last. Returns (party edges:
+/// (k, 5) rows ring, edge index in its ring, p, q flattened as ring, edge, px, py, qx, qy; pairs: (m, 2) the rings
+/// (k, j) that share a party edge's hits), the edges in `which`'s order and their own order.
+#[pyfunction]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn au_party_walls<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, cnt: PyReadonlyArray1<'py, i64>,
+                           which: PyReadonlyArray1<'py, i64>, tol: f64, min_m: f64, cos: f64, step: f64, cell_m: f64)
+                           -> (Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<i64>>) {
+    let (pa, cnt, which) = (pts.as_array(), cnt.as_array(), which.as_array());
+    let nr = cnt.len();
+    let mut off = vec![0usize; nr + 1];
+    for k in 0..nr {
+        off[k + 1] = off[k] + cnt[k] as usize;
+    }
+    let ne = off[nr];
+    let a: Vec<[f64; 2]> = (0..ne).map(|i| [pa[[i, 0]], pa[[i, 1]]]).collect();
+    let mut b = vec![[0.0; 2]; ne];
+    let mut own = vec![0usize; ne];
+    for k in 0..nr {
+        for i in off[k]..off[k + 1] {
+            b[i] = if i + 1 < off[k + 1] { a[i + 1] } else { a[off[k]] };
+            own[i] = k;
+        }
+    }
+    // each edge in the cells of its box grown by tol
+    let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for e in 0..ne {
+        let lo = [((a[e][0].min(b[e][0]) - tol) / cell_m).floor() as i64, ((a[e][1].min(b[e][1]) - tol) / cell_m).floor() as i64];
+        let hi = [((a[e][0].max(b[e][0]) + tol) / cell_m).floor() as i64, ((a[e][1].max(b[e][1]) + tol) / cell_m).floor() as i64];
+        for cy in lo[1]..=hi[1] {
+            for cx in lo[0]..=hi[0] {
+                cells.entry((cx, cy)).or_default().push(e);
+            }
+        }
+    }
+    let mut rows: Vec<f64> = Vec::new();
+    let mut pairs: Vec<(i64, i64)> = Vec::new();
+    let mut seen: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    let tol2 = tol * tol;
+    for &k in which.iter() {
+        let k = k as usize;
+        for g in off[k]..off[k + 1] {
+            let ed = [b[g][0] - a[g][0], b[g][1] - a[g][1]];
+            let l = (ed[0] * ed[0] + ed[1] * ed[1]).sqrt();
+            let ks = ((l / step) as i64).max(2);
+            let el2 = ed[0] * ed[0] + ed[1] * ed[1];
+            let mut nhit = 0i64;
+            let (mut first, mut last) = (i64::MAX, -1i64);
+            let mut with: Vec<usize> = Vec::new();
+            for s in 0..ks {
+                let t = (s as f64 + 0.5) / ks as f64;
+                let p = [a[g][0] + t * ed[0], a[g][1] + t * ed[1]];
+                let key = ((p[0] / cell_m).floor() as i64, (p[1] / cell_m).floor() as i64);
+                let mut hit = false;
+                if let Some(v) = cells.get(&key) {
+                    for &si in v {
+                        if own[si] == k {
+                            continue;
+                        }
+                        let d = [b[si][0] - a[si][0], b[si][1] - a[si][1]];
+                        let w = [p[0] - a[si][0], p[1] - a[si][1]];
+                        let dd = (d[0] * d[0] + d[1] * d[1]).max(1e-12);
+                        let tr = (w[0] * d[0] + w[1] * d[1]) / dd;
+                        let q = [w[0] - tr * d[0], w[1] - tr * d[1]];
+                        let cv = ed[0] * d[0] + ed[1] * d[1];
+                        let par = cv * cv >= cos * cos * el2 * dd;
+                        if q[0] * q[0] + q[1] * q[1] < tol2 && tr > 0.0 && tr < 1.0 && par {
+                            hit = true;
+                            if !with.contains(&own[si]) {
+                                with.push(own[si]);
+                            }
+                        }
+                    }
+                }
+                if hit {
+                    nhit += 1;
+                    first = first.min(s);
+                    last = last.max(s);
+                }
+            }
+            let cov = nhit as f64 * l / ks as f64;
+            if cov >= min_m && l >= min_m {
+                let (f0, f1) = (first as f64 / ks as f64, (last + 1) as f64 / ks as f64);
+                rows.extend_from_slice(&[k as f64, (g - off[k]) as f64, a[g][0] + f0 * ed[0], a[g][1] + f0 * ed[1],
+                                         a[g][0] + f1 * ed[0], a[g][1] + f1 * ed[1]]);
+                for j in with {
+                    if seen.insert((k, j)) {
+                        pairs.push((k as i64, j as i64));
+                    }
+                }
+            }
+        }
+    }
+    let nrw = rows.len() / 6;
+    let np_ = pairs.len();
+    (numpy::ndarray::Array2::from_shape_vec((nrw, 6), rows).unwrap().into_pyarray(py),
+     numpy::ndarray::Array2::from_shape_vec((np_, 2), pairs.into_iter().flat_map(|(x, y)| [x, y]).collect()).unwrap()
+         .into_pyarray(py))
+}

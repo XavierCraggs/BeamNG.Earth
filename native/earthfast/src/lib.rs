@@ -6840,6 +6840,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(auhouse::au_skel_roof, m)?)?;
     m.add_function(wrap_pyfunction!(auera::au_era_outlines, m)?)?;
     m.add_function(wrap_pyfunction!(auera::au_era_bend, m)?)?;
+    m.add_function(wrap_pyfunction!(auera::au_party_walls, m)?)?;
     m.add_function(wrap_pyfunction!(aulines::line_dists, m)?)?;
     m.add_function(wrap_pyfunction!(aulines::lines_clear, m)?)?;
     m.add_function(wrap_pyfunction!(aulines::line_nearest, m)?)?;
