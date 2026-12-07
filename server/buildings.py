@@ -3784,7 +3784,8 @@ def _qld_pipe_sites(spec, rl):
 
 
 def _qld_eaves(m, spec, rl, gnd, mat_idx):
-    """Soffit under the eaves, fascia on the eaves and the rakes, gutters on the eaves, the downpipes."""
+    """Soffit under the eaves, fascia on the eaves and the rakes, gutters on the eaves, the downpipes
+    (earthfast.au_qld_eaves; the ground under each pipe asked here)."""
     seed = spec.seed
     tk = _qld_trim(spec)
     if tk is None:
@@ -3794,47 +3795,13 @@ def _qld_eaves(m, spec, rl, gnd, mat_idx):
     else:
         fascia = gutter = mat_idx[f"qtrim|{tk}"]
     soffit = mat_idx[("bne_bld_fac_white", "bne_bld_fac_cream", "bne_bld_fac_grey")[int(_hash01(seed, "qsoff") * 3)]]
-    hl, hw, hl2, hw2, ze, at = rl.hl, rl.hw, rl.hl2, rl.hw2, rl.ze, rl.at
-    zf = ze - FASCIA_H + 0.02                       # the fascia's foot, the soffit's height
-    O = [(-hl2, -hw2), (hl2, -hw2), (hl2, hw2), (-hl2, hw2)]
-    I = [(-hl, -hw), (hl, -hw), (hl, hw), (-hl, hw)]
-    N = [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)]
-    eave_edges = (0, 2) if rl.gabled else (0, 1, 2, 3)
-    down, up = np.array([0.0, 0.0, -1.0]), np.array([0.0, 0.0, 1.0])
-    for i in eave_edges:
-        j = (i + 1) % 4
-        if rl.gabled:       # rectangles to the rake's end (the soffit runs under the corner)
-            i0, i1 = (O[i][0], I[i][1]), (O[j][0], I[j][1])
-        else:
-            i0, i1 = I[i], I[j]
-        _oquad(m, [at(*O[i], zf), at(*i0, zf), at(*i1, zf), at(*O[j], zf)], down, _FLAT_UV, soffit)
-        nrm = np.array([*(rl.u * N[i][0] + rl.v * N[i][1]), 0.0])
-        _oquad(m, [at(*O[i], zf), at(*O[j], zf), at(*O[j], ze + 0.02), at(*O[i], ze + 0.02)], nrm, _FLAT_UV, fascia)
-        n2 = (N[i][0] * GUTTER_M, N[i][1] * GUTTER_M)
-        Q0, Q1 = (O[i][0] + n2[0], O[i][1] + n2[1]), (O[j][0] + n2[0], O[j][1] + n2[1])
-        z0, z1 = ze - GUTTER_M, ze
-        _oquad(m, [at(*Q0, z0), at(*Q1, z0), at(*Q1, z1), at(*Q0, z1)], nrm, _FLAT_UV, gutter)
-        _oquad(m, [at(*O[i], z1), at(*Q0, z1), at(*Q1, z1), at(*O[j], z1)], up, _FLAT_UV, gutter)
-        _oquad(m, [at(*O[i], z0), at(*Q0, z0), at(*Q1, z0), at(*O[j], z0)], down, _FLAT_UV, gutter)
-    if rl.gabled:           # the rake boards, up each slope of both gable ends
-        for sg in (1.0, -1.0):
-            for t0, t1 in ((-hw2, 0.0), (0.0, hw2)):
-                zt0, zt1 = ze + (hw2 - abs(t0)) * rl.tn + 0.02, ze + (hw2 - abs(t1)) * rl.tn + 0.02
-                nrm = np.array([*(rl.u * sg), 0.0])
-                _oquad(m, [at(sg * hl2, t0, zt0 - FASCIA_H), at(sg * hl2, t1, zt1 - FASCIA_H), at(sg * hl2, t1, zt1),
-                           at(sg * hl2, t0, zt0)], nrm, _FLAT_UV, fascia)
     sig, sites = _qld_pipe_sites(spec, rl)
+    pipes = []
     for s in sites:
-        p = rl.c + rl.u * s + rl.v * sig * (hw + 0.065)
-        _prism(m, p, rl.u, PIPE_W / 2, PIPE_W / 2, gnd(p[0], p[1]) - 0.05, zf, gutter)
-        ta, tb = sig * hw, sig * (hw2 + 0.05)           # the offset under the soffit, wall to the gutter's outlet
-        zs = zf - PIPE_W
-        nv = np.array([*(rl.v * sig), 0.0])
-        _oquad(m, [at(s - PIPE_W / 2, ta, zs), at(s + PIPE_W / 2, ta, zs), at(s + PIPE_W / 2, tb, zs), at(s - PIPE_W / 2, tb, zs)],
-               down, _FLAT_UV, gutter)
-        for sx in (-1.0, 1.0):
-            _oquad(m, [at(s + sx * PIPE_W / 2, ta, zs), at(s + sx * PIPE_W / 2, tb, zs), at(s + sx * PIPE_W / 2, tb, zf),
-                       at(s + sx * PIPE_W / 2, ta, zf)], np.array([*(rl.u * sx), 0.0]), _FLAT_UV, gutter)
+        p = rl.c + rl.u * s + rl.v * sig * (rl.hw + 0.065)
+        pipes.append((float(s), float(sig), float(p[0]), float(p[1]), float(gnd(p[0], p[1]))))
+    fast._ef.au_qld_eaves(m, (fascia, gutter, soffit), [float(x) for x in (rl.hl, rl.hw, rl.hl2, rl.hw2, rl.ze, rl.tn,
+                                                                           *rl._cuv)], bool(rl.gabled), pipes)
 
 
 def _qld_solar(m, spec, rl, mat_idx):

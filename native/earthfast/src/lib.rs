@@ -6841,6 +6841,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(auhouse::au_terrace, m)?)?;
     m.add_function(wrap_pyfunction!(auhouse::au_porch_roof, m)?)?;
     m.add_function(wrap_pyfunction!(auhouse::au_on_party, m)?)?;
+    m.add_function(wrap_pyfunction!(auhouse::au_qld_eaves, m)?)?;
     m.add_function(wrap_pyfunction!(auera::au_era_outlines, m)?)?;
     m.add_function(wrap_pyfunction!(auera::au_era_bend, m)?)?;
     m.add_function(wrap_pyfunction!(auera::au_party_walls, m)?)?;

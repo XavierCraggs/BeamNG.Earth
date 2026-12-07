@@ -1092,3 +1092,70 @@ pub fn au_terrace(m: &Bound<'_, BldMesh>, mats: &Bound<'_, PyAny>, k: Vec<f64>, 
     }
     Ok(())
 }
+
+/// buildings._qld_eaves: soffit, fascia, gutters on a box roof's eaves (and rake boards up a gable's slopes), the
+/// downpipes. mats: (fascia, gutter, soffit); k: hl, hw, hl2, hw2, ze, tn, and _Roofline._cuv (c, u, v);
+/// pipes: (s, side, x, y, ground) of each downpipe.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub fn au_qld_eaves(m: &Bound<'_, BldMesh>, mats: &Bound<'_, PyAny>, k: [f64; 12], gabled: bool,
+                    pipes: Vec<(f64, f64, f64, f64, f64)>) -> PyResult<()> {
+    const GUTTER: f64 = 0.12;
+    const PIPE_W: f64 = 0.09;
+    let tok = |i: usize| -> PyResult<Mat> { mat_of(&mats.get_item(i)?) };
+    let (fascia, gutter, soffit) = (tok(0)?, tok(1)?, tok(2)?);
+    let [hl, hw, hl2, hw2, ze, tn, c0, c1, u0, u1, v0, v1] = k;
+    let at3 = |s: f64, t: f64, z: f64| -> P3 { [c0 + u0 * s + v0 * t, c1 + u1 * s + v1 * t, z] };
+    let mut mm = m.borrow_mut();
+    let m = &mut *mm;
+    let zf = ze - FASCIA_H + 0.02;
+    let o = [[-hl2, -hw2], [hl2, -hw2], [hl2, hw2], [-hl2, hw2]];
+    let ii = [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]];
+    let nn = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]];
+    let (down, up) = ([0.0, 0.0, -1.0], [0.0, 0.0, 1.0]);
+    let edges: &[usize] = if gabled { &[0, 2] } else { &[0, 1, 2, 3] };
+    for &i in edges {
+        let j = (i + 1) % 4;
+        let (i0, i1) = if gabled { ([o[i][0], ii[i][1]], [o[j][0], ii[j][1]]) } else { (ii[i], ii[j]) };
+        let a = |p: P2, z: f64| at3(p[0], p[1], z);
+        oquad_m(m, [a(o[i], zf), a(i0, zf), a(i1, zf), a(o[j], zf)], down, FLAT_UV, soffit);
+        let nrm = [u0 * nn[i][0] + v0 * nn[i][1], u1 * nn[i][0] + v1 * nn[i][1], 0.0];
+        oquad_m(m, [a(o[i], zf), a(o[j], zf), a(o[j], ze + 0.02), a(o[i], ze + 0.02)], nrm, FLAT_UV, fascia);
+        let n2 = [nn[i][0] * GUTTER, nn[i][1] * GUTTER];
+        let (q0, q1) = ([o[i][0] + n2[0], o[i][1] + n2[1]], [o[j][0] + n2[0], o[j][1] + n2[1]]);
+        let (z0, z1) = (ze - GUTTER, ze);
+        oquad_m(m, [a(q0, z0), a(q1, z0), a(q1, z1), a(q0, z1)], nrm, FLAT_UV, gutter);
+        oquad_m(m, [a(o[i], z1), a(q0, z1), a(q1, z1), a(o[j], z1)], up, FLAT_UV, gutter);
+        oquad_m(m, [a(o[i], z0), a(q0, z0), a(q1, z0), a(o[j], z0)], down, FLAT_UV, gutter);
+    }
+    if gabled {
+        for sg in [1.0, -1.0] {
+            for (t0, t1) in [(-hw2, 0.0), (0.0, hw2)] {
+                let (zt0, zt1) = (ze + (hw2 - f64::abs(t0)) * tn + 0.02, ze + (hw2 - f64::abs(t1)) * tn + 0.02);
+                let x = sg * hl2;
+                oquad_m(m, [at3(x, t0, zt0 - FASCIA_H), at3(x, t1, zt1 - FASCIA_H), at3(x, t1, zt1), at3(x, t0, zt0)],
+                        [u0 * sg, u1 * sg, 0.0], FLAT_UV, fascia);
+            }
+        }
+    }
+    for (s, sig, px, py, g) in pipes {
+        let (hx, z0) = (PIPE_W / 2.0, g - 0.05);
+        let kk: Vec<P2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].iter()
+            .map(|&(sx, sy): &(f64, f64)| [(px + u0 * sx * hx) + -u1 * sy * hx, (py + u1 * sx * hx) + u0 * sy * hx])
+            .collect();
+        for i in 0..4 {
+            let (a, b) = (kk[i], kk[(i + 1) % 4]);
+            m.put_quad([at(a, z0), at(b, z0), at(b, zf), at(a, zf)], FLAT_UV, gutter);
+        }
+        let (ta, tb) = (sig * hw, sig * (hw2 + 0.05));
+        let zs = zf - PIPE_W;
+        oquad_m(m, [at3(s - hx, ta, zs), at3(s + hx, ta, zs), at3(s + hx, tb, zs), at3(s - hx, tb, zs)], down, FLAT_UV,
+                gutter);
+        for sx in [-1.0, 1.0] {
+            let x = s + sx * PIPE_W / 2.0;
+            oquad_m(m, [at3(x, ta, zs), at3(x, tb, zs), at3(x, tb, zf), at3(x, ta, zf)], [u0 * sx, u1 * sx, 0.0],
+                    FLAT_UV, gutter);
+        }
+    }
+    Ok(())
+}
