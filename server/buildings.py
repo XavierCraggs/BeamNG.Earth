@@ -8837,9 +8837,9 @@ def _au_lot_fences(lots, others, cents, roads, z_at=None):
             a_, b_ = np.asarray(dl[0], np.float64), np.asarray(dl[1], np.float64)
             lo, hi = np.minimum(a_, b_) - dl[2] - FENCE_SEG_M, np.maximum(a_, b_) + dl[2] + FENCE_SEG_M
             near = np.flatnonzero(~skip & (C[:, 0] > lo[0]) & (C[:, 0] < hi[0]) & (C[:, 1] > lo[1]) & (C[:, 1] < hi[1]))
-            for k in near:
-                if _seg_gap(C[k] - U[k] * hl[k], C[k] + U[k] * hl[k], dl) < dl[2] + 0.1:
-                    skip[k] = True
+            if len(near):
+                g_ = _seg_gaps(C[near] - U[near] * hl[near, None], C[near] + U[near] * hl[near, None], dl)
+                skip[near[g_ < dl[2] + 0.1]] = True
     for k in range(len(C)):
         if skip[k]:
             continue
@@ -8909,9 +8909,8 @@ def _au_front_meshes(lots, C, U, own, z_at=None):
         dl = L.get("dline")
         if L["ffk"] == "prop":
             if dl is not None:
-                for k in ks:
-                    if _seg_gap(C[k] - U[k] * half, C[k] + U[k] * half, dl) < dl[2] + AU_FFENCE_DRIVE_M:
-                        skip[k] = True
+                g_ = _seg_gaps(C[ks] - U[ks] * half, C[ks] + U[ks] * half, dl)
+                skip[ks[g_ < dl[2] + AU_FFENCE_DRIVE_M]] = True
             continue
         skip[ks] = True
         runs = []
@@ -8949,6 +8948,20 @@ def _au_front_meshes(lots, C, U, own, z_at=None):
     return skip
 
 
+def _seg_gaps(P, Q, dl):
+    """_seg_gap of each segment P[i]-Q[i] ((n, 2) arrays) at once: the same samples and arithmetic, elementwise."""
+    a, b = np.asarray(dl[0], np.float64), np.asarray(dl[1], np.float64)
+    ab = b - a
+    l2 = max(float((ab * ab).sum()), 1e-12)
+    P, Q = np.asarray(P, np.float64).reshape(-1, 2), np.asarray(Q, np.float64).reshape(-1, 2)
+    best = np.full(len(P), 1e9)
+    for t in np.linspace(0.0, 1.0, 9):
+        x = P + (Q - P) * t
+        w = np.clip(((x[:, 0] - a[0]) * ab[0] + (x[:, 1] - a[1]) * ab[1]) / l2, 0.0, 1.0)
+        best = np.minimum(best, dnp.hypot(x[:, 0] - (a[0] + ab[0] * w), x[:, 1] - (a[1] + ab[1] * w)))
+    return best
+
+
 def _seg_gap(p, q, dl):
     """The least distance between segment p-q and the drive's centreline dl (start, end, half width), sampled."""
     a, b = np.asarray(dl[0], np.float64), np.asarray(dl[1], np.float64)
@@ -8969,10 +8982,11 @@ def _au_cut_run(p, q, dl):
         return [(p, q)] if Lr >= 0.6 else []
     n = max(2, int(Lr / 0.2) + 1)
     out, cur = [], None
+    X = np.array([p + (q - p) * (j / (n - 1)) for j in range(n)])
+    ok = (_seg_gaps(X, X, dl) >= dl[2] + AU_FFENCE_DRIVE_M).tolist()    # (every sample at once)
     for j in range(n):
         t = j / (n - 1)
-        x = p + (q - p) * t
-        clear = _seg_gap(x, x, dl) >= dl[2] + AU_FFENCE_DRIVE_M
+        clear = ok[j]
         if clear and cur is None:
             cur = t
         if (not clear or j == n - 1) and cur is not None:
