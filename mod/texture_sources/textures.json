@@ -1549,6 +1549,11 @@
    "source": "levels/beamng_earth/art/weather/bngEarth_snowflake.color.webp",
    "format": "BC7_SRGB",
    "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_au_lace_b.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_au_lace_b.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
   }
  }
 }

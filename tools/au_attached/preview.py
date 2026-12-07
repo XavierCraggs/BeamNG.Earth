@@ -61,7 +61,7 @@ def main(argv=None):
         items, L = street(name)
         b.doors(items, [(np.array([(-20.0, -12.0), (L + 20.0, -12.0)]), 4.0)], 0.0, 0.0, [],
                 z_at=lambda x, y: np.zeros(len(x)))
-        img = pv.render(pv.house_tris(items), lambda x, y: 0.0, (-62, 30, np.array([L / 2, 7, 3.0]), L * 0.75 + 12),
+        img = pv.render(pv.house_tris(items), lambda x, y: 0.0, (-70, 22, np.array([L / 2, 4, 4.0]), L * 0.8 + 10),
                         size=(900, 520))
         ImageDraw.Draw(img).text((10, 8), name, fill=(0, 0, 0))
         img.save(out / f"{name}.png")

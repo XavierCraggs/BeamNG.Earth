@@ -22,6 +22,7 @@ import dnp
 
 PARTY_TOL_M = 0.6           # m: an edge this close to another ring's edge is a party wall (_shared_walls' tolerance)
 PARTY_MIN_M = 1.0           # m of an edge's length at least
+PARTY_COS = 0.94            # the two walls within ~20 degrees of parallel
 PARTY_STEP_M = 0.5          # m: the edges sampled every this
 HOUSE_M2 = (25.0, 600.0)    # a house-sized ring (attached houses are small; a row outline up to ROW_MAX_M2)
 ROW_MAX_M2 = 1200.0
@@ -81,7 +82,7 @@ def party_walls(allr, which):
     which = list(which)
     off = np.concatenate(([0], np.cumsum(cnt)))
     ei = np.concatenate([np.arange(off[k], off[k + 1]) for k in which])        # (global edge ids)
-    L = np.sqrt(((B[ei] - A[ei]) ** 2).sum(1))
+    L = np.sqrt(dnp.sq(B[ei] - A[ei]).sum(1))
     ks = np.maximum(2, (L / PARTY_STEP_M).astype(np.int64))
     pe = np.repeat(np.arange(len(ei)), ks)                                     # (sample -> its edge, local)
     first = np.concatenate(([0], np.cumsum(ks)[:-1]))
@@ -98,9 +99,15 @@ def party_walls(allr, which):
     pi, si = pi[keep], si[keep]
     a, d = A[si], B[si] - A[si]
     w = P[pi] - a
-    tt = np.clip((w * d).sum(1) / np.maximum((d * d).sum(1), 1e-12), 0.0, 1.0)
-    q = w - tt[:, None] * d
-    close = (q * q).sum(1) < PARTY_TOL_M * PARTY_TOL_M
+    dd = np.maximum((d * d).sum(1), 1e-12)
+    tr = (w * d).sum(1) / dd
+    q = w - tr[:, None] * d
+    # (close, its foot inside the other edge, and the two edges near parallel: a neighbour's front wall in line with
+    # this one's, or its side wall meeting this one's corner, is not a party wall)
+    e_ = (B[ei] - A[ei])[pe[pi]]
+    cosv = (e_ * d).sum(1)
+    par = cosv * cosv >= PARTY_COS * PARTY_COS * (e_ * e_).sum(1) * dd
+    close = ((q * q).sum(1) < PARTY_TOL_M * PARTY_TOL_M) & (tr > 0.0) & (tr < 1.0) & par
     pi, si = pi[close], si[close]
     hit = np.zeros(len(P), bool)
     hit[pi] = True

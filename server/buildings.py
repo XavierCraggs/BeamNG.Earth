@@ -145,11 +145,13 @@ LANDMARK_DIAL = "bne_lm_dial"   # ... a clock's dials (Big Ben's), lit from behi
 # its real-world scale (ROOF_UV_M_OF)
 ROOF_COLORBOND = "bne_bld_roof_colorbond"
 ROOF_QTILE = "bne_bld_roof_qtile"
+LACE = "bne_bld_au_lace"        # cast-iron lace (an Australian terrace's verandah frieze and balcony balustrade), alpha-tested
 MATERIALS = (FACADE, SHOP, OFFICE, ROOF_FLAT, ROOF_SLATE, ROOF_SHINGLE, SIDING, STUCCO, ROOF_METAL, PANEL, METALWALL,
              STONE, MARBLE, BRICK_WALL, CONCRETE, SKY_WALL, LANDMARK_IRON, LANDMARK_STONE, LANDMARK_LAMP,
              LANDMARK_FLOODLIT, LANDMARK_DIAL) + francehouses.MATERIALS + (GLASSHOUSE, ROOF_TILES, LOBBY, ROOF_SLATE_ROUND,
                                                                   ROOF_SLATE_DARK, ROOF_WOOD, STONE_RUBBLE, CINDER,
-                                                                  SKY_WALL_DAY, ROOF_COLORBOND, ROOF_QTILE)      # Queensland's roofs, last
+                                                                  SKY_WALL_DAY, ROOF_COLORBOND, ROOF_QTILE,      # Queensland's roofs
+                                                                  LACE)
 # the metres per repeat (along the ridge, up the slope) of the roof materials that are not at ROOF_UV_M (their
 # textures' own real size). Colorbond: the stock "wall corrugated" sheet, 5 ribs across 512 px, the ribs along V (down the
 # slope) at Trimdek's 190 mm pitch: 0.95 m each way. Tiles: the Italy barrel tile, 4 columns x 5 courses per repeat, a
@@ -248,6 +250,10 @@ for _k, _c in enumerate(QLD_TILE):
     LOOKS[f"{ROOF_QTILE}|q{_k}"] = (ROOF_QTILE, _c)
 for _k, _c in enumerate(QLD_SIDING):
     LOOKS[f"{SIDING}|q{_k}"] = (SIDING, _c)
+# cast-iron lace painted black, cream or heritage green (tools/au_attached/make_lace.py draws it white)
+AU_LACE_TINTS = ((0.10, 0.10, 0.10), (0.93, 0.91, 0.84), (0.20, 0.31, 0.24))
+for _k, _c in enumerate(AU_LACE_TINTS):
+    LOOKS[f"{LACE}|q{_k}"] = (LACE, _c)
 for _k, _c in enumerate(QLD_BRICK):
     LOOKS[f"bne_bld_fac_qbrick{_k}"] = (FACADE, _c)
     LOOKS[f"{BRICK_WALL}|q{_k}"] = (BRICK_WALL, _c)       # the same face brick on the plain brick texture: a gable end
@@ -1099,7 +1105,9 @@ def stone_kind(style, seed):
 
 # m: an Australian family's roof rises at most this much (its pitch lowered on wider outlines; the research's pitches,
 # au_era.FAMILIES, hold up to ~11.5 m wide for Federation, ~11 m for Queenslanders)
-AU_RISE_CAP = {"federation": 4.2, "queenslander": 3.3, "bungalow": 3.3, "homestead": 3.6}
+AU_RISE_CAP = {"federation": 4.2, "queenslander": 3.3, "bungalow": 3.3, "homestead": 3.6,
+               "terrace_syd": 2.2, "terrace_mel": 2.2, "semi": 3.6, "duplex": 2.6, "townhouse": 2.8}   # (attached: a deep
+# terrace's roof across its whole depth, behind its parapet)
 
 
 def roof_pitch(spec):
@@ -1825,6 +1833,18 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                # (its family's name, and its porch's kind: the whole front, wrapping round one / both corners, _au_verandah)
                "fam": fam.name if fam is not None else None,
                "ver": fam.pick_ver(_hash01(gseed, "au ver")) if fam is not None else None}
+    if qld is not None and att is not None:
+        # an attached house (au_attached): its party walls blind and no rake over them (_au_party_cut, _eaves), no
+        # vents or awnings; a terrace's verandah, parapet and fire walls its own (_au_terrace), group-wide
+        kind = att["kind"]
+        qld.update(att=kind, party=att["party"], gid=att["gid"], awn=False, whirly=0,
+                   solar=qld["solar"] and kind == "townhouse")
+        if kind == "terrace":
+            sh, ph = AU_PARAPET.get(fam.name if fam is not None else "", (0.0, 0.0))
+            qld["parapet"] = ph if _hash01(gseed, "au parapet") < sh else None
+            if qld["parapet"]:
+                qld["eave"] = 0.08      # (the gutter behind the parapet)
+            qld["ver"] = None
     spec = Spec(ring=ring, floors=nf, floor_h=floor_h, height=h, roof=roof, roof_mat=roof_mat, facade=facade,
                 band=band, shop=shop and not shed and nf >= 1, plain=plain, seed=seed, min_h=0.0, wall=wall,
                 windows=windows, steeple=(church and area < 2500 and roof not in DOME_ROOFS and not part
@@ -1937,6 +1957,8 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False):
         _qld_brick_scale(spec, ring, P, UV, mid)        # one brick scale on every face
     if len(mid) and spec.qld and spec.qld.get("gdoor"):
         P, UV, mid = _au_garage_cut(m, spec, P, UV, mid, band, mat_idx)     # no window over a front garage's door
+    if len(mid) and spec.qld and spec.qld.get("party") and not hole:
+        P, UV, mid = _au_party_cut(m, spec, P, UV, mid, mat_idx)            # an attached house's party walls: blind
     if len(mid):
         m.quads(P, UV, mid, mats)
 
@@ -2980,6 +3002,186 @@ def _au_chimneys(m, spec, ring, z_eave, rl, mat_idx):
             _box(m, c + rl.u * (q * hy), rl.u, 0.1, 0.1, top + 0.12, top + 0.45, pot)
 
 
+# Attached houses (au_attached.py; plan claude.ai/artifact/4WuewrGGFDfFajqWNNhz4H): the party walls blind
+# (_au_party_cut), and a Victorian terrace's street face (_au_terrace): a fire wall standing AU_FIRE_OVER_M proud of the
+# roof along each party wall (each house draws its own half, AU_FIRE_HALF_M thick: the two halves make the wall), a
+# front parapet hiding the roof (AU_PARAPET: a share and its height over the eaves, Sydney / Melbourne), a verandah
+# between wing walls with cast-iron lace (LACE) under its beam, on two-storey ones a balcony over it with a lace
+# balustrade under its own iron roof, and an iron palisade on a plinth AU_FOOTPATH_M back from the kerb
+AU_PARTY_TOL_M = 0.6        # m: a wall quad this close to a party wall's line is on it
+AU_FIRE_OVER_M = 0.3        # m: a fire wall's top over the roof
+AU_FIRE_HALF_M = 0.12       # m: each house's half of it
+AU_PARAPET = {"terrace_syd": (0.55, 0.9), "terrace_mel": (0.8, 0.8)}
+AU_TER_VER_M = 1.8          # m: a terrace's verandah / balcony depth
+AU_TER_HEAD_M = 2.5         # m: its beam over the floor
+AU_TER_FRIEZE_M = 0.4       # m: the lace frieze under the beam
+AU_TER_RAIL_M = 1.0         # m: the balcony's balustrade
+AU_LACE_REPEAT_M = 1.2      # m of lace a texture repeat
+AU_FOOTPATH_M = 2.2         # m from the kerb to a terrace's front fence (the footpath)
+AU_PALISADE = (0.45, 0.8)   # m: its plinth, the railing over it
+
+
+def _au_party_cut(m, spec, P, UV, mid, mat_idx):
+    """The wall quads (building_walls_np's P (n, 12), UV (n, 8), mid (n,)) on an attached house's party walls
+    (Spec.qld["party"]: (p, q) segments) redrawn in its plain look, no windows; the laid-over windows there dropped."""
+    P3 = np.asarray(P, np.float64).reshape(-1, 4, 3)
+    on = np.zeros(len(P3), bool)
+    dirs = np.zeros((len(P3), 2))
+    for p, q in spec.qld["party"]:
+        p, q = np.asarray(p, np.float64), np.asarray(q, np.float64)
+        L = float(dnp.hypot(*(q - p)))
+        if L < 0.5:
+            continue
+        d = (q - p) / L
+        rel = P3[:, :, :2] - p[None, None]
+        sd = rel[:, :, 0] * d[0] + rel[:, :, 1] * d[1]
+        od = rel[:, :, 0] * -d[1] + rel[:, :, 1] * d[0]
+        hit = (np.abs(od).max(1) < AU_PARTY_TOL_M) & (sd.min(1) > -AU_PARTY_TOL_M) & (sd.max(1) < L + AU_PARTY_TOL_M)
+        dirs[hit & ~on] = d
+        on |= hit
+    if not on.any():
+        return P, UV, mid
+    mid = np.asarray(mid)
+    rep = on & (mid != 2)
+    if rep.any():
+        look, uvm = _au_plain_look(spec)
+        Q = P3[rep]
+        d = dirs[rep]
+        u = (Q[:, :, 0] * d[:, None, 0] + Q[:, :, 1] * d[:, None, 1]) / uvm
+        v = Q[:, :, 2] / uvm
+        m.quads(np.ascontiguousarray(Q.reshape(-1, 12)), np.ascontiguousarray(np.stack([u, v], 2).reshape(-1, 8)),
+                np.zeros(len(Q), mid.dtype), [mat_idx[look]])
+    keep = ~on
+    return (np.ascontiguousarray(np.asarray(P).reshape(-1, 12)[keep]),
+            np.ascontiguousarray(np.asarray(UV).reshape(-1, 8)[keep]), np.ascontiguousarray(mid[keep]))
+
+
+def _au_on_party(spec, pt, tol=AU_PARTY_TOL_M):
+    """Whether the point pt (2,) lies on one of the house's party walls."""
+    for p, q in (spec.qld or {}).get("party") or ():
+        p, q = np.asarray(p, np.float64), np.asarray(q, np.float64)
+        d = q - p
+        L2 = float(dnp.dot(d, d))
+        t = min(max(float(dnp.dot(np.asarray(pt, np.float64) - p, d)) / L2, 0.0), 1.0) if L2 > 1e-12 else 0.0
+        if float(dnp.hypot(*(p + d * t - pt))) < tol:
+            return True
+    return False
+
+
+def _au_lace(m, p0, p1, z0, z1, v0, v1, normal, mat):
+    """A lace panel from p0 to p1 (2,) between heights z0 and z1, texture rows v0..v1 (top to bottom), both faces."""
+    L = float(dnp.hypot(*(p1 - p0)))
+    u1 = L / AU_LACE_REPEAT_M
+    _oquad(m, [(p0[0], p0[1], z0), (p1[0], p1[1], z0), (p1[0], p1[1], z1), (p0[0], p0[1], z1)],
+           np.array([normal[0], normal[1], 0.0]), [(0.0, v1), (u1, v1), (u1, v0), (0.0, v0)], mat)
+
+
+def _au_terrace(m, spec, ring, z_eave, gnd, rl, mat_idx):
+    """A Victorian terrace's fire walls, front parapet, verandah (and balcony) and front fence (see above)."""
+    q = spec.qld
+    look, uvm = _au_plain_look(spec)
+    wall = mat_idx[look]
+    white = mat_idx["bne_bld_fac_white"]
+    lace = mat_idx[f"{LACE}|q{int(_hash01(q.get('gid') or spec.seed, 'au lace') * len(AU_LACE_TINTS))}"]
+    c0 = np.asarray(ring, np.float64).mean(0)
+    # fire walls: over each party wall, the roof's height along it + AU_FIRE_OVER_M (a gable across: its slopes face
+    # the front and back, so the wall rises to the ridge's line and down)
+    if spec.roof == "gabled" and getattr(spec, "across", False):
+        for p, qq in q["party"]:
+            p, qq = np.asarray(p, np.float64), np.asarray(qq, np.float64)
+            L = float(dnp.hypot(*(qq - p)))
+            if L < 1.5:
+                continue
+            d = (qq - p) / L
+            n = np.array([-d[1], d[0]])
+            if float(dnp.dot(c0 - p, n)) < 0:
+                n = -n
+            tp, tq = float(dnp.dot(p - rl.c, rl.v)), float(dnp.dot(qq - rl.c, rl.v))
+            ss = [0.0, L]
+            if tp * tq < 0:
+                ss.insert(1, L * tp / (tp - tq))           # (the ridge's line)
+
+            def top(s_):
+                t_ = tp + (tq - tp) * s_ / L
+                return min(max(rl.ze + (rl.hw2 - abs(t_)) * rl.tn, rl.ze), rl.zr) + AU_FIRE_OVER_M
+            zb = rl.ze - 0.25
+            tops = [top(s_) for s_ in ss]
+            for o_, hint in ((0.0, -n), (AU_FIRE_HALF_M, n)):
+                for j in range(len(ss) - 1):
+                    a_, b_ = p + d * ss[j] + n * o_, p + d * ss[j + 1] + n * o_
+                    _oquad(m, [(a_[0], a_[1], zb), (b_[0], b_[1], zb), (b_[0], b_[1], tops[j + 1]),
+                               (a_[0], a_[1], tops[j])], np.array([*hint, 0.0]),
+                           [(ss[j] / uvm, zb / uvm), (ss[j + 1] / uvm, zb / uvm), (ss[j + 1] / uvm, tops[j + 1] / uvm),
+                            (ss[j] / uvm, tops[j] / uvm)], wall)
+            for j in range(len(ss) - 1):                    # its coping
+                a_, b_ = p + d * ss[j], p + d * ss[j + 1]
+                _oquad(m, [(a_[0], a_[1], tops[j]), (b_[0], b_[1], tops[j + 1]),
+                           (b_[0] + n[0] * AU_FIRE_HALF_M, b_[1] + n[1] * AU_FIRE_HALF_M, tops[j + 1]),
+                           (a_[0] + n[0] * AU_FIRE_HALF_M, a_[1] + n[1] * AU_FIRE_HALF_M, tops[j])],
+                       np.array([0.0, 0.0, 1.0]), _FLAT_UV, white)
+            for s_, z_, hint in ((0.0, tops[0], -d), (L, tops[-1], d)):
+                a_ = p + d * s_
+                b_ = a_ + n * AU_FIRE_HALF_M
+                _oquad(m, [(a_[0], a_[1], zb), (b_[0], b_[1], zb), (b_[0], b_[1], z_), (a_[0], a_[1], z_)],
+                       np.array([*hint, 0.0]), _FLAT_UV, wall)
+    fr = _au_front(spec, drawn_ring(spec))
+    if fr is None:
+        return
+    a, d, L, out, _sd = fr
+    if L < 3.0:
+        return
+    c = a + d * (L / 2)
+    fl = float(z_eave) - float(spec.height)            # the ground floor
+    g_front = gnd(*(c + out * (AU_TER_VER_M / 2)))
+    if q.get("parapet"):                                # the parapet over the front wall, a moulded white coping
+        z1 = float(z_eave) + q["parapet"]
+        _box_tiled(m, c + out * 0.02, d, L / 2, 0.12, rl.ze - 0.3, z1, wall, uvm)
+        _box(m, c + out * 0.06, d, L / 2, 0.2, z1 - 0.12, z1, white)
+        _box(m, c + out * 0.04, d, L / 2, 0.16, z1 - 0.42, z1 - 0.3, white)
+    D = AU_TER_VER_M
+    ends = [_au_on_party(spec, a), _au_on_party(spec, a + d * L)]
+    two = spec.floors >= 2
+    z_up = fl + float(spec.floor_h)                     # the upper floor (the balcony's)
+    head = z_up - 0.25 if two else fl + AU_TER_HEAD_M
+    # the verandah's floor (tiles), from the ground up to the house's floor
+    _box_tiled(m, c + out * (D / 2), d, L / 2, D / 2, min(g_front, fl) - 0.3, fl + 0.02,
+               mat_idx["qhs_stair_conc"], 1.0)
+    roof_mat = mat_idx[f"{ROOF_COLORBOND}|q{_qld_trim(spec) if _qld_trim(spec) is not None else 2}"]
+    z_soff = rl.ze - FASCIA_H - 0.05
+    if two:                                             # the balcony: its floor on the beam, the lace rail on it
+        _box(m, c + out * (D / 2), d, L / 2, D / 2, head, z_up, white)
+        _au_lace(m, a + out * (D - 0.05), a + d * L + out * (D - 0.05), head - AU_TER_FRIEZE_M, head, 0.5, 1.0, out, lace)
+        _au_lace(m, a + out * (D - 0.08), a + d * L + out * (D - 0.08), z_up, z_up + AU_TER_RAIL_M, 0.0, 0.5, out, lace)
+        _box(m, c + out * (D - 0.08), d, L / 2, 0.05, z_up + AU_TER_RAIL_M, z_up + AU_TER_RAIL_M + 0.06, white)
+        top = z_up + 2.3
+    else:
+        top = head
+    z_wall = max(min(z_soff, top + 1.2), top + D * dmath.tan(math.radians(AU_PORCH_PITCH)))
+    _au_porch_roof(m, spec, c, d, out, L - 0.3, D - 0.2, top, z_wall, roof_mat, white)
+    _box(m, c + out * (D - 0.1), d, L / 2, 0.06, top - 0.18, top, white)         # the beam
+    _au_lace(m, a + out * (D - 0.05), a + d * L + out * (D - 0.05), top - 0.18 - AU_TER_FRIEZE_M, top - 0.18, 0.5, 1.0,
+             out, lace)
+    for k, s_ in enumerate((0.0, L)):
+        sg = 1.0 if k == 0 else -1.0                    # (into this house's frontage)
+        if ends[k]:                                     # a wing wall: this house's half of it
+            _box_tiled(m, a + d * (s_ + sg * AU_FIRE_HALF_M / 2) + out * (D / 2), out, D / 2 + 0.05,
+                       AU_FIRE_HALF_M / 2, min(g_front, fl) - 0.3, top + 0.15, wall, uvm)
+        else:                                           # a row's end: a cast-iron post
+            _box(m, a + d * (s_ + sg * 0.12) + out * (D - 0.12), d, 0.05, 0.05, fl, top, white)
+            if two:
+                _box(m, a + d * (s_ + sg * 0.12) + out * (D - 0.12), d, 0.05, 0.05, z_up, top, white)
+    # the front fence: a plinth and an iron palisade, AU_FOOTPATH_M back from the kerb (none where the verandah is at
+    # the footpath)
+    gap = q.get("front_gap")
+    if gap is not None and gap - AU_FOOTPATH_M >= D + 0.9:
+        sf = gap - AU_FOOTPATH_M
+        fc = c + out * sf
+        gz = gnd(*fc)
+        _box_tiled(m, fc, d, L / 2, 0.15, gz - 0.3, gz + AU_PALISADE[0], wall, uvm)
+        _au_lace(m, a + out * sf, a + d * L + out * sf, gz + AU_PALISADE[0], gz + sum(AU_PALISADE), 0.04, 0.46, out,
+                 lace)
+
+
 def _au_verandah(m, spec, base, mat_idx, hs=None, z_eave=None):
     """A verandah (spec.qld["ver"]) the front wall's whole length ("full"), and round one corner ("wrap1": the end
     nearer the door) or both ("wrap2") along the side walls, PORCH_DEPTH_M deep: a deck,
@@ -3429,6 +3631,8 @@ def _eaves(spec):
     q = getattr(spec, "qld", None)
     if not q:
         return EAVE_M, EAVE_M
+    if q.get("party"):                  # (an attached house: nothing over its party walls, into the neighbour's roof)
+        return q["eave"], 0.0
     return q["eave"], (QLD_RAKE_M if spec.roof == "gabled" else q["eave"])
 
 
@@ -3484,6 +3688,8 @@ class _Roofline:
 
     def __init__(self, spec, ring, z_eave):
         self.c, self.u, self.hl, self.hw = oriented_box(ring)
+        if getattr(spec, "across", False):      # (the ridge across the long axis: the frame turned as _roof turns it)
+            self.u, self.hl, self.hw = np.array([-self.u[1], self.u[0]]), self.hw, self.hl
         self.v = np.array([-self.u[1], self.u[0]])
         self.ex, self.rk = _eaves(spec)
         self.th = math.radians(roof_pitch(spec))
@@ -3810,6 +4016,8 @@ def _qld_extras(m, spec, ring, z_eave, gmin, gmax, hs, mat_idx, drawn="box"):
         if q.get("fam") in ("federation", "bungalow"):      # (the families' own shapes, phase 3)
             _au_gablet(m, spec, ring, z_eave, rl, mat_idx)
             _au_chimneys(m, spec, ring, z_eave, rl, mat_idx)
+    if q.get("att") == "terrace":       # (a terrace's fire walls, parapet, verandah and balcony, palisade fence)
+        _au_terrace(m, spec, ring, z_eave, gnd, rl, mat_idx)
     if q["awn"]:
         _qld_awnings(m, spec, ring, z_eave - spec.height, mat_idx)
     if q.get("gdoor"):
@@ -8169,6 +8377,8 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
             k = int(K[i])
             if dk > DOOR_ROAD_M:
                 continue
+            if spec.qld and spec.qld.get("party") and _au_on_party(spec, mid):
+                continue                                 # (an attached house's party wall: the neighbour's)
             out = np.array([e[1], -e[0]]) / Le
             if float(dnp.dot(QK[i] - mid, out)) <= 0:
                 continue                                 # the wall faces away from that road
@@ -8179,6 +8389,8 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
         if best is None:
             continue
         _, a, d, Le, out, edge, on_main, kseg = best
+        if spec.qld and spec.qld.get("att"):             # (a terrace's front fence: _au_terrace, back from the kerb)
+            spec.qld["front_gap"] = float(DK[edge]) - float(SHALF[kseg])
         if spec.windows is False:
             spec.front = edge                   # a big box: its storefront faces the road
             if storefront:
@@ -8228,7 +8440,7 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
             spec.qld["gdoor"] = {"p0": p0, "p1": p0 + d * w, "out": out}
         elif gk_ == "front" and Le >= AU_GARAGE_FRONT_MIN_M:
             spec.qld["gdoor"] = _au_front_garage_site(spec, a, d, Le, out, f, off)
-        elif spec.qld and Le >= 6.0:        # a carport (or a garage beside / at the back) on the driveway side, if there is room
+        elif spec.qld and Le >= 6.0 and not (spec.qld.get("att") and gk_ is None):        # a carport (or a garage beside / at the back) on the driveway side, if there is room
             spec.qld["carport"] = _qld_carport_site(spec, a, d, Le, out, f, edge, off, others, cents, (A, D, L2, SHALF),
                                                     kind=gk_ if gk_ in ("side", "rear") else None)
         # brick row houses (an eastern city's): white marble steps up to the door
@@ -8276,8 +8488,9 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
                                "n": [[round(float(pp[0]), 3), round(float(pp[1]), 3), 0.0] for pp in pts]})
         # (Australia: a detached house with a narrow front fenced too, a Queenslander on its 10 m lot, an estate home's
         # garage jutting out in front; not a terrace row's)
-        au_lot = getattr(spec, "au", None) and (not narrow or (Le >= AU_LOT_MIN_FRONT_M and spec.qld and
-                                                              spec.qld.get("fam") != "terrace"))
+        att_ = bool(spec.qld and spec.qld.get("att"))      # (an attached house: no side fences through its neighbour)
+        au_lot = getattr(spec, "au", None) and not att_ and (not narrow or (Le >= AU_LOT_MIN_FRONT_M and spec.qld and
+                                                                            spec.qld.get("fam") != "terrace"))
         if infer_fences and spec.roof != "flat" and au_lot:
             # Australia: usually no front fence (or a low one); the tall fences stand on the side and rear boundaries,
             # from the front building line back
@@ -8296,7 +8509,7 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
                             "group": au_fence(spec.seed)[0], "drive": ((1.0 if f <= 0.5 else -1.0) if has_drive else None),
                             "road": float(DK[edge]) - float(SHALF[kseg]), "front": front_t,
                             "ffk": ffk if fence else None, "dline": dline, "off": off})
-        elif infer_fences and spec.roof != "flat" and not narrow and _hash01(spec.seed, "fence") < FENCE_SHARE:
+        elif infer_fences and spec.roof != "flat" and not narrow and not att_ and _hash01(spec.seed, "fence") < FENCE_SHARE:
             fence = _front_fence(spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin,
                                  drive_ok, (A, B, SHALF))
             if not bands or not bands.intersects([r[1:3] for r in fence], FENCE_SEG_M / 2):
