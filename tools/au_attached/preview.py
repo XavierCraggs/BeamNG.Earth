@@ -44,7 +44,7 @@ def street(name):
     rings, attrs, _, _ = au_attached.prepare(rings, attrs, [None] * n, [0.0] * n,
                                              [np.array([(-20.0, -12.0), (x + 20.0, -12.0)])])
     items = [(b.plan(r, at, lat=lat, lon=lon), 0.0, 0.0) for r, at in zip(rings, attrs)]
-    return items, x
+    return b._au_pairs(items), x
 
 
 def main(argv=None):

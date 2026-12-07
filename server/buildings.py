@@ -1201,6 +1201,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             neighbours = 0              # (drawn as a house of its family: its party walls blind, fire walls, _au_party)
     # (a row or a pair is built as one: its storeys, pitch, roof form and roof all its group's, gseed; walls each its own)
     gseed = _hash01(att["gid"], "plan") if att is not None else seed
+    wseed = gseed if att is not None and att["kind"] != "terrace" else seed     # (a pair's or a row of townhouses' walls
+                                                                                # alike; terraces each painted its own)
     style_pitch = fam.pick_pitch(_hash01(gseed, "au pitch")) if fam is not None else style.pitch
     house_max = 450.0 if fam is not None else 260.0      # m2: an untagged footprint up to this is a house
     _, _, hl, hw = oriented_box(ring)
@@ -1550,14 +1552,14 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             u_brick = _hash01(seed, "brick")
             detached = (cls in HOUSE_CLASSES or (area < house_max and not shop)) and not row and neighbours == 0
             # (style.brick_house was 0.35)
-            fam_wall = fam.pick_wall(_hash01(seed, "au wall")) if fam is not None and detached else None
+            fam_wall = fam.pick_wall(_hash01(wseed, "au wall")) if fam is not None and detached else None
             if fam_wall is not None:
                 brick = fam_wall == "brick"
             else:
                 brick = u_brick < brick_share(lat, lon) * (1.15 if row else style.brick_house if detached else 1.0) * ERA_BRICK.get(ep, 1.0)
             if brick and fam_wall is not None:
                 band = BAND_BRICK
-                facade = f"bne_bld_fac_qbrick{fam.pick(fam.bricks, _hash01(seed, 'au brick'))[1:]}"
+                facade = f"bne_bld_fac_qbrick{fam.pick(fam.bricks, _hash01(wseed, 'au brick'))[1:]}"
             elif brick:
                 band = BAND_BRICK
                 bricks = style.brick_tints or BRICK_TINTS
@@ -1587,25 +1589,25 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             if u < acc:
                 kind = k
                 break
-        fam_wall = fam.pick_wall(_hash01(seed, "au wall")) if fam is not None else None
+        fam_wall = fam.pick_wall(_hash01(wseed, "au wall")) if fam is not None else None
         if fam_wall is not None:                # (an Australian family's: weatherboard or render, au_era)
             kind = SIDING if fam_wall == "siding" else STUCCO
         if kind is not None:
             tints = style.wall_tints
             if fam_wall == "siding":
-                wall = f"{SIDING}|{fam.pick(fam.sidings, _hash01(seed, 'wc'))}"
+                wall = f"{SIDING}|{fam.pick(fam.sidings, _hash01(wseed, 'wc'))}"
             elif style.looks and kind in style.looks:     # the region's own paints (Queensland weatherboard)
                 own = style.looks[kind]
-                wall = f"{kind}|{own[int(_hash01(seed, 'wc') * len(own))]}"
+                wall = f"{kind}|{own[int(_hash01(wseed, 'wc') * len(own))]}"
             elif style.wood and kind == SIDING:   # chalets: stained wood
-                wall = f"{SIDING}|w{int(_hash01(seed, 'wc') * len(WOOD_TINTS))}"
+                wall = f"{SIDING}|w{int(_hash01(wseed, 'wc') * len(WOOD_TINTS))}"
             elif tints is not None:
                 tints = [t for t in tints if t < len(WALL_TINTS[kind]) - (BARN_REDS if kind == SIDING else 0)] or [0]
-                wall = f"{kind}|{tints[int(_hash01(seed, 'wc') * len(tints))]}"
+                wall = f"{kind}|{tints[int(_hash01(wseed, 'wc') * len(tints))]}"
             else:
                 n = len(WALL_TINTS[kind]) - (BARN_REDS if kind == SIDING else 0)     # houses: not barn red
                 n = min(n, US_WALL_TINTS.get(kind, n))
-                wall = f"{kind}|{int(_hash01(seed, 'wc') * n)}"
+                wall = f"{kind}|{int(_hash01(wseed, 'wc') * n)}"
             facade = wall
     # a hut above the tree line, alone: stone walls (alpine: the tile is nearly empty and high, tile_buildings)
     stone_hut = wall is None and alpine and area < ALPINE_HUT_M2 and neighbours == 0
@@ -1779,7 +1781,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     # a front porch (the photos of Lancaster, Ocean City, Frederick, Moab: most houses have one): pitched-roof
     # houses, a regional share; doors() puts it on the front door's wall
     porch = (house and roof != "flat" and not barn and not shed and area < (450 if fam is not None else 300)
-             and _hash01(seed, "porch") < (fam.porch if fam is not None else style.porch))
+             and _hash01(gseed, "porch") < (fam.porch if fam is not None else style.porch))
     if porch:   # pitched roofs draw the walls on the oriented box: an L-shaped house's door wall can be inside it
         _, _, hl, hw = oriented_box(ring)
         porch = area >= 0.9 * 4 * hl * hw
@@ -1837,7 +1839,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         # an attached house (au_attached): its party walls blind and no rake over them (_au_party_cut, _eaves), no
         # vents or awnings; a terrace's verandah, parapet and fire walls its own (_au_terrace), group-wide
         kind = att["kind"]
-        qld.update(att=kind, party=att["party"], gid=att["gid"], awn=False, whirly=0,
+        qld.update(att=kind, party=att["party"], gid=att["gid"], n=att["n"], sid=str(attrs.get("seed_id") or ""), awn=False, whirly=0,
                    solar=qld["solar"] and kind == "townhouse")
         if kind == "terrace":
             sh, ph = AU_PARAPET.get(fam.name if fam is not None else "", (0.0, 0.0))
@@ -3056,6 +3058,49 @@ def _au_party_cut(m, spec, P, UV, mid, mat_idx):
             np.ascontiguousarray(np.asarray(UV).reshape(-1, 8)[keep]), np.ascontiguousarray(mid[keep]))
 
 
+AU_PAIR_FILL = 0.85         # a pair's two outlines fill this much of their joint box at least: one roof over both
+AU_PAIR_KINDS = ("semi", "duplex")
+AU_ONE_ROOF_KINDS = ("semi", "duplex", "townhouse")     # (a row of townhouses: one roof too, up to AU_ONE_ROOF_MAX)
+AU_ONE_ROOF_MAX = 8
+
+
+def _au_pairs(out):
+    """A semi's or a duplex's two halves, or a row of townhouses (all of it this tile's), under one roof: the first (by
+    seed id) draws it over the group's joint box (Spec.qld["roof_ring"]), the others none ("roof_by"); all stand on
+    the highest ground, so their eaves meet."""
+    by = {}
+    for k, (sp, _g0, _g1) in enumerate(out):
+        q = getattr(sp, "qld", None)
+        if q and q.get("att") in AU_ONE_ROOF_KINDS and q.get("gid") is not None and sp.roof in ("hipped", "gabled"):
+            by.setdefault(q["gid"], []).append(k)
+    for ks in by.values():
+        sps = [out[k][0] for k in ks]
+        if not (2 <= len(ks) <= AU_ONE_ROOF_MAX) or len(ks) != sps[0].qld.get("n") or \
+                any(sp.roof != sps[0].roof or sp.floors != sps[0].floors for sp in sps):
+            continue
+        pts = np.concatenate([np.asarray(sp.ring, np.float64) for sp in sps])
+        try:
+            c, u, hl, hw = oriented_box(pts)
+        except ValueError:
+            continue
+        if sum(_area2(sp.ring) / 2 for sp in sps) < AU_PAIR_FILL * 4 * hl * hw:
+            continue
+        v = np.array([-u[1], u[0]])
+        box = np.array([c - u * hl - v * hw, c + u * hl - v * hw, c + u * hl + v * hw, c - u * hl + v * hw])
+        own = min(range(len(ks)), key=lambda j: str(sps[j].qld.get("sid", "")))
+        g0 = min(out[k][1] for k in ks)
+        g1 = max(out[k][2] for k in ks)
+        for j, k in enumerate(ks):
+            sp = sps[j]
+            if j == own:
+                sp.qld["roof_ring"] = box
+                sp.skel, sp.hf, sp.across = False, False, False
+            else:
+                sp.qld["roof_by"] = True
+            out[k] = (sp, g0, g1)
+    return out
+
+
 def _au_on_party(spec, pt, tol=AU_PARTY_TOL_M):
     """Whether the point pt (2,) lies on one of the house's party walls."""
     for p, q in (spec.qld or {}).get("party") or ():
@@ -3066,6 +3111,22 @@ def _au_on_party(spec, pt, tol=AU_PARTY_TOL_M):
         if float(dnp.hypot(*(p + d * t - pt))) < tol:
             return True
     return False
+
+
+def _oquads(m, Q, UV, hints, mat):
+    """Quads Q (n, 4, 3) with UVs (n, 4, 2), each facing its hint (n, 3) (the corners reversed where they wind the other
+    way, as _oquad), in one call."""
+    Q, UV, hints = np.asarray(Q, np.float64), np.asarray(UV, np.float64), np.asarray(hints, np.float64)
+    if not len(Q):
+        return
+    a, b = Q[:, 2] - Q[:, 0], Q[:, 3] - Q[:, 1]
+    cr = np.stack([a[:, 1] * b[:, 2] - a[:, 2] * b[:, 1], a[:, 2] * b[:, 0] - a[:, 0] * b[:, 2],
+                   a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]], 1)
+    flip = (cr * hints).sum(1) < 0
+    Q[flip] = Q[flip][:, ::-1]
+    UV[flip] = UV[flip][:, ::-1]
+    m.quads(np.ascontiguousarray(Q.reshape(-1, 12)), np.ascontiguousarray(UV.reshape(-1, 8)),
+            np.zeros(len(Q), np.int64), [mat])
 
 
 def _au_lace(m, p0, p1, z0, z1, v0, v1, normal, mat):
@@ -3087,6 +3148,7 @@ def _au_terrace(m, spec, ring, z_eave, gnd, rl, mat_idx):
     # fire walls: over each party wall, the roof's height along it + AU_FIRE_OVER_M (a gable across: its slopes face
     # the front and back, so the wall rises to the ridge's line and down)
     if spec.roof == "gabled" and getattr(spec, "across", False):
+        WQ, WU, WH, CQ = [], [], [], []
         for p, qq in q["party"]:
             p, qq = np.asarray(p, np.float64), np.asarray(qq, np.float64)
             L = float(dnp.hypot(*(qq - p)))
@@ -3106,24 +3168,27 @@ def _au_terrace(m, spec, ring, z_eave, gnd, rl, mat_idx):
                 return min(max(rl.ze + (rl.hw2 - abs(t_)) * rl.tn, rl.ze), rl.zr) + AU_FIRE_OVER_M
             zb = rl.ze - 0.25
             tops = [top(s_) for s_ in ss]
+            nh = AU_FIRE_HALF_M * n
             for o_, hint in ((0.0, -n), (AU_FIRE_HALF_M, n)):
                 for j in range(len(ss) - 1):
                     a_, b_ = p + d * ss[j] + n * o_, p + d * ss[j + 1] + n * o_
-                    _oquad(m, [(a_[0], a_[1], zb), (b_[0], b_[1], zb), (b_[0], b_[1], tops[j + 1]),
-                               (a_[0], a_[1], tops[j])], np.array([*hint, 0.0]),
-                           [(ss[j] / uvm, zb / uvm), (ss[j + 1] / uvm, zb / uvm), (ss[j + 1] / uvm, tops[j + 1] / uvm),
-                            (ss[j] / uvm, tops[j] / uvm)], wall)
+                    WQ.append(((a_[0], a_[1], zb), (b_[0], b_[1], zb), (b_[0], b_[1], tops[j + 1]),
+                               (a_[0], a_[1], tops[j])))
+                    WU.append(((ss[j] / uvm, zb / uvm), (ss[j + 1] / uvm, zb / uvm), (ss[j + 1] / uvm, tops[j + 1] / uvm),
+                               (ss[j] / uvm, tops[j] / uvm)))
+                    WH.append((hint[0], hint[1], 0.0))
             for j in range(len(ss) - 1):                    # its coping
                 a_, b_ = p + d * ss[j], p + d * ss[j + 1]
-                _oquad(m, [(a_[0], a_[1], tops[j]), (b_[0], b_[1], tops[j + 1]),
-                           (b_[0] + n[0] * AU_FIRE_HALF_M, b_[1] + n[1] * AU_FIRE_HALF_M, tops[j + 1]),
-                           (a_[0] + n[0] * AU_FIRE_HALF_M, a_[1] + n[1] * AU_FIRE_HALF_M, tops[j])],
-                       np.array([0.0, 0.0, 1.0]), _FLAT_UV, white)
+                CQ.append(((a_[0], a_[1], tops[j]), (b_[0], b_[1], tops[j + 1]),
+                           (b_[0] + nh[0], b_[1] + nh[1], tops[j + 1]), (a_[0] + nh[0], a_[1] + nh[1], tops[j])))
             for s_, z_, hint in ((0.0, tops[0], -d), (L, tops[-1], d)):
                 a_ = p + d * s_
-                b_ = a_ + n * AU_FIRE_HALF_M
-                _oquad(m, [(a_[0], a_[1], zb), (b_[0], b_[1], zb), (b_[0], b_[1], z_), (a_[0], a_[1], z_)],
-                       np.array([*hint, 0.0]), _FLAT_UV, wall)
+                b_ = a_ + nh
+                WQ.append(((a_[0], a_[1], zb), (b_[0], b_[1], zb), (b_[0], b_[1], z_), (a_[0], a_[1], z_)))
+                WU.append(_FLAT_UV)
+                WH.append((hint[0], hint[1], 0.0))
+        _oquads(m, WQ, WU, WH, wall)
+        _oquads(m, CQ, [_FLAT_UV] * len(CQ), [(0.0, 0.0, 1.0)] * len(CQ), white)
     fr = _au_front(spec, drawn_ring(spec))
     if fr is None:
         return
@@ -3586,6 +3651,7 @@ CARPORT_W, CARPORT_L, CARPORT_H, CARPORT_FALL, CARPORT_SIDE_M = 3.0, 6.0, 2.4, 0
 # estate home (the garage is part of its outline: the door is drawn proud of the wall at the driveway end), a closed
 # single garage beside an older house in the carport's place, a free-standing one at the end of a side drive behind
 # a Federation house or a bungalow
+AU_GARAGE_TOWNHOUSE_MIN_M = 5.0     # m: a townhouse's front wall takes a single door and the front door beside it
 AU_GARAGE_FRONT_MIN_M = 7.5         # m of front wall at least (a single door and the front door beside it) ...
 AU_GARAGE_JUT_FACE = (3.0, 7.5)     # m: a front wall this long with a set-back wall behind it is a jutting garage's face
 AU_GARAGE_JUT_BACK = (0.8, 10.0)    # m: how far back the set-back wall stands
@@ -3631,7 +3697,7 @@ def _eaves(spec):
     q = getattr(spec, "qld", None)
     if not q:
         return EAVE_M, EAVE_M
-    if q.get("party"):                  # (an attached house: nothing over its party walls, into the neighbour's roof)
+    if q.get("party") and q.get("roof_ring") is None:  # (an attached house: nothing over its party walls)
         return q["eave"], 0.0
     return q["eave"], (QLD_RAKE_M if spec.roof == "gabled" else q["eave"])
 
@@ -5048,9 +5114,11 @@ def build(specs_and_ground, lite=False):
             _hs_draw(m, spec, hs, ring, mat_idx)
         if mh > 0.5:                                  # a part standing on another / over a street: its underside
             _bld.bld_lid(m, np.asarray(ring, np.float64), float(z0), None, True, mat_idx[spec.facade])
-        drawn = _roof(m, spec, ring, z_eave, mat_idx, lite)
+        rring = spec.qld.get("roof_ring") if spec.qld else None    # (a pair's one roof: _au_pairs)
+        rring = ring if rring is None else rring
+        drawn = None if spec.qld and spec.qld.get("roof_by") else _roof(m, spec, rring, z_eave, mat_idx, lite)
         if spec.qld and spec.roof != "flat" and not lite:       # Queensland house details
-            _qld_extras(m, spec, ring, z_eave, gmin, gmax, hs, mat_idx, drawn)
+            _qld_extras(m, spec, rring, z_eave, gmin, gmax, hs, mat_idx, drawn)
         if spec.awn and not lite:                               # a Queensland shop's footpath awning
             _qld_verandah(m, spec, gmin, gmax, z_eave, mat_idx)
         if spec.roof == "flat" and not spec.plain and spec.floors <= 6 and not lite:
@@ -7610,6 +7678,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             passages = (np.ascontiguousarray(np.concatenate(tun_passages[0]), np.float64),
                         np.ascontiguousarray(np.concatenate(tun_passages[1]), np.float64))
         out = road_clearance(out, carriageways, frame, x0, y0, elev, clear_stats, passages=passages)
+    if AU_ATTACHED and out:
+        out = _au_pairs(out)
     return out
 
 
@@ -8426,19 +8496,22 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
                     >= HS_GARAGE_MIN_BASE_M:
                 gk_ = None      # (a timber house high on its stumps: the car stands under it, no door in its wall)
         mside = _au_mapped_drive(mdrives, a, d, Le, out) if mdrives and getattr(spec, "au", None) else None
-        if gk_ == "front" and Le >= AU_GARAGE_FRONT_MIN_M:
+        gfront_ = AU_GARAGE_TOWNHOUSE_MIN_M if spec.qld and spec.qld.get("att") == "townhouse" else AU_GARAGE_FRONT_MIN_M
+        if gk_ == "front" and Le >= gfront_:
             f = 0.25 if _hash01(spec.seed, "door") < 0.5 else 0.75     # (the front door away from the garage)
         if mside is not None and not narrow:    # (a mapped driveway: the garage, carport and drive on its side)
             f = min(f, 1.0 - f) if mside > 0 else max(f, 1.0 - f)
+        if spec.qld and spec.qld.get("att") in AU_PAIR_KINDS:
+            f = 0.25 if _au_on_party(spec, a) else 0.75     # (a pair: the doors by the party wall, drives outside)
         spec.door = (edge, Le * f)          # _walls leaves the ground floor's band plain there
-        jut = _au_jutting_garage(ring, E, MID, edge, Le, out) if gk_ == "front" and Le < AU_GARAGE_FRONT_MIN_M \
+        jut = _au_jutting_garage(ring, E, MID, edge, Le, out) if gk_ == "front" and Le < gfront_ \
             else None
         if jut is not None:                 # (the garage juts out in front: its whole face the door, the front door set back)
             spec.door = jut
             w = AU_GARAGE_DOOR[0] if Le >= AU_GARAGE_DOOR[0] + 0.6 else min(AU_GARAGE_DOOR[2], Le - 0.6)
             p0 = (a - off) + d * ((Le - w) / 2) + out * AU_GARAGE_OUT_M
             spec.qld["gdoor"] = {"p0": p0, "p1": p0 + d * w, "out": out}
-        elif gk_ == "front" and Le >= AU_GARAGE_FRONT_MIN_M:
+        elif gk_ == "front" and Le >= gfront_:
             spec.qld["gdoor"] = _au_front_garage_site(spec, a, d, Le, out, f, off)
         elif spec.qld and Le >= 6.0 and not (spec.qld.get("att") and gk_ is None):        # a carport (or a garage beside / at the back) on the driveway side, if there is room
             spec.qld["carport"] = _qld_carport_site(spec, a, d, Le, out, f, edge, off, others, cents, (A, D, L2, SHALF),
