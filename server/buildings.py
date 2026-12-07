@@ -1183,10 +1183,17 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     style = region_style(lat, lon)
     # (an Australian house's family by its era, au_era: its roofs, walls, pitch, storeys, stumps, verandah, eaves)
     fam = None
+    att = None                          # (an attached house's party walls and kind: au_attached.prepare)
     if style.name in AU_STYLES and attrs.get("_au_era") is not None:
         import au_era
         fam = au_era.family_of(attrs, lat, lon, rural)
-    style_pitch = fam.pick_pitch(_hash01(seed, "au pitch")) if fam is not None else style.pitch
+        att = attrs.get("_au_att")
+        if att is not None:
+            fam = au_era.attached_family(att["kind"], climate.au_state(lat, lon)) or fam
+            neighbours = 0              # (drawn as a house of its family: its party walls blind, fire walls, _au_party)
+    # (a row or a pair is built as one: its storeys, pitch, roof form and roof all its group's, gseed; walls each its own)
+    gseed = _hash01(att["gid"], "plan") if att is not None else seed
+    style_pitch = fam.pick_pitch(_hash01(gseed, "au pitch")) if fam is not None else style.pitch
     house_max = 450.0 if fam is not None else 260.0      # m2: an untagged footprint up to this is a house
     _, _, hl, hw = oriented_box(ring)
     box_fill = area / max(4 * hl * hw, 1e-6)
@@ -1208,6 +1215,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     # in a dense core small buildings are row houses even where the footprints leave gaps (Fells Point)
     row = cls in ROW_CLASSES or (not west_town and not part and ((narrow and (neighbours >= 1 or dense)) or (
         dense and area < 260 and cls not in SHOP_CLASSES)))
+    if att is not None:
+        row = False                     # (an Australian attached house: its family's storeys and roof, not a row box)
     shed = (cls in SHED_CLASSES and not garage) or (area < 40 and not row and not part)
     shop = cls in SHOP_CLASSES
     industrial = cls in INDUSTRIAL_CLASSES or (area > 2500 and cls in ("", "commercial"))
@@ -1355,7 +1364,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             # a Queensland suburb's untagged detached houses are mostly single-storey low-set (the regional
             # towns, Brisbane's outer suburbs): QLD_ONE_STOREY of them one storey (hashed on the footprint's own seed), the rest two;
             # a high-set house is one raised storey (Spec.hs, below), never counted as a second one
-            nf = 1 if _hash01(seed, "qstoreys") < (fam.one if fam is not None else QLD_ONE_STOREY) else 2
+            nf = 1 if _hash01(gseed, "qstoreys") < (fam.one if fam is not None else QLD_ONE_STOREY) else 2
         elif cls in HOUSE_CLASSES or (area < 220 and not shop):
             nf = 1 if seed < 0.3 else 2
         elif industrial:
@@ -1408,14 +1417,17 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                 roof = "gabled" if seed > 0.4 else "flat"
         elif detached_house:
             if fam is not None:
-                roof = "gabled" if _hash01(seed, "au hip") < 1.0 - fam.hipped else "hipped"
+                roof = "gabled" if _hash01(gseed, "au hip") < 1.0 - fam.hipped else "hipped"
             elif style.flat and _hash01(seed, "flat roof") < style.flat:
                 roof = "flat"
             else:
                 roof = "gabled" if seed < 1.0 - style.hipped else "hipped"
         else:
             roof = "flat"
-    across, hi = ridge_frame(ring, roof, attrs.get("roof_orientation"), attrs.get("roof_direction"))
+    orient = attrs.get("roof_orientation")
+    if att is not None and att["kind"] == "terrace" and roof == "gabled" and not orient and hl > 1.15 * hw:
+        orient = "across"               # (a terrace's ridge runs along the street, between its fire walls)
+    across, hi = ridge_frame(ring, roof, orient, attrs.get("roof_direction"))
     shw = hl if across else hw                      # (the half span the roof's slopes cover)
     if fam is not None and roof in ("hipped", "gabled") and fam.name in AU_RISE_CAP and shw > 0.5:
         # (Xavier 2026-12-07: wide outlines, a Federation house's rear extensions or a Queenslander's verandahs in its
@@ -1727,7 +1739,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         # stainless-steel arches came out in the region's asphalt shingles; Overture drops OSM's stainless_steel)
         roof_mat = f"{ROOF_METAL}|{int(_hash01(seed, 'roof') * len(ROOF_TINTS[ROOF_METAL]))}"
     elif fam is not None:     # an Australian family's roofs (au_era)
-        mat, tint = fam.pick_roof(_hash01(seed, "au roof"), _hash01(seed, "roof"))
+        mat, tint = fam.pick_roof(_hash01(gseed, "au roof"), _hash01(gseed, "roof"))
         roof_mat = f"{ROOF_COLORBOND if mat == 'cb' else ROOF_QTILE}|{tint}"
     else:       # the region's pitched roofs (the US: slate or shingle by the seed, their first four tints)
         mat, tints = style.roofs[min(int(seed * len(style.roofs)), len(style.roofs) - 1)]
@@ -1812,7 +1824,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                "garage": fam.pick_garage(_hash01(seed, "au garage")) if fam is not None else None, "gdoor": None,
                # (its family's name, and its porch's kind: the whole front, wrapping round one / both corners, _au_verandah)
                "fam": fam.name if fam is not None else None,
-               "ver": fam.pick_ver(_hash01(seed, "au ver")) if fam is not None else None}
+               "ver": fam.pick_ver(_hash01(gseed, "au ver")) if fam is not None else None}
     spec = Spec(ring=ring, floors=nf, floor_h=floor_h, height=h, roof=roof, roof_mat=roof_mat, facade=facade,
                 band=band, shop=shop and not shed and nf >= 1, plain=plain, seed=seed, min_h=0.0, wall=wall,
                 windows=windows, steeple=(church and area < 2500 and roof not in DOME_ROOFS and not part
@@ -6813,6 +6825,7 @@ def ml_box_centres(f, frame):
 
 
 AU_ERA = os.environ.get("BNE_AU_ERA", "on").lower() not in {"off", "false", "0"}
+AU_ATTACHED = os.environ.get("BNE_AU_ATTACHED", "on").lower() not in {"off", "false", "0"}
 
 
 def _au_eras(f, rf):
@@ -6873,6 +6886,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     # (the mapped chimneys: those OSM maps as buildings by their way, the others drawn after the loop)
     pp_records, pp_free = _power_structures(frame, x0, y0, x1, y1, structures)
     rings, attrs, looks, mins = [], [], [], []
+    au_ctx = []                         # (the neighbours' Australian houses another tile draws: au_attached.prepare)
     for li_, f in enumerate(layers):
         if f is None or len(f.kind) == 0:
             continue
@@ -6931,6 +6945,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                          or (a.get("src_record") is not None and landmarks.of(a["src_record"][i]) is not None)
                          or (key is not None and parts_of.get(str(key)))
                          or (nyc_rows and i in nyc_rows and nycmassing.takes(a, i))):
+                if au_eras is not None and au_eras[i] is not None and len(e) <= 64:
+                    au_ctx.append((np.stack([e[:-1] - x0, n[:-1] - y0], 1), str(key)))     # (party walls: au_attached)
                 continue                # (its centre's tile's: only a long one's pieces may be this tile's)
             if min_size is not None:
                 h_ = a["height"][i] if a.get("height") is not None else None
@@ -7242,6 +7258,10 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         rings, attrs, looks, mins = _passages(rings, attrs, looks, mins, bridges_xy, decks, ground_at)
     if ROAD_PASSAGE_ON and passage_xy:     # a road mapped inside a building: a passage (a mall's covered way)
         rings, attrs, looks, mins = _road_passages(rings, attrs, looks, mins, passage_xy)
+    if AU_ATTACHED and any(at.get("_au_era") is not None for at in attrs):
+        # (Australia's terraces, semis, duplexes and townhouses: whole rows cut into houses, party walls, kinds)
+        import au_attached
+        rings, attrs, looks, mins = au_attached.prepare(rings, attrs, looks, mins, roads_xy, au_ctx)
     shared = _shared_walls(rings)
     cover = sum(_area2(r) / 2 for r, mh in zip(rings, mins) if mh <= 0.5) / ((x1 - x0) * (y1 - y0))
     town, dense = cover < TOWN_COVERAGE, cover > BRICK_WALK_COVERAGE

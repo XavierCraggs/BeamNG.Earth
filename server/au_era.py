@@ -388,6 +388,20 @@ FAMILIES = {f.name: f for f in (
            ver=(0.85, 0.0, 0.0)),
     Family("terrace", 0.6, 0.3, (30.0, 2.0), ((1, "cb", _GALV_OLD),), 0.2, 0.5, 0.3,
            ("q0", "q1", "q4"), ("q2", "q0", "q3"), porch=0.6, eave=(0.2, 0.1)),
+    # attached houses (au_attached.py kinds; plan claude.ai/artifact/4WuewrGGFDfFajqWNNhz4H): Sydney's Victorian terraces
+    # two storeys, painted render; Melbourne's and Adelaide's mostly one, bichrome brick; Federation and inter-war
+    # semis under terracotta; post-war brick duplexes; townhouses (1980 on) two storeys with a front garage
+    Family("terrace_syd", 0.3, 0.0, (30.0, 3.0), ((1, "cb", _GALV_OLD),), 0.0, 0.6, 0.4,
+           ("q0", "q1", "q4"), ("q2", "q0", "q3"), porch=0.0, eave=(0.15, 0.05), ver=(1.0, 0.0, 0.0)),
+    Family("terrace_mel", 0.6, 0.0, (30.0, 3.0), ((1, "cb", _GALV_OLD),), 0.0, 0.35, 0.65,
+           ("q0", "q1", "q4"), ("q2", "q0", "q3", "q1"), porch=0.0, eave=(0.15, 0.05), ver=(1.0, 0.0, 0.0)),
+    Family("semi", 0.95, 0.85, (32.0, 3.0), ((70, "tile", ("q0", "q1")), (30, "cb", ("q10", "q2"))),
+           0.0, 0.15, 0.85, ("q1", "q3"), ("q2", "q2", "q3"), porch=0.7, eave=(0.35, 0.1), garage=(0.0, 0.0, 0.1),
+           ver=(0.6, 0.0, 0.0)),
+    Family("duplex", 0.95, 0.9, (22.0, 2.0), ((85, "tile", _TERRA), (15, "cb", ("q2", "q1"))),
+           0.0, 0.1, 0.9, ("q0", "q1"), ("q0", "q1", "q3", "q4"), porch=0.2, eave=(0.45, 0.1), garage=(0.0, 0.5, 0.0)),
+    Family("townhouse", 0.25, 0.6, (22.0, 2.0), ((60, "cb", ("q0", "q3", "q4", "q1")), (40, "tile", ("q3", "q2"))),
+           0.0, 0.5, 0.5, ("q0",), ("q1", "q3", "q2", "q0"), porch=0.1, eave=(0.3, 0.1), garage=(0.85, 0.0, 0.0)),
     Family("homestead", 1.0, 0.95, (28.0, 3.0), ((1, "cb", ("q2", "q2", "q10", "q12", "q1")),), 0.8, 0.0, 0.2,
            ("q0", "q0", "q1"), ("q2", "q0"), high=0.3, low=0.45, porch=0.9, eave=(0.45, 0.15),
            ver=(0.15, 0.3, 0.5)),
@@ -422,3 +436,13 @@ def family_of(attrs, lat, lon, rural):
     if rural and band in OLD_BANDS:
         name = "homestead"
     return FAMILIES.get(name)
+
+
+ATTACHED_SOUTH = frozenset(("VIC", "SA", "TAS"))     # Melbourne's / Adelaide's / Hobart's terraces
+
+
+def attached_family(kind, state):
+    """The Family of an attached house (au_attached kind: terrace, semi, duplex, townhouse) in a state."""
+    if kind == "terrace":
+        return FAMILIES["terrace_mel" if state in ATTACHED_SOUTH else "terrace_syd"]
+    return FAMILIES.get(kind)
