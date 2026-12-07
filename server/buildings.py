@@ -8148,6 +8148,11 @@ def _au_garage_ground(spec, hs, gmin, gmax):
     g.pop("open", None)
 
 
+def _cross3(u, v):
+    """The cross product of two 3-sequences, on Python floats."""
+    return (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+
+
 def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx):
     """The walls' quads (building_walls_np's P (n, 12), UV (n, 8), mid (n,)) with the front garage's stretch of the front
     wall (Spec.qld["gdoor"]) cleared from the ground to AU_GARAGE_CLEAR_M over the door: the laid-over windows (slot 2)
@@ -8180,31 +8185,45 @@ def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx):
     nrm = np.array([*out, 0.0])
     bays = float(band[1]) if band and len(band) > 1 and band[1] else 0.0
 
+    # (piece() on Python floats: numpy on 4-corner arrays cost ~1.5 ms a garage house, near and far meshes)
+    sdl, zl, Ul, Pl = sd.tolist(), z.tolist(), U2.tolist(), P3.tolist()
+    odm = od.mean(1).tolist()
+    px, py, dx_, dy_, ox, oy = (float(v) for v in (*p0, *dvec, *out))
+
+    def _first(vals, best):
+        j = 0
+        for i_ in range(1, 4):
+            if best(vals[i_], vals[j]):
+                j = i_
+        return j
+
     def piece(k, a, b, za, zb):
         """Quad k's part between along-wall a..b and heights za..zb, its UVs interpolated (u along the wall, v up)."""
-        s_, z_, uv_ = sd[k], z[k], U2[k]
-        i0, i1 = int(np.argmin(s_ + z_ * 1e-6)), int(np.argmax(s_ - z_ * 1e-6))
-        ka, kb = s_[i1] - s_[i0], float(z_.max() - z_.min())
-        su = (uv_[i1, 0] - uv_[i0, 0]) / ka if abs(ka) > 1e-9 else 0.0
-        top, bot = int(np.argmax(z_)), int(np.argmin(z_))
-        sv = (uv_[top, 1] - uv_[bot, 1]) / kb if kb > 1e-9 else 0.0
-        o_ = float(od[k].mean())
+        s_, z_, uv_ = sdl[k], zl[k], Ul[k]
+        i0 = _first([s_[i_] + z_[i_] * 1e-6 for i_ in range(4)], lambda x, y: x < y)
+        i1 = _first([s_[i_] - z_[i_] * 1e-6 for i_ in range(4)], lambda x, y: x > y)
+        ka, kb = s_[i1] - s_[i0], max(z_) - min(z_)
+        su = (uv_[i1][0] - uv_[i0][0]) / ka if abs(ka) > 1e-9 else 0.0
+        top, bot = _first(z_, lambda x, y: x > y), _first(z_, lambda x, y: x < y)
+        sv = (uv_[top][1] - uv_[bot][1]) / kb if kb > 1e-9 else 0.0
+        o_ = odm[k]
         out_p, out_u = [], []
         for (ss, zz) in ((a, za), (b, za), (b, zb), (a, zb)):
-            xy = p0 + dvec * ss + out * o_
-            out_p.append((xy[0], xy[1], zz))
-            out_u.append((uv_[i0, 0] + su * (ss - s_[i0]), uv_[bot, 1] + sv * (zz - z_[bot])))
-        n_old = np.cross(P3[k, 1] - P3[k, 0], P3[k, 2] - P3[k, 0])
-        n_new = np.cross(np.subtract(out_p[1], out_p[0]), np.subtract(out_p[2], out_p[0]))
-        if float(dnp.dot(n_old, n_new)) < 0:
+            out_p.append((px + dx_ * ss + ox * o_, py + dy_ * ss + oy * o_, zz))
+            out_u.append((uv_[i0][0] + su * (ss - s_[i0]), uv_[bot][1] + sv * (zz - z_[bot])))
+        q0, q1, q2 = Pl[k][0], Pl[k][1], Pl[k][2]
+        n_old = _cross3([q1[j_] - q0[j_] for j_ in range(3)], [q2[j_] - q0[j_] for j_ in range(3)])
+        n_new = _cross3([out_p[1][j_] - out_p[0][j_] for j_ in range(3)], [out_p[2][j_] - out_p[0][j_] for j_ in range(3)])
+        if n_old[0] * n_new[0] + n_old[1] * n_new[1] + n_old[2] * n_new[2] < 0:
             out_p, out_u = out_p[::-1], out_u[::-1]
-        return out_p, out_u, (su, uv_[i0, 0] - su * s_[i0])
-    for k in range(len(mid)):
-        if not on[k]:
-            keepP.append(P3[k])
-            keepU.append(U2[k])
-            keepM.append(mid[k])
-            continue
+        return out_p, out_u, (su, uv_[i0][0] - su * s_[i0])
+    prev = 0
+    for k in np.flatnonzero(on).tolist():       # (the quads off the door's stretch kept as they are, in runs)
+        if k > prev:
+            keepP.extend(P3[prev:k])
+            keepU.extend(U2[prev:k])
+            keepM.extend(mid[prev:k])
+        prev = k + 1
         a, b = float(sd[k].min()), float(sd[k].max())
         za, zb = float(z[k].min()), float(z[k].max())
         zc = min(zb, zt_ + AU_GARAGE_CLEAR_M)
@@ -8239,6 +8258,10 @@ def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx):
                 _oquad(m, pp, nrm, ((pa / uvm, qa / uvm), (pb / uvm, qa / uvm), (pb / uvm, qb / uvm), (pa / uvm, qb / uvm)),
                        plain)
         g["open"] = True
+    if prev < len(mid):
+        keepP.extend(P3[prev:])
+        keepU.extend(U2[prev:])
+        keepM.extend(mid[prev:])
     if not keepM:
         return np.zeros((0, 12)), np.zeros((0, 8)), np.zeros(0, np.asarray(mid).dtype)
     return (np.ascontiguousarray(np.array(keepP).reshape(-1, 12)), np.ascontiguousarray(np.array(keepU).reshape(-1, 8)),
