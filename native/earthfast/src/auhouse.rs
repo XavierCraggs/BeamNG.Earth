@@ -836,3 +836,259 @@ pub fn au_skel_roof<'py>(py: Python<'py>, ring: PyReadonlyArray2<'py, f64>, k: f
     Some((arr2(py, gp, 3), arr2(py, gu, 2), arr2(py, tri, 3), arr2(py, ruv, 2), ring_arr(py, &r), ring_arr(py, &eave),
           dist.into_pyarray(py), ze, arr2(py, grad, 2), arr2(py, gab, 3), ring_arr(py, &gut)))
 }
+
+// ------------------------------------------------------------------------------------------------- terraces
+
+use crate::bldmesh::{mat_of, BldMesh, Mat};
+
+const FLAT_UV: [P2; 4] = [[0.002, 0.995], [0.012, 0.995], [0.012, 0.999], [0.002, 0.999]];
+const FIRE_OVER: f64 = 0.3;
+const FIRE_HALF: f64 = 0.12;
+const TER_VER: f64 = 1.8;
+const TER_HEAD: f64 = 2.5;
+const TER_FRIEZE: f64 = 0.4;
+const TER_RAIL: f64 = 1.0;
+const LACE_REPEAT: f64 = 1.2;
+const PORCH_SLAB: f64 = 0.12;
+const FASCIA_H: f64 = 0.2;
+
+#[inline]
+fn ad2(a: P2, b: P2) -> P2 { [a[0] + b[0], a[1] + b[1]] }
+#[inline]
+fn sc2(a: P2, s: f64) -> P2 { [a[0] * s, a[1] * s] }
+#[inline]
+fn at(a: P2, z: f64) -> P3 { [a[0], a[1], z] }
+
+/// buildings._oquad into the mesh: the quad facing hint (_facing's order).
+fn oquad_m(m: &mut BldMesh, q: [P3; 4], hint: P3, uv: [P2; 4], mat: Mat) {
+    let u = [q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]];
+    let v = [q[3][0] - q[1][0], q[3][1] - q[1][1], q[3][2] - q[1][2]];
+    if facing(u, v, hint) < 0.0 {
+        m.put_quad([q[3], q[2], q[1], q[0]], [uv[3], uv[2], uv[1], uv[0]], mat);
+    } else {
+        m.put_quad(q, uv, mat);
+    }
+}
+
+/// buildings._oquads into the mesh: numpy's cross of the diagonals summed against the hint.
+fn oquad_np_m(m: &mut BldMesh, q: [P3; 4], uv: [P2; 4], hint: P3, mat: Mat) {
+    let a = [q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]];
+    let b = [q[3][0] - q[1][0], q[3][1] - q[1][1], q[3][2] - q[1][2]];
+    let cr = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    if (cr[0] * hint[0] + cr[1] * hint[1]) + cr[2] * hint[2] < 0.0 {
+        m.put_quad([q[3], q[2], q[1], q[0]], [uv[3], uv[2], uv[1], uv[0]], mat);
+    } else {
+        m.put_quad(q, uv, mat);
+    }
+}
+
+/// buildings._au_lace: a lace panel p0 -> p1 between z0 and z1, texture rows v0..v1.
+#[allow(clippy::too_many_arguments)]
+fn lace_m(m: &mut BldMesh, p0: P2, p1: P2, z0: f64, z1: f64, v0: f64, v1: f64, n: P2, mat: Mat) {
+    let u1 = (p1[0] - p0[0]).dhypot(p1[1] - p0[1]) / LACE_REPEAT;
+    oquad_m(m, [at(p0, z0), at(p1, z0), at(p1, z1), at(p0, z1)], [n[0], n[1], 0.0],
+            [[0.0, v1], [u1, v1], [u1, v0], [0.0, v0]], mat);
+}
+
+/// buildings._au_porch_roof: a verandah's Colorbond skillion from the wall (z_wall) down to the posts (z_front),
+/// lined white under, white fascia round its open sides.
+#[allow(clippy::too_many_arguments)]
+fn porch_roof_m(m: &mut BldMesh, c: P2, d: P2, out: P2, w: f64, dd: f64, z_front: f64, z_wall: f64, ru: f64,
+                rv: f64, roof: Mat, white: Mat) {
+    let (hw, dp) = (w / 2.0 + 0.15, dd + 0.2);
+    let th = PORCH_SLAB;
+    let r = (z_wall - z_front) / dp;
+    let f = (1.0 + r * r).sqrt();
+    let p = |t: f64, s: f64| ad2(ad2(c, sc2(d, t)), sc2(out, s));
+    let (w0, w1, f1, f0) = (p(-hw, 0.0), p(hw, 0.0), p(hw, dp), p(-hw, dp));
+    let dz = z_wall - z_front;
+    let up = [out[0] * dz / dp, out[1] * dz / dp, 1.0];
+    let vv = dp * f / rv;
+    oquad_m(m, [at(w0, z_wall + th), at(w1, z_wall + th), at(f1, z_front + th), at(f0, z_front + th)], up,
+            [[-hw / ru, vv], [hw / ru, vv], [hw / ru, 0.0], [-hw / ru, 0.0]], roof);
+    oquad_m(m, [at(w0, z_wall), at(w1, z_wall), at(f1, z_front), at(f0, z_front)], [-up[0], -up[1], -up[2]], FLAT_UV,
+            white);
+    for (a, b, za, zb, n) in [(f0, f1, z_front, z_front, out), (w0, f0, z_wall, z_front, [-d[0], -d[1]]),
+                              (w1, f1, z_wall, z_front, d)] {
+        oquad_m(m, [at(a, za - 0.04), at(b, zb - 0.04), at(b, zb + th + 0.02), at(a, za + th + 0.02)],
+                [n[0], n[1], 0.0], FLAT_UV, white);
+    }
+}
+
+/// buildings._au_on_party: whether pt lies within tol of one of the party walls (rows px, py, qx, qy).
+fn on_party(party: &[[f64; 4]], pt: P2, tol: f64) -> bool {
+    party.iter().any(|s| {
+        let (p, d) = ([s[0], s[1]], [s[2] - s[0], s[3] - s[1]]);
+        let l2 = d[0] * d[0] + d[1] * d[1];
+        let t = if l2 > 1e-12 {
+            pmin(pmax(((pt[0] - p[0]) * d[0] + (pt[1] - p[1]) * d[1]) / l2, 0.0), 1.0)
+        } else {
+            0.0
+        };
+        (p[0] + d[0] * t - pt[0]).dhypot(p[1] + d[1] * t - pt[1]) < tol
+    })
+}
+
+fn segs4(a: &PyReadonlyArray2<'_, f64>) -> Vec<[f64; 4]> {
+    a.as_array().rows().into_iter().map(|r| [r[0], r[1], r[2], r[3]]).collect()
+}
+
+/// buildings._au_on_party for Python callers (doors()).
+#[pyfunction]
+pub fn au_on_party(party: PyReadonlyArray2<'_, f64>, x: f64, y: f64, tol: f64) -> bool {
+    on_party(&segs4(&party), [x, y], tol)
+}
+
+/// buildings._au_porch_roof for the porch / verandah callers.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub fn au_porch_roof(m: &Bound<'_, BldMesh>, c: (f64, f64), d: (f64, f64), out: (f64, f64), w: f64, dd: f64,
+                     z_front: f64, z_wall: f64, ru: f64, rv: f64, roof: &Bound<'_, PyAny>, white: &Bound<'_, PyAny>)
+                     -> PyResult<()> {
+    let (roof, white) = (mat_of(roof)?, mat_of(white)?);
+    porch_roof_m(&mut m.borrow_mut(), [c.0, c.1], [d.0, d.1], [out.0, out.1], w, dd, z_front, z_wall, ru, rv, roof,
+                 white);
+    Ok(())
+}
+
+/// buildings._au_terrace: a Victorian terrace's fire walls (fire: the party walls that get one, None when its roof
+/// is not one box gable across), front parapet, verandah (and balcony) and palisade fence.
+/// mats: (wall, white, lace, verandah floor, verandah roof); k: uvm, c0x, c0y, rl c x/y, rl v x/y, rl ze, hw2, tn, zr,
+/// z_eave, height, floor_h, parapet (0: none), g_front, tan(porch pitch), roof u/v m per repeat, party tolerance,
+/// the palisade's plinth and whole height;
+/// front: (ax, ay, dx, dy, L, outx, outy) of the front wall or None; fence: (sf, its ground) or None.
+#[pyfunction]
+#[pyo3(signature = (m, mats, k, two, party, fire=None, front=None, fence=None))]
+#[allow(clippy::too_many_arguments)]
+pub fn au_terrace(m: &Bound<'_, BldMesh>, mats: &Bound<'_, PyAny>, k: Vec<f64>, two: bool,
+                  party: PyReadonlyArray2<'_, f64>, fire: Option<PyReadonlyArray2<'_, f64>>,
+                  front: Option<Vec<f64>>, fence: Option<(f64, f64)>) -> PyResult<()> {
+    let tok = |i: usize| -> PyResult<Mat> { mat_of(&mats.get_item(i)?) };
+    let (wall, white, lace, conc, roof) = (tok(0)?, tok(1)?, tok(2)?, tok(3)?, tok(4)?);
+    if k.len() != 22 {
+        return Err(pyo3::exceptions::PyValueError::new_err("au_terrace: k takes 22 numbers"));
+    }
+    let uvm = k[0];
+    let c0 = [k[1], k[2]];
+    let (rc, rv_) = ([k[3], k[4]], [k[5], k[6]]);
+    let (ze, hw2, tn, zr) = (k[7], k[8], k[9], k[10]);
+    let (z_eave, height, floor_h, parapet, g_front, tanp, ru, rv) =
+        (k[11], k[12], k[13], k[14], k[15], k[16], k[17], k[18]);
+    let mut mm = m.borrow_mut();
+    let m = &mut *mm;
+    if let Some(fire) = fire {
+        let mut wq: Vec<([P3; 4], [P2; 4], P3)> = Vec::new();
+        let mut cq: Vec<[P3; 4]> = Vec::new();
+        for s in segs4(&fire) {
+            let (p, qq) = ([s[0], s[1]], [s[2], s[3]]);
+            let l = (qq[0] - p[0]).dhypot(qq[1] - p[1]);
+            if l < 1.5 {
+                continue;
+            }
+            let d = [(qq[0] - p[0]) / l, (qq[1] - p[1]) / l];
+            let mut n = [-d[1], d[0]];
+            if (c0[0] - p[0]) * n[0] + (c0[1] - p[1]) * n[1] < 0.0 {
+                n = [-n[0], -n[1]];
+            }
+            let tp = (p[0] - rc[0]) * rv_[0] + (p[1] - rc[1]) * rv_[1];
+            let tq = (qq[0] - rc[0]) * rv_[0] + (qq[1] - rc[1]) * rv_[1];
+            let mut ss = vec![0.0, l];
+            if tp * tq < 0.0 {
+                ss.insert(1, l * tp / (tp - tq));
+            }
+            let top = |s_: f64| {
+                let t_ = tp + (tq - tp) * s_ / l;
+                pmin(pmax(ze + (hw2 - t_.abs()) * tn, ze), zr) + FIRE_OVER
+            };
+            let zb = ze - 0.25;
+            let tops: Vec<f64> = ss.iter().map(|&s_| top(s_)).collect();
+            let nh = [FIRE_HALF * n[0], FIRE_HALF * n[1]];
+            for (o_, hint) in [(0.0, [-n[0], -n[1]]), (FIRE_HALF, n)] {
+                for j in 0..ss.len() - 1 {
+                    let a_ = ad2(ad2(p, sc2(d, ss[j])), sc2(n, o_));
+                    let b_ = ad2(ad2(p, sc2(d, ss[j + 1])), sc2(n, o_));
+                    wq.push(([at(a_, zb), at(b_, zb), at(b_, tops[j + 1]), at(a_, tops[j])],
+                             [[ss[j] / uvm, zb / uvm], [ss[j + 1] / uvm, zb / uvm],
+                              [ss[j + 1] / uvm, tops[j + 1] / uvm], [ss[j] / uvm, tops[j] / uvm]],
+                             [hint[0], hint[1], 0.0]));
+                }
+            }
+            for j in 0..ss.len() - 1 {
+                let a_ = ad2(p, sc2(d, ss[j]));
+                let b_ = ad2(p, sc2(d, ss[j + 1]));
+                cq.push([at(a_, tops[j]), at(b_, tops[j + 1]), [b_[0] + nh[0], b_[1] + nh[1], tops[j + 1]],
+                         [a_[0] + nh[0], a_[1] + nh[1], tops[j]]]);
+            }
+            for (s_, z_, hint) in [(0.0, tops[0], [-d[0], -d[1]]), (l, tops[tops.len() - 1], d)] {
+                let a_ = ad2(p, sc2(d, s_));
+                let b_ = ad2(a_, nh);
+                wq.push(([at(a_, zb), at(b_, zb), at(b_, z_), at(a_, z_)], FLAT_UV, [hint[0], hint[1], 0.0]));
+            }
+        }
+        for (q, uv, h) in wq {
+            oquad_np_m(m, q, uv, h, wall);
+        }
+        for q in cq {
+            oquad_np_m(m, q, FLAT_UV, [0.0, 0.0, 1.0], white);
+        }
+    }
+    let Some(fr) = front else { return Ok(()) };
+    let (a, d, l, out) = ([fr[0], fr[1]], [fr[2], fr[3]], fr[4], [fr[5], fr[6]]);
+    if l < 3.0 {
+        return Ok(());
+    }
+    let c = ad2(a, sc2(d, l / 2.0));
+    let fl = z_eave - height;
+    if parapet != 0.0 {
+        let z1 = z_eave + parapet;
+        m.put_box_tiled(ad2(c, sc2(out, 0.02)), d, l / 2.0, 0.12, ze - 0.3, z1, wall, uvm);
+        m.put_box(ad2(c, sc2(out, 0.06)), d, l / 2.0, 0.2, z1 - 0.12, z1, white);
+        m.put_box(ad2(c, sc2(out, 0.04)), d, l / 2.0, 0.16, z1 - 0.42, z1 - 0.3, white);
+    }
+    let dv = TER_VER;
+    let party = segs4(&party);
+    let tol = k[19];
+    let ends = [on_party(&party, a, tol), on_party(&party, ad2(a, sc2(d, l)), tol)];
+    let z_up = fl + floor_h;
+    let head = if two { z_up - 0.25 } else { fl + TER_HEAD };
+    let gmin = pmin(g_front, fl);
+    m.put_box_tiled(ad2(c, sc2(out, dv / 2.0)), d, l / 2.0, dv / 2.0, gmin - 0.3, fl + 0.02, conc, 1.0);
+    let z_soff = ze - FASCIA_H - 0.05;
+    let ae = ad2(a, sc2(d, l));
+    let top;
+    if two {
+        m.put_box(ad2(c, sc2(out, dv / 2.0)), d, l / 2.0, dv / 2.0, head, z_up, white);
+        lace_m(m, ad2(a, sc2(out, dv - 0.05)), ad2(ae, sc2(out, dv - 0.05)), head - TER_FRIEZE, head, 0.5, 1.0, out,
+               lace);
+        lace_m(m, ad2(a, sc2(out, dv - 0.08)), ad2(ae, sc2(out, dv - 0.08)), z_up, z_up + TER_RAIL, 0.0, 0.5, out,
+               lace);
+        m.put_box(ad2(c, sc2(out, dv - 0.08)), d, l / 2.0, 0.05, z_up + TER_RAIL, z_up + TER_RAIL + 0.06, white);
+        top = z_up + 2.3;
+    } else {
+        top = head;
+    }
+    let z_wall = pmax(pmin(z_soff, top + 1.2), top + dv * tanp);
+    porch_roof_m(m, c, d, out, l - 0.3, dv - 0.2, top, z_wall, ru, rv, roof, white);
+    m.put_box(ad2(c, sc2(out, dv - 0.1)), d, l / 2.0, 0.06, top - 0.18, top, white);
+    lace_m(m, ad2(a, sc2(out, dv - 0.05)), ad2(ae, sc2(out, dv - 0.05)), top - 0.18 - TER_FRIEZE, top - 0.18, 0.5,
+           1.0, out, lace);
+    for (kk, s_) in [(0usize, 0.0), (1, l)] {
+        let sg = if kk == 0 { 1.0 } else { -1.0 };
+        if ends[kk] {
+            m.put_box_tiled(ad2(ad2(a, sc2(d, s_ + sg * FIRE_HALF / 2.0)), sc2(out, dv / 2.0)), out, dv / 2.0 + 0.05,
+                            FIRE_HALF / 2.0, gmin - 0.3, top + 0.15, wall, uvm);
+        } else {
+            let pc = ad2(ad2(a, sc2(d, s_ + sg * 0.12)), sc2(out, dv - 0.12));
+            m.put_box(pc, d, 0.05, 0.05, fl, top, white);
+            if two {
+                m.put_box(pc, d, 0.05, 0.05, z_up, top, white);
+            }
+        }
+    }
+    if let Some((sf, gz)) = fence {
+        let (p0, psum) = (k[20], k[21]);
+        m.put_box_tiled(ad2(c, sc2(out, sf)), d, l / 2.0, 0.15, gz - 0.3, gz + p0, wall, uvm);
+        lace_m(m, ad2(a, sc2(out, sf)), ad2(ae, sc2(out, sf)), gz + p0, gz + psum, 0.04, 0.46, out, lace);
+    }
+    Ok(())
+}
