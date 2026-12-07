@@ -1297,3 +1297,33 @@ pub fn au_ring_tools<'py>(py: Python<'py>, ring: PyReadonlyArray2<'py, f64>, dis
     let r: Vec<P2> = ring.as_array().rows().into_iter().map(|p| [p[0], p[1]]).collect();
     (offset_ring(&r, &dist).map(|o| ring_arr(py, &o)), ring_arr(py, &ring_simplify(&r, tol)))
 }
+
+/// buildings._au_fire_walls: of each party wall (rows: house, px, py, qx, qy, every house's in order), whether it
+/// keeps its fire wall: its middle within match_m of no other house's party wall but those of houses whose roof is a
+/// box gable across (across[house]). Only the rows of houses that are across matter.
+#[pyfunction]
+pub fn au_fire_walls(segs: PyReadonlyArray2<'_, f64>, across: Vec<bool>, match_m: f64) -> Vec<bool> {
+    let s = segs.as_array();
+    let n = s.nrows();
+    let k: Vec<usize> = (0..n).map(|i| s[[i, 0]] as usize).collect();
+    let pd: Vec<[f64; 5]> = (0..n).map(|i| {
+        let (d0, d1) = (s[[i, 3]] - s[[i, 1]], s[[i, 4]] - s[[i, 2]]);
+        let dd = d0 * d0 + d1 * d1;
+        [s[[i, 1]], s[[i, 2]], d0, d1, if dd > 1e-12 { dd } else { 1e-12 }]
+    }).collect();
+    (0..n).map(|i| {
+        if !across.get(k[i]).copied().unwrap_or(false) {
+            return false;
+        }
+        let (mx, my) = ((s[[i, 1]] + s[[i, 3]]) / 2.0, (s[[i, 2]] + s[[i, 4]]) / 2.0);
+        (0..n).all(|j| {
+            if k[j] == k[i] {
+                return true;
+            }
+            let [p0, p1, d0, d1, dd] = pd[j];
+            let t = (((mx - p0) * d0 + (my - p1) * d1) / dd).clamp(0.0, 1.0);
+            let dist = (p0 + d0 * t - mx).dhypot(p1 + d1 * t - my);
+            !(dist < match_m) || across.get(k[j]).copied().unwrap_or(false)
+        })
+    }).collect()
+}

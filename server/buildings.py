@@ -3054,7 +3054,8 @@ def _au_box_across(sp):
 def _au_fire_walls(out):
     """Spec.qld["fire"] of each terrace with a box gable across: its party walls that get a fire wall, all but those
     shared with a house whose roof is shaped otherwise (a skeleton or hipped roof beside it would leave the wall's
-    gable standing bare over that roof). A party wall whose neighbour is not in this tile keeps its fire wall."""
+    gable standing bare over that roof). A party wall whose neighbour is not in this tile keeps its fire wall
+    (earthfast.au_fire_walls: the neighbours by AU_FIRE_MATCH_M of each wall's middle)."""
     segs = []
     for k, (sp, _g0, _g1) in enumerate(out):
         q = getattr(sp, "qld", None)
@@ -3062,22 +3063,14 @@ def _au_fire_walls(out):
             segs.append((k, float(p[0]), float(p[1]), float(qq[0]), float(qq[1])))
     if not segs:
         return out
-    S = np.array(segs, np.float64)
-    K = S[:, 0].astype(np.int64)
-    P, D = S[:, 1:3], S[:, 3:5] - S[:, 1:3]
-    DD = np.maximum(D[:, 0] * D[:, 0] + D[:, 1] * D[:, 1], 1e-12)
+    across = [_au_box_across(sp) for sp, _g0, _g1 in out]
+    keep = iter(fast._ef.au_fire_walls(np.array(segs, np.float64), across, AU_FIRE_MATCH_M))
     for k, (sp, _g0, _g1) in enumerate(out):
-        if not _au_box_across(sp):
-            continue
-        keep = []
-        for p, qq in sp.qld["party"]:
-            mx, my = (float(p[0]) + float(qq[0])) / 2, (float(p[1]) + float(qq[1])) / 2
-            t = np.clip(((mx - P[:, 0]) * D[:, 0] + (my - P[:, 1]) * D[:, 1]) / DD, 0.0, 1.0)
-            dist = dnp.hypot(P[:, 0] + D[:, 0] * t - mx, P[:, 1] + D[:, 1] * t - my)
-            nb = set(K[(K != k) & (dist < AU_FIRE_MATCH_M)].tolist())
-            if all(_au_box_across(out[j][0]) for j in sorted(nb)):
-                keep.append((p, qq))
-        sp.qld["fire"] = keep
+        q = getattr(sp, "qld", None)
+        party = (q or {}).get("party") or ()
+        ks = [next(keep) for _ in party]
+        if across[k]:
+            sp.qld["fire"] = [pq for pq, kp in zip(party, ks) if kp]
     return out
 
 
