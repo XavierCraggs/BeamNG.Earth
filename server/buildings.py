@@ -8638,6 +8638,9 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
     L2 = np.maximum((D * D).sum(1), 1e-12)
     fast.require(240, "nearest_segments")
     A, D = np.ascontiguousarray(A), np.ascontiguousarray(D)
+    maj = np.flatnonzero(~SMINOR)
+    MAJOR = (maj, np.ascontiguousarray(A[maj]), np.ascontiguousarray(D[maj]), np.ascontiguousarray(L2[maj])) \
+        if len(maj) and len(maj) < len(SMINOR) and au_tile else None     # (the streets alone: lane_back below)
     rows = []
     others = [(spec, spec.ring + np.array([x0, y0])) for spec, _, _ in items if (spec.min_h or 0.0) <= 0.5]
     off = np.array([x0, y0], np.float64)
@@ -8665,6 +8668,10 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
             continue
         ring = drawn_ring(spec) + np.array([x0, y0])
         best = None
+        # an Australian house (a terrace above all) with a street at the front and a lane at the back: the street is its
+        # front (Xavier, 2026-12-07: Fitzroy's rows faced their laneways). Townhouses keep the nearest (they face their
+        # estate's service road on purpose).
+        lane_back = bool(spec.qld) and spec.qld.get("att") != "townhouse"
         # every wall's middle against every road segment at once (earthfast.nearest_segments: numpy's (walls,
         # segments) arrays per building, the same numbers): each wall's nearest segment K, the nearest point on it QK
         # and its distance DK
@@ -8684,6 +8691,10 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
                 if float(dnp.dot(QK[i] - MID[i], out)) > 0:
                     street.append(i)
             spec.street = tuple(street) if street else None
+        cands = [(K, DK, QK)]
+        if lane_back and MAJOR is not None:     # (each wall's nearest street too, where a lane is nearer)
+            K2, DK2, QK2 = fast._ef.nearest_segments(np.ascontiguousarray(MID, np.float64), *MAJOR[1:])
+            cands.append((MAJOR[0][np.asarray(K2, np.int64)], DK2, QK2))
         for i in range(len(ring)):
             a = ring[i]
             e = E[i]
@@ -8691,24 +8702,25 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
             if Le < 2.5:
                 continue
             mid = MID[i]
-            dk = DK[i]
-            k = int(K[i])
-            if dk > DOOR_ROAD_M:
-                continue
             if spec.qld and spec.qld.get("party") and _au_on_party(spec, mid):
                 continue                                 # (an attached house's party wall: the neighbour's)
             out = np.array([e[1], -e[0]]) / Le
-            if float(dnp.dot(QK[i] - mid, out)) <= 0:
-                continue                                 # the wall faces away from that road
-            rank = (bool(SMINOR[k]) if storefront else False, float(dk))
-            if best is None or rank < best[0]:
-                best = (rank, a, e / Le, Le, out, i, bool(SMAIN[k]) and dk < SHALF[k] + MAIN_STREET_SETBACK_M,
-                        k)
+            for Kc, DKc, QKc in cands:
+                dk = DKc[i]
+                k = int(Kc[i])
+                if dk > DOOR_ROAD_M:
+                    continue
+                if float(dnp.dot(QKc[i] - mid, out)) <= 0:
+                    continue                             # the wall faces away from that road
+                rank = (bool(SMINOR[k]) if (storefront or lane_back) else False, float(dk))
+                if best is None or rank < best[0]:
+                    best = (rank, a, e / Le, Le, out, i, bool(SMAIN[k]) and dk < SHALF[k] + MAIN_STREET_SETBACK_M,
+                            k)
         if best is None:
             continue
-        _, a, d, Le, out, edge, on_main, kseg = best
+        rank_, a, d, Le, out, edge, on_main, kseg = best
         if spec.qld and spec.qld.get("att"):             # (a terrace's front fence: _au_terrace, back from the kerb)
-            spec.qld["front_gap"] = float(DK[edge]) - float(SHALF[kseg])
+            spec.qld["front_gap"] = float(rank_[1]) - float(SHALF[kseg])
         if spec.windows is False:
             spec.front = edge                   # a big box: its storefront faces the road
             if storefront:
@@ -8828,7 +8840,7 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
             has_drive = (drive_ok) or mside is not None
             au_lots.append({"spec": spec, "ring": ring, "a": a, "d": d, "out": out, "gmin": gmin,
                             "group": au_fence(spec.seed)[0], "drive": ((1.0 if f <= 0.5 else -1.0) if has_drive else None),
-                            "road": float(DK[edge]) - float(SHALF[kseg]), "front": front_t,
+                            "road": float(rank_[1]) - float(SHALF[kseg]), "front": front_t,
                             "ffk": ffk if fence else None, "dline": dline, "off": off})
         elif infer_fences and spec.roof != "flat" and not narrow and not att_ and _hash01(spec.seed, "fence") < FENCE_SHARE:
             fence = _front_fence(spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin,
