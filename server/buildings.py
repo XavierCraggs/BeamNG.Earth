@@ -1955,12 +1955,16 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False):
         WIN_CELLS if spec.wall else [],
         [-1] if hole else [int(e) for e in (spec.street or ())],    # (a shop's ground floor on its street walls: doors())
         LOBBY_BAND if lobby else None)
-    if len(mid) and band is BAND_BRICK and not spec.wall and not spec.plain and spec.facade.startswith("bne_bld_fac_qbrick"):
+    au_win = _au_rooms_ok(spec, band, hole)
+    if len(mid) and band is BAND_BRICK and not spec.wall and not spec.plain and spec.facade.startswith("bne_bld_fac_qbrick") \
+            and not au_win:
         _qld_brick_scale(spec, ring, P, UV, mid)        # one brick scale on every face
     if len(mid) and spec.qld and spec.qld.get("gdoor"):
         P, UV, mid = _au_garage_cut(m, spec, P, UV, mid, band, mat_idx)     # no window over a front garage's door
     if len(mid) and spec.qld and spec.qld.get("party") and not hole:
         P, UV, mid = _au_party_cut(m, spec, P, UV, mid, mat_idx)            # an attached house's party walls: blind
+    if au_win and len(mid):
+        P, UV, mid = _au_rooms(m, spec, ring, z_eave, P, UV, mid, mat_idx, lite)  # windows by room, not every bay
     if len(mid):
         m.quads(P, UV, mid, mats)
 
@@ -3061,6 +3065,182 @@ def _au_party_cut(m, spec, P, UV, mid, mat_idx):
     keep = ~on
     return (np.ascontiguousarray(np.asarray(P).reshape(-1, 12)[keep]),
             np.ascontiguousarray(np.asarray(UV).reshape(-1, 8)[keep]), np.ascontiguousarray(mid[keep]))
+
+
+# An Australian house's windows by room (Xavier, 2026-12-07: "so many windows everywhere on every brick house"): the
+# window sheet's brick band and the laid-over sashes put a window every bay on every wall. _au_rooms redraws those
+# walls plain and lays windows in groups of sashes (WIN_UV, one night cell per group: a room lit or not): a living
+# window of three at the front, bedroom pairs, single small high wet-area windows on the sides (mostly blank: they
+# face the neighbours), a sliding door (two tall panels) at the back. In Python, on the kernel's wall quads.
+AU_ROOM_KINDS = {           # sashes, sash width m, height m, sill m over the floor
+    "living": (3, 0.85, 1.5, 0.75),
+    "bed": (2, 0.75, 1.2, 0.95),
+    "wet": (2, 0.5, 0.7, 1.3),
+    "slider": (2, 1.0, 2.1, 0.0),
+}
+AU_ROOM_CORNER_M = 0.6      # m of plain wall at least between a group and a corner
+AU_ROOM_GAP_M = 0.9         # m of plain wall at least between two groups
+AU_ROOM_DOOR_M = 0.75       # m kept clear each side of the front door's middle
+
+
+def _au_rooms_ok(spec, band, hole):
+    """Whether a wall set gets _au_rooms' windows: an Australian house (Spec.qld) of face brick on the window sheet
+    or of a plain look with laid-over sashes; not a hole's walls, a shop, or a windowless outline."""
+    if hole or not getattr(spec, "qld", None) or spec.shop or spec.windows is False:
+        return False
+    if spec.wall:
+        return True
+    return band is BAND_BRICK and not spec.plain and str(spec.facade or "").startswith("bne_bld_fac_qbrick")
+
+
+def _au_room_plan(role, L, floor, seed):
+    """The window groups (kinds) along a wall of role front / rear / side, L m long, on floor (0: the ground)."""
+    h = lambda k: _hash01(seed, f"au room {role} {floor} {k}")     # noqa: E731
+    if role == "front":
+        out = ["living" if floor == 0 else "bed"]
+        if L >= 6.0:
+            out.append("bed")
+        if L >= 11.0 and h(0) < 0.6:
+            out.append("bed")
+    elif role == "rear":
+        out = ["slider" if floor == 0 else "bed"]
+        if L >= 7.0:
+            out.append("bed" if h(0) < 0.5 else "wet")
+        if L >= 11.0:
+            out.append("wet")
+    else:
+        out = []
+        if L >= 4.0 and h(0) < 0.85:
+            out.append("wet")
+        if L >= 9.0 and h(1) < 0.55:
+            out.append("bed")
+        if L >= 14.0 and h(2) < 0.5:
+            out.append("wet")
+    return out
+
+
+def _au_rooms(m, spec, ring, z_eave, P, UV, mid, mat_idx, lite=False):
+    """The wall quads (building_walls_np's P, UV, mid) of an _au_rooms_ok house: the window sheet's quads (slot 0 on a
+    brick sheet) redrawn in the house's plain look, its laid-over sashes (slot 2) dropped, and the windows laid by
+    room instead (see AU_ROOM_KINDS). Returns what is left for the caller to draw (the rest, as it was)."""
+    mid = np.asarray(mid)
+    P3 = np.asarray(P, np.float64).reshape(-1, 4, 3)
+    sheet = not spec.wall
+    rep = (mid == 0) if sheet else np.zeros(len(mid), bool)
+    if rep.any():
+        look, uvm = _au_plain_look(spec)
+        Q = P3[rep]
+        e = Q[:, 1, :2] - Q[:, 0, :2]
+        el = dnp.hypot(e[:, 0], e[:, 1])
+        ok = el > 1e-6
+        d = np.where(ok[:, None], e / np.where(ok, el, 1.0)[:, None], np.array([[1.0, 0.0]]))
+        u = (Q[:, :, 0] * d[:, None, 0] + Q[:, :, 1] * d[:, None, 1]) / uvm
+        v = Q[:, :, 2] / uvm
+        m.quads(np.ascontiguousarray(Q.reshape(-1, 12)), np.ascontiguousarray(np.stack([u, v], 2).reshape(-1, 8)),
+                np.zeros(len(Q), mid.dtype), [mat_idx[look]])
+    keep = ~rep & (mid != 2)
+    _au_room_windows(m, spec, np.asarray(ring, np.float64)[:, :2], float(z_eave), mat_idx, lite)
+    return (np.ascontiguousarray(np.asarray(P).reshape(-1, 12)[keep]),
+            np.ascontiguousarray(np.asarray(UV).reshape(-1, 8)[keep]), np.ascontiguousarray(mid[keep]))
+
+
+def _au_room_windows(m, spec, ring, z_eave, mat_idx, lite=False):
+    """Lay _au_rooms' window groups on each wall of ring, floor by floor (one quad per sash, in one call). On Python
+    floats (a numpy call per wall cost more than the walls). Far (lite): a group is one quad, its sashes stretched."""
+    n = len(ring)
+    if n < 3:
+        return
+    q = spec.qld
+    seed = spec.seed
+    fh = float(spec.floor_h)
+    nf = max(1, int(spec.floors))
+    z_g = z_eave - nf * fh
+    R = [(float(x), float(y)) for x, y in np.asarray(ring, np.float64)[:, :2]]
+    E = []                          # (ax, ay, dx, dy, L, ox, oy) per edge (outward normal of the counter-clockwise ring)
+    for i in range(n):
+        (ax, ay), (bx, by) = R[i], R[(i + 1) % n]
+        L = math.hypot(bx - ax, by - ay)
+        dx, dy = ((bx - ax) / L, (by - ay) / L) if L > 1e-9 else (1.0, 0.0)
+        E.append((ax, ay, dx, dy, L, dy, -dx))
+    front = int(spec.front) if spec.front is not None and 0 <= int(spec.front) < n else None
+    if front is None and spec.door and 0 <= int(spec.door[0]) < n:
+        front = int(spec.door[0])
+    door = spec.door if spec.door and 0 <= int(spec.door[0]) < n else None
+    gd = q.get("gdoor")
+    G = (float(gd["p0"][0]), float(gd["p0"][1]), float(gd["p1"][0]), float(gd["p1"][1])) if gd else None
+    party = [(float(p[0]), float(p[1]), float(r[0]), float(r[1])) for p, r in q.get("party") or ()]
+    Q, UVs, H = [], [], []
+    v0, v1 = WIN_UV[2], WIN_UV[3]
+    for i, (ax, ay, dx, dy, L, ox, oy) in enumerate(E):
+        if L < 1.5:
+            continue
+        mx, my = ax + dx * L / 2, ay + dy * L / 2
+        on_party = False
+        for px, py, rx, ry in party:            # (as _au_on_party: the wall's middle on a party wall)
+            ex, ey = rx - px, ry - py
+            l2 = ex * ex + ey * ey
+            t = min(max(((mx - px) * ex + (my - py) * ey) / l2, 0.0), 1.0) if l2 > 1e-12 else 0.0
+            if math.hypot(px + ex * t - mx, py + ey * t - my) < AU_PARTY_TOL_M:
+                on_party = True
+                break
+        if on_party:
+            continue
+        if i == front:
+            role = "front"
+        elif front is not None and ox * E[front][5] + oy * E[front][6] < -0.7:
+            role = "rear"
+        else:
+            role = "side"
+        gspan = None
+        if G is not None:                       # a garage door along this wall: its span on it, kept clear
+            g0 = (G[0] - ax) * dx + (G[1] - ay) * dy
+            g1 = (G[2] - ax) * dx + (G[3] - ay) * dy
+            o0 = (G[0] - ax) * ox + (G[1] - ay) * oy
+            o1 = (G[2] - ax) * ox + (G[3] - ay) * oy
+            if abs(o0) < 0.6 and abs(o1) < 0.6 and max(g0, g1) > 0.0 and min(g0, g1) < L:
+                gspan = (min(g0, g1) - 0.3, max(g0, g1) + 0.3)
+        for f in range(nf):
+            kinds = _au_room_plan(role, L, f, f"{seed}|{i}")
+            if not kinds:
+                continue
+            # the wall's free stretches: corners, the front door and a garage door kept clear
+            blocked = []
+            if f == 0 and door is not None and int(door[0]) == i:
+                blocked.append((float(door[1]) - AU_ROOM_DOOR_M, float(door[1]) + AU_ROOM_DOOR_M))
+            if f == 0 and gspan is not None:
+                blocked.append(gspan)
+            free = [(AU_ROOM_CORNER_M, L - AU_ROOM_CORNER_M)]
+            for b0, b1 in blocked:
+                free = [x for f0, f1 in free for x in ((f0, min(f1, b0)), (max(f0, b1), f1)) if x[1] - x[0] > 0.3]
+            zf = z_g + f * fh
+            for j, k in enumerate(kinds):          # each group in the widest free stretch, at a hashed place in it
+                ns, sw, sh, sill = AU_ROOM_KINDS[k]
+                w = ns * sw
+                if not free:
+                    break
+                fi = max(range(len(free)), key=lambda x: free[x][1] - free[x][0])
+                f0, f1 = free[fi]
+                if f1 - f0 < w:
+                    continue
+                s0 = f0 + (f1 - f0 - w) * (0.2 + 0.6 * _hash01(seed, f"au room at {i} {f} {j}"))
+                free[fi:fi + 1] = [x for x in ((f0, s0 - AU_ROOM_GAP_M), (s0 + w + AU_ROOM_GAP_M, f1))
+                                   if x[1] - x[0] > 0.3]
+                if lite and k == "wet":
+                    continue                           # (far: the small windows left out, after taking their place)
+                zb = zf + sill
+                zt = min(zb + sh, zf + fh - 0.25)
+                if zt - zb < 0.4:
+                    continue
+                cu0, cu1 = WIN_CELLS[int(_hash01(seed, f"au room lit {i} {f} {j}") * len(WIN_CELLS))]
+                bx0, by0 = ax + ox * WIN_OUT_M, ay + oy * WIN_OUT_M
+                for t in range(1 if lite else ns):
+                    sa, sb = (s0, s0 + w) if lite else (s0 + t * sw, s0 + (t + 1) * sw)
+                    px, py, rx, ry = bx0 + dx * sa, by0 + dy * sa, bx0 + dx * sb, by0 + dy * sb
+                    Q.append(((px, py, zb), (rx, ry, zb), (rx, ry, zt), (px, py, zt)))
+                    UVs.append(((cu0, v0), (cu1, v0), (cu1, v1), (cu0, v1)))
+                    H.append((ox, oy, 0.0))
+    if Q:
+        _oquads(m, Q, UVs, H, mat_idx["bne_bld_fac_white"])
 
 
 AU_PAIR_FILL = 0.85         # a pair's two outlines fill this much of their joint box at least: one roof over both
