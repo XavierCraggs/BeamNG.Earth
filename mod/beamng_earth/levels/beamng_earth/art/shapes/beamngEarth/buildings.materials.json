@@ -1035,5 +1035,32 @@
       {}
     ],
     "translucent": false
+  },
+  "bne_bld_au_lace": {
+    "name": "bne_bld_au_lace",
+    "mapTo": "bne_bld_au_lace",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "7a1c0e55-3b2d-4c61-9e0a-6f2a1d7b4c11",
+    "alphaTest": true,
+    "alphaRef": 100,
+    "doubleSided": true,
+    "Stages": [
+      {
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_bld_au_lace_o.data.dds",
+        "metallicFactor": 0.3,
+        "roughnessFactor": 0.5,
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "vertColor": true
+      },
+      {},
+      {},
+      {}
+    ]
   }
 }

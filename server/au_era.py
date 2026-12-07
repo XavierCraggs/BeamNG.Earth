@@ -164,8 +164,12 @@ def _gaps(xy, owner, n_feat):
             dst = order[np.repeat(a, cnt) + off]
             other = owner[src] != owner[dst]
             src, dst = src[other], dst[other]
+            if not len(src):
+                continue
             d = dnp.hypot(xy[src, 0] - xy[dst, 0], xy[src, 1] - xy[dst, 1])
-            np.minimum.at(best, src, d)
+            st = np.flatnonzero(np.r_[True, src[1:] != src[:-1]])     # (src ascends: each point's run, min per run)
+            u = src[st]
+            best[u] = np.minimum(best[u], np.minimum.reduceat(d, st))
     out = np.full(n_feat, np.inf)
     np.minimum.at(out, owner, best)
     out[out > GAP_SEARCH_M] = np.inf
@@ -174,21 +178,26 @@ def _gaps(xy, owner, n_feat):
 
 def _wall_points(ll, s, e, kx, ky, lon0, lat0, pick):
     """Points along the first rings of features `pick` (every corner, then every GAP_STEP_M) and their owners."""
-    pts, own = [], []
-    for i in pick:
-        r = ll[s[i]:e[i]]
-        x = (r[:, 0] - lon0) * kx
-        y = (r[:, 1] - lat0) * ky
-        dx, dy = np.diff(x), np.diff(y)
-        L = dnp.hypot(dx, dy)
-        m = np.maximum(1, np.ceil(L / GAP_STEP_M).astype(np.int64))
-        seg = np.repeat(np.arange(len(L)), m)
-        t = (np.arange(int(m.sum())) - np.repeat(np.cumsum(m) - m, m)) / np.repeat(m, m)
-        pts.append(np.stack([x[seg] + t * dx[seg], y[seg] + t * dy[seg]], 1))
-        own.append(np.full(len(seg), i, np.int64))
-    if not pts:
+    pick = np.asarray(pick, np.int64)
+    if not len(pick):
         return np.zeros((0, 2)), np.zeros(0, np.int64)
-    return np.concatenate(pts), np.concatenate(own)
+    # every pick's ring at once (the same per-vertex and per-segment numbers as one ring at a time, in pick order)
+    nv = e[pick] - s[pick]
+    vs = np.cumsum(nv) - nv
+    vi = np.repeat(s[pick] - vs, nv) + np.arange(int(nv.sum()))
+    x = (ll[vi, 0] - lon0) * kx
+    y = (ll[vi, 1] - lat0) * ky
+    last = np.zeros(len(vi), bool)
+    last[(vs + nv - 1)[nv > 0]] = True
+    a = np.flatnonzero(~last)                       # segment starts (not a ring's last vertex)
+    dx, dy = x[a + 1] - x[a], y[a + 1] - y[a]
+    L = dnp.hypot(dx, dy)
+    m = np.maximum(1, np.ceil(L / GAP_STEP_M).astype(np.int64))
+    seg = np.repeat(np.arange(len(L)), m)
+    t = (np.arange(int(m.sum())) - np.repeat(np.cumsum(m) - m, m)) / np.repeat(m, m)
+    owner = np.repeat(pick, nv)[a]
+    pts = np.stack([x[a][seg] + t * dx[seg], y[a][seg] + t * dy[seg]], 1)
+    return pts, owner[seg]
 
 
 def _bend_grid(rf, kx, ky, lon0, lat0, gx0, gy0, shape):
@@ -388,6 +397,20 @@ FAMILIES = {f.name: f for f in (
            ver=(0.85, 0.0, 0.0)),
     Family("terrace", 0.6, 0.3, (30.0, 2.0), ((1, "cb", _GALV_OLD),), 0.2, 0.5, 0.3,
            ("q0", "q1", "q4"), ("q2", "q0", "q3"), porch=0.6, eave=(0.2, 0.1)),
+    # attached houses (au_attached.py kinds; plan claude.ai/artifact/4WuewrGGFDfFajqWNNhz4H): Sydney's Victorian terraces
+    # two storeys, painted render; Melbourne's and Adelaide's mostly one, bichrome brick; Federation and inter-war
+    # semis under terracotta; post-war brick duplexes; townhouses (1980 on) two storeys with a front garage
+    Family("terrace_syd", 0.3, 0.0, (30.0, 3.0), ((1, "cb", _GALV_OLD),), 0.0, 0.6, 0.4,
+           ("q0", "q1", "q4"), ("q2", "q0", "q3"), porch=0.0, eave=(0.15, 0.05), ver=(1.0, 0.0, 0.0)),
+    Family("terrace_mel", 0.6, 0.0, (30.0, 3.0), ((1, "cb", _GALV_OLD),), 0.0, 0.35, 0.65,
+           ("q0", "q1", "q4"), ("q2", "q0", "q3", "q1"), porch=0.0, eave=(0.15, 0.05), ver=(1.0, 0.0, 0.0)),
+    Family("semi", 0.95, 0.85, (32.0, 3.0), ((70, "tile", ("q0", "q1")), (30, "cb", ("q10", "q2"))),
+           0.0, 0.15, 0.85, ("q1", "q3"), ("q2", "q2", "q3"), porch=0.7, eave=(0.35, 0.1), garage=(0.0, 0.0, 0.1),
+           ver=(0.6, 0.0, 0.0)),
+    Family("duplex", 0.95, 0.9, (22.0, 2.0), ((85, "tile", _TERRA), (15, "cb", ("q2", "q1"))),
+           0.0, 0.1, 0.9, ("q0", "q1"), ("q0", "q1", "q3", "q4"), porch=0.2, eave=(0.45, 0.1), garage=(0.0, 0.5, 0.0)),
+    Family("townhouse", 0.25, 0.6, (22.0, 2.0), ((60, "cb", ("q0", "q3", "q4", "q1")), (40, "tile", ("q3", "q2"))),
+           0.0, 0.5, 0.5, ("q0",), ("q1", "q3", "q2", "q0"), porch=0.1, eave=(0.3, 0.1), garage=(0.85, 0.0, 0.0)),
     Family("homestead", 1.0, 0.95, (28.0, 3.0), ((1, "cb", ("q2", "q2", "q10", "q12", "q1")),), 0.8, 0.0, 0.2,
            ("q0", "q0", "q1"), ("q2", "q0"), high=0.3, low=0.45, porch=0.9, eave=(0.45, 0.15),
            ver=(0.15, 0.3, 0.5)),
@@ -422,3 +445,13 @@ def family_of(attrs, lat, lon, rural):
     if rural and band in OLD_BANDS:
         name = "homestead"
     return FAMILIES.get(name)
+
+
+ATTACHED_SOUTH = frozenset(("VIC", "SA", "TAS"))     # Melbourne's / Adelaide's / Hobart's terraces
+
+
+def attached_family(kind, state):
+    """The Family of an attached house (au_attached kind: terrace, semi, duplex, townhouse) in a state."""
+    if kind == "terrace":
+        return FAMILIES["terrace_mel" if state in ATTACHED_SOUTH else "terrace_syd"]
+    return FAMILIES.get(kind)
