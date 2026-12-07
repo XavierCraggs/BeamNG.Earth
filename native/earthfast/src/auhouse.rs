@@ -1159,3 +1159,28 @@ pub fn au_qld_eaves(m: &Bound<'_, BldMesh>, mats: &Bound<'_, PyAny>, k: [f64; 12
     }
     Ok(())
 }
+
+/// buildings._seg_gaps: the least distance from each segment P[i]-Q[i] to the drive's centreline a-b, sampled at
+/// nine points along the segment (numpy's arithmetic, elementwise).
+#[pyfunction]
+pub fn au_seg_gaps<'py>(py: Python<'py>, p: PyReadonlyArray2<'py, f64>, q: PyReadonlyArray2<'py, f64>, a: (f64, f64),
+                        b: (f64, f64)) -> Bound<'py, PyArray1<f64>> {
+    let (p, q) = (p.as_array(), q.as_array());
+    let ab = [b.0 - a.0, b.1 - a.1];
+    let l2 = pmax(ab[0] * ab[0] + ab[1] * ab[1], 1e-12);
+    let out: Vec<f64> = (0..p.nrows()).map(|i| {
+        let (p0, p1, q0, q1) = (p[[i, 0]], p[[i, 1]], q[[i, 0]], q[[i, 1]]);
+        let mut best = 1e9_f64;
+        for kk in 0..9 {
+            let t = if kk == 8 { 1.0 } else { kk as f64 * 0.125 };
+            let x = [p0 + (q0 - p0) * t, p1 + (q1 - p1) * t];
+            let w = (((x[0] - a.0) * ab[0] + (x[1] - a.1) * ab[1]) / l2).clamp(0.0, 1.0);
+            let g = (x[0] - (a.0 + ab[0] * w)).dhypot(x[1] - (a.1 + ab[1] * w));
+            if g < best {
+                best = g;
+            }
+        }
+        best
+    }).collect();
+    out.into_pyarray(py)
+}

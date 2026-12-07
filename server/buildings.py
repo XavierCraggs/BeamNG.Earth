@@ -8686,30 +8686,16 @@ def _au_front_meshes(lots, C, U, own, z_at=None):
 
 
 def _seg_gaps(P, Q, dl):
-    """_seg_gap of each segment P[i]-Q[i] ((n, 2) arrays) at once: the same samples and arithmetic, elementwise."""
+    """The least distance between each segment P[i]-Q[i] ((n, 2) arrays) and the drive's centreline dl (start, end,
+    half width), sampled at nine points along it (earthfast.au_seg_gaps)."""
+    f = lambda v: np.ascontiguousarray(np.asarray(v, np.float64).reshape(-1, 2))      # noqa: E731
     a, b = np.asarray(dl[0], np.float64), np.asarray(dl[1], np.float64)
-    ab = b - a
-    l2 = max(float((ab * ab).sum()), 1e-12)
-    P, Q = np.asarray(P, np.float64).reshape(-1, 2), np.asarray(Q, np.float64).reshape(-1, 2)
-    best = np.full(len(P), 1e9)
-    for t in np.linspace(0.0, 1.0, 9):
-        x = P + (Q - P) * t
-        w = np.clip(((x[:, 0] - a[0]) * ab[0] + (x[:, 1] - a[1]) * ab[1]) / l2, 0.0, 1.0)
-        best = np.minimum(best, dnp.hypot(x[:, 0] - (a[0] + ab[0] * w), x[:, 1] - (a[1] + ab[1] * w)))
-    return best
+    return fast._ef.au_seg_gaps(f(P), f(Q), (float(a[0]), float(a[1])), (float(b[0]), float(b[1])))
 
 
 def _seg_gap(p, q, dl):
-    """The least distance between segment p-q and the drive's centreline dl (start, end, half width), sampled."""
-    a, b = np.asarray(dl[0], np.float64), np.asarray(dl[1], np.float64)
-    ab = b - a
-    l2 = max(float((ab * ab).sum()), 1e-12)
-    best = 1e9
-    for t in np.linspace(0.0, 1.0, 9):
-        x = p + (q - p) * t
-        w = float(np.clip(((x - a) * ab).sum() / l2, 0.0, 1.0))
-        best = min(best, float(dnp.hypot(*(x - (a + ab * w)))))
-    return best
+    """_seg_gaps of the one segment p-q."""
+    return float(_seg_gaps(p, q, dl)[0])
 
 
 def _au_cut_run(p, q, dl):
