@@ -248,7 +248,8 @@ class RegionStyleTest(unittest.TestCase):
     def test_queensland_gable_ends_scope(self):
         """Only gabled Queensland roofs carry a gable look; the other roofs and every other region have none; the new
         looks are on existing materials (nothing added to MATERIALS)."""
-        self.assertEqual(len(bld.MATERIALS), 44)       # (upstream dev's materials first, the two Queensland roofs last)
+        self.assertEqual(len(bld.MATERIALS), 45)       # (upstream dev's materials first, the two Queensland roofs, then
+        self.assertEqual(bld.MATERIALS[-1], bld.LACE)   # the attached houses' cast-iron lace last)
         for h in self.houses(-27.47, 153.02, n=300):
             self.assertEqual(h.gable is not None, h.roof == "gabled" and (bool(h.wall) or h.band is bld.BAND_BRICK), h.roof)
             if h.gable:
