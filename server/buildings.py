@@ -1097,6 +1097,11 @@ def stone_kind(style, seed):
     return STONE_RUBBLE if _hash01(seed, "rubble") < RUBBLE_STYLES.get(style.name, 0.0) else STONE
 
 
+# m: an Australian family's roof rises at most this much (its pitch lowered on wider outlines; the research's pitches,
+# au_era.FAMILIES, hold up to ~11.5 m wide for Federation, ~11 m for Queenslanders)
+AU_RISE_CAP = {"federation": 4.2, "queenslander": 3.3, "bungalow": 3.3, "homestead": 3.6}
+
+
 def roof_pitch(spec):
     """The roof pitch (degrees) of a Spec: its region's, else PITCH."""
     return spec.pitch or PITCH.get(spec.roof, PITCH["gabled"])
@@ -1412,6 +1417,10 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             roof = "flat"
     across, hi = ridge_frame(ring, roof, attrs.get("roof_orientation"), attrs.get("roof_direction"))
     shw = hl if across else hw                      # (the half span the roof's slopes cover)
+    if fam is not None and roof in ("hipped", "gabled") and fam.name in AU_RISE_CAP and shw > 0.5:
+        # (Xavier 2026-12-07: wide outlines, a Federation house's rear extensions or a Queenslander's verandahs in its
+        # footprint, under one roof at the family's pitch stood tall and pointy: a shallower pitch over those only)
+        style_pitch = min(style_pitch, math.degrees(dmath.atan2(AU_RISE_CAP[fam.name], float(shw))))
     # pitched roofs only on near-rectangular footprints (a church's nave keeps its gable beside a tower or an apse)
     # (a mapped dome follows its own outline: round parts and the largest domes keep it; a sliver or a dome over
     # DOME_MAX_HW is more likely a mapping slip: flat)
