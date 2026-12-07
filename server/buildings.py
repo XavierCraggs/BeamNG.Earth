@@ -1915,8 +1915,7 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False):
     if len(mid) and band is BAND_BRICK and not spec.wall and not spec.plain and spec.facade.startswith("bne_bld_fac_qbrick"):
         _qld_brick_scale(spec, ring, P, UV, mid)        # one brick scale on every face
     if len(mid) and spec.qld and spec.qld.get("gdoor"):
-        P, UV, mid = _au_garage_cut(m, spec, P, UV, mid, band, mat_idx,      # no window over a front garage's door
-                                    z_eave - float(spec.height or 0.0))
+        P, UV, mid = _au_garage_cut(m, spec, P, UV, mid, band, mat_idx)     # no window over a front garage's door
     if len(mid):
         m.quads(P, UV, mid, mats)
 
@@ -2374,6 +2373,39 @@ def _hs_skirt(m, hs, p, q, z_top, mat_idx):
     m.quad((p[0], p[1], zp), (q[0], q[1], zq), (q[0], q[1], z_top), (p[0], p[1], z_top), *uv, mat_idx[hs.skirt])
 
 
+def _hs_skirt_cut(m, spec, hs, p, q, z_top, mat_idx):
+    """_hs_skirt, open where a front garage's door (Spec.qld["gdoor"]) stands in it: the screen beside the door, and
+    over it from the door's top up to z_top (the door's opening then marked open: its jambs and head drawn)."""
+    g = spec.qld.get("gdoor") if spec.qld else None
+    if not g or "zt" not in g:
+        return _hs_skirt(m, hs, p, q, z_top, mat_idx)
+    p, q = np.asarray(p, np.float64), np.asarray(q, np.float64)
+    L = float(math.hypot(*(q - p)))
+    if L < 0.05:
+        return
+    d = (q - p) / L
+    out = np.array([d[1], -d[0]])
+    g0, g1 = np.asarray(g["p0"], np.float64), np.asarray(g["p1"], np.float64)
+    if abs(float(dnp.dot(g0 - p, out))) > AU_GARAGE_PLANE_M or abs(float(dnp.dot(g1 - p, out))) > AU_GARAGE_PLANE_M:
+        return _hs_skirt(m, hs, p, q, z_top, mat_idx)
+    s0, s1 = sorted((float(dnp.dot(g0 - p, d)), float(dnp.dot(g1 - p, d))))
+    if s1 <= 0.0 or s0 >= L:
+        return _hs_skirt(m, hs, p, q, z_top, mat_idx)
+    s0, s1 = max(s0, 0.0), min(s1, L)
+    if s0 > 0.05:
+        _hs_skirt(m, hs, p, p + d * s0, z_top, mat_idx)
+    if L - s1 > 0.05:
+        _hs_skirt(m, hs, p + d * s1, q, z_top, mat_idx)
+    zt = float(g["zt"])
+    if z_top - zt > 0.02:           # (over the door, up to the floor)
+        a, b = p + d * s0, p + d * s1
+        su = hs.skirt_uv
+        uv = ((s0 / su, zt / su), (s1 / su, zt / su), (s1 / su, z_top / su), (s0 / su, z_top / su)) \
+            if hs.kind != HS_TIMBER else ((zt / su, s0 / su), (zt / su, s1 / su), (z_top / su, s1 / su), (z_top / su, s0 / su))
+        m.quad((a[0], a[1], zt), (b[0], b[1], zt), (b[0], b[1], z_top), (a[0], a[1], z_top), *uv, mat_idx[hs.skirt])
+    g["open"] = True
+
+
 def _hs_post(m, hs, c, d, z_top, mat_idx):
     """A square stump at c (axis d), from under the ground up to z_top: four sides (its top is under the floor)."""
     z0 = hs.ground(c[0], c[1]) - HS_BURY_M
@@ -2398,7 +2430,7 @@ def _hs_draw(m, spec, hs, ring, mat_idx):
         m.poly([(p[0], p[1], zb) for p in ring[::-1]], [(p[0] / 3.0, p[1] / 3.0) for p in ring[::-1]], mat_idx[HS_UNDER])
         if hs.battens:
             for i in range(n):
-                _hs_skirt(m, hs, ring[i], ring[(i + 1) % n], zb, mat_idx)
+                _hs_skirt_cut(m, spec, hs, ring[i], ring[(i + 1) % n], zb, mat_idx)
         else:
             lens = [float(math.hypot(*(ring[(i + 1) % n] - ring[i]))) for i in range(n)]
             s = HS_STUMP_SPACING
@@ -2415,7 +2447,7 @@ def _hs_draw(m, spec, hs, ring, mat_idx):
                     _hs_post(m, hs, a + d * (L * j / k + HS_POST_M / 2) + inward * HS_POST_M / 2, d, zb, mat_idx)
     elif hs.kind == HS_BRICK:
         for i in range(n):
-            _hs_skirt(m, hs, ring[i], ring[(i + 1) % n], hs.floor, mat_idx)
+            _hs_skirt_cut(m, spec, hs, ring[i], ring[(i + 1) % n], hs.floor, mat_idx)
     if hs.kind != HS_TIMBER:
         _hs_openings(m, spec, hs, ring, mat_idx)
     if spec.door:
@@ -2451,7 +2483,8 @@ def _hs_openings(m, spec, hs, ring, mat_idx):
     wall; a third are double) and small windows on its walls where it is tall enough."""
     n = len(ring)
     best, door_edge = None, spec.door[0] if spec.door else -1
-    for i in range(n):
+    gd = spec.qld.get("gdoor") if spec.qld else None
+    for i in range(n if not gd else 0):     # (a front garage: its door is the lower level's, _au_garage_door)
         a, d, L, out = _hs_edge(ring, i)
         if L < 4.5:
             continue
@@ -2492,6 +2525,8 @@ def _hs_openings(m, spec, hs, ring, mat_idx):
             c = a + d * (L * t)
             if i == garage and abs(float(dnp.matmul(c - gmid, d))) < gw / 2 + HS_BASE_WIN[0]:
                 continue
+            if gd and _seg_gap(c - d * HS_BASE_WIN[0], c + d * HS_BASE_WIN[0], (gd["p0"], gd["p1"], 0.0)) < 0.6:
+                continue        # (beside / over the front garage's door)
             zs = max(hs.ground(*(c - d * HS_BASE_WIN[0] / 2)), hs.ground(*(c + d * HS_BASE_WIN[0] / 2))) + HS_BASE_SILL_M
             if hs.floor - HS_BASE_HEAD_M < zs + HS_BASE_WIN[1]:
                 continue
@@ -2588,10 +2623,25 @@ def _hs_stair(m, spec, hs, ring, mat_idx):
     # the flight must stay in the house's own yard (HS_STAIR_REACH_M from the wall: on a downhill street-facing door
     # the straight run reached the footpath and the road): straight if it fits, else steeper, else turned 90 degrees to run
     # along the front wall (side-on, from the landing / the verandah's front edge), else steeper side-on; else none
+    gd = spec.qld.get("gdoor") if spec.qld else None
+    gspan = None            # (a front garage's door on this wall: no flight in front of it)
+    if gd is not None:
+        g0_, g1_ = np.asarray(gd["p0"], np.float64), np.asarray(gd["p1"], np.float64)
+        if max(abs(float(dnp.dot(g0_ - a, out))), abs(float(dnp.dot(g1_ - a, out)))) < AU_GARAGE_PLANE_M:
+            gspan = sorted((float(dnp.dot(g0_ - a, d)), float(dnp.dot(g1_ - a, d))))
+
+    def clear(o_, f_, s_a, s_b):
+        """Whether the flight from o_ along f_ (s_a..s_b, HS_STAIR_W wide) keeps out of the garage door's apron."""
+        if gspan is None:
+            return True
+        l_ = np.array([-f_[1], f_[0]])
+        pts = [o_ + f_ * ss + l_ * tt for ss in (s_a, s_b) for tt in (-w2, w2)]
+        al = [float(dnp.dot(q_ - a, d)) for q_ in pts]
+        return max(al) < gspan[0] - AU_STAIR_GARAGE_M or min(al) > gspan[1] + AU_STAIR_GARAGE_M
     plans = []
     for rise_max, tread in ((HS_RISE, HS_TREAD), HS_STEEP):
         k, g = flight(c, out, s0, rise_max, tread)
-        if s0 + k * tread <= HS_STAIR_REACH_M and (top - g) / k <= rise_max + 1e-9:
+        if s0 + k * tread <= HS_STAIR_REACH_M and (top - g) / k <= rise_max + 1e-9 and clear(c, out, s0, s0 + k * tread):
             plans.append((c, out, s0, k, g, tread))
             break
     else:
@@ -2603,7 +2653,8 @@ def _hs_stair(m, spec, hs, ring, mat_idx):
                 o = c + out * s_c + f2 * (0.0 if porch else HS_LANDING_W / 2)
                 room = (L - sd if sg > 0 else sd) + 1.5 - (0.0 if porch else HS_LANDING_W / 2)
                 k, g = flight(o, f2, 0.0, rise_max, tread)
-                if k * tread <= room and s_c + w2 <= HS_STAIR_REACH_M and (top - g) / k <= rise_max + 1e-9:
+                if k * tread <= room and s_c + w2 <= HS_STAIR_REACH_M and (top - g) / k <= rise_max + 1e-9 \
+                        and clear(o, f2, 0.0, k * tread):
                     plans.append((o, f2, 0.0, k, g, tread))
                     break
             if plans:
@@ -2653,6 +2704,7 @@ def _hs_stair(m, spec, hs, ring, mat_idx):
                 _beam(m, w3, a3, HS_RAIL_W, rail)
 
 
+AU_STAIR_GARAGE_M = 0.4    # m: a raised house's front stair keeps this clear of its garage door's ends
 AU_PORCH_PITCH = 8.0        # degrees: an Australian verandah's skillion (Colorbond on a timber frame), down from the wall
 AU_PORCH_SLAB = 0.12        # m: its sheet and rafters, the underside lined white
 AU_PORCH_HEAD_M = 2.1       # m: its front beam over the deck at least
@@ -3263,7 +3315,6 @@ CARPORT_W, CARPORT_L, CARPORT_H, CARPORT_FALL, CARPORT_SIDE_M = 3.0, 6.0, 2.4, 0
 # estate home (the garage is part of its outline: the door is drawn proud of the wall at the driveway end), a closed
 # single garage beside an older house in the carport's place, a free-standing one at the end of a side drive behind
 # a Federation house or a bungalow
-AU_GARAGE_RAISED_M = 0.25  # m: a raised floor this far over its front wall's lowest ground has no garage in that wall
 AU_GARAGE_FRONT_MIN_M = 7.5         # m of front wall at least (a single door and the front door beside it) ...
 AU_GARAGE_JUT_FACE = (3.0, 7.5)     # m: a front wall this long with a set-back wall behind it is a jutting garage's face
 AU_GARAGE_JUT_BACK = (0.8, 10.0)    # m: how far back the set-back wall stands
@@ -4702,6 +4753,8 @@ def build(specs_and_ground, lite=False):
         if spec.deck and not lite and _parking_deck(m, spec, gmin, gmax, mat_idx):
             continue
         hs = highset(spec, gmin, gmax)      # a Queensland house on stumps / a masonry base: its floor raised
+        if spec.qld and spec.qld.get("gdoor") and not lite:
+            _au_garage_ground(spec, hs, gmin, gmax)
         z0 = gmin - (SKIRT_LITE_M if lite else SKIRT_M) if mh <= 0.5 else base_z(spec, gmin, gmax) + mh
         if hs is not None:
             # the walls (the kernel's quads) start at the floor, the under-floor is drawn by _hs_draw (the far mesh keeps
@@ -7703,7 +7756,7 @@ def _au_garage_door(m, spec, gnd, mat_idx):
     g = spec.qld["gdoor"]
     p0, p1, out = np.array(g["p0"]), np.array(g["p1"]), np.array(g["out"])
     if "zt" in g:
-        zb, zt = g["zb"] - 0.05, g["zt"]
+        zb, zt = g["zg"] - HS_BURY_M, g["zt"]
     else:
         g0, g1 = gnd(*p0), gnd(*p1)
         zb, zt = min(g0, g1) - 0.05, max(g0, g1) + AU_GARAGE_DOOR[1]
@@ -7726,7 +7779,21 @@ def _au_garage_door(m, spec, gnd, mat_idx):
            np.array([0.0, 0.0, -1.0]), ((0.0, 0.0), (w / uvm, 0.0), (w / uvm, d_ / uvm), (0.0, d_ / uvm)), mat)
 
 
-def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx, z_floor):
+def _au_garage_ground(spec, hs, gmin, gmax):
+    """The front garage's door (Spec.qld["gdoor"]) on the ground under it, wherever the floor is (a house on a base, on a
+    slope, with a lower level: the door from the ground, AU_GARAGE_DOOR[1] high over the higher of its two ends' ground,
+    the garage's slab a step down from the house's floor): gdoor["zg"] (its foot), ["zt"] (its top)."""
+    g = spec.qld["gdoor"]
+    gnd = hs.ground if hs is not None else _qld_ground(spec, gmin, gmax, None)
+    p0, p1 = np.asarray(g["p0"], np.float64), np.asarray(g["p1"], np.float64)
+    ga, gb = gnd(*p0), gnd(*p1)
+    if hs is None:          # (on the ground: the slab at the floor, the highest ground)
+        ga = gb = float(gmax)
+    g["zg"], g["zt"] = min(ga, gb), max(ga, gb) + AU_GARAGE_DOOR[1]
+    g.pop("open", None)
+
+
+def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx):
     """The walls' quads (building_walls_np's P (n, 12), UV (n, 8), mid (n,)) with the front garage's stretch of the front
     wall (Spec.qld["gdoor"]) cleared from the ground to AU_GARAGE_CLEAR_M over the door: the laid-over windows (slot 2)
     there dropped; a window sheet's quad (face brick) cut at the window bays' edges round the door (whole bays, never a
@@ -7748,7 +7815,7 @@ def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx, z_floor):
     sd = rel[:, :, 0] * dvec[0] + rel[:, :, 1] * dvec[1]          # along the wall
     od = rel[:, :, 0] * out[0] + rel[:, :, 1] * out[1]            # off its plane
     z = P3[:, :, 2]
-    zg = float(z_floor)                 # (the ground floor's level: the door stands on it)
+    zt_ = float(g.get("zt", float(np.asarray(P).reshape(-1, 4, 3)[:, :, 2].min()) + AU_GARAGE_DOOR[1]))  # the door's top
     on = (np.abs(od).max(1) < AU_GARAGE_PLANE_M) & (sd.max(1) > g_lo) & (sd.min(1) < g_hi)
     if not on.any():
         return P, UV, mid
@@ -7783,11 +7850,11 @@ def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx, z_floor):
             keepU.append(U2[k])
             keepM.append(mid[k])
             continue
-        if int(mid[k]) == 2:            # a laid-over window on the stretch: none
-            continue
         a, b = float(sd[k].min()), float(sd[k].max())
         za, zb = float(z[k].min()), float(z[k].max())
-        zc = min(zb, zg + AU_GARAGE_DOOR[1] + AU_GARAGE_CLEAR_M)
+        zc = min(zb, zt_ + AU_GARAGE_CLEAR_M)
+        if int(mid[k]) == 2 and za < zt_ + AU_GARAGE_CLEAR_M:   # a laid-over window over the door: none (one a storey
+            continue                                            # up, over a lower-level garage, stays)
         if zc <= za + 0.05:
             keepP.append(P3[k])
             keepU.append(U2[k])
@@ -7810,14 +7877,13 @@ def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx, z_floor):
                 keepP.append(np.array(pp))
                 keepU.append(np.array(uu))
                 keepM.append(mid[k])
-        zt_ = zg + AU_GARAGE_DOOR[1]            # the door's opening (0..w along the wall, the ground to zt_) left open
         for (pa, pb, qa, qb) in ((c0, max(c0, 0.0), za, zc), (min(c1, w), c1, za, zc),
                                  (max(c0, 0.0), min(c1, w), max(za, zt_), zc)):
             if pb - pa > 0.01 and qb - qa > 0.01:
                 pp, _, _ = piece(k, pa, pb, qa, qb)
                 _oquad(m, pp, nrm, ((pa / uvm, qa / uvm), (pb / uvm, qa / uvm), (pb / uvm, qb / uvm), (pa / uvm, qb / uvm)),
                        plain)
-        g["open"], g["zb"], g["zt"] = True, za, zt_
+        g["open"] = True
     if not keepM:
         return np.zeros((0, 12)), np.zeros((0, 8)), np.zeros(0, np.asarray(mid).dtype)
     return (np.ascontiguousarray(np.array(keepP).reshape(-1, 12)), np.ascontiguousarray(np.array(keepU).reshape(-1, 8)),
@@ -8065,12 +8131,11 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None, z_at
         narrow = Le < 9.0
         f = (0.22 if _hash01(spec.seed, "door") < 0.5 else 0.78) if narrow else 0.5
         gk_ = spec.qld.get("garage") if spec.qld else None
-        if gk_ == "front":
+        if gk_ == "front" and spec.hs and spec.hs[0] == HS_TIMBER:
             hf_ = _hs_floor(spec, gmin, gmax)
             if hf_ is not None and hf_ - min(door_ground(spec, edge, 0.0, gmax), door_ground(spec, edge, Le, gmax)) \
-                    > AU_GARAGE_RAISED_M:
-                gk_ = "side"    # (a house on stumps, or on a base with its front downhill: no door cut into its raised
-                                # wall, which would float over the ground or reach up to the floor; a garage beside it)
+                    >= HS_GARAGE_MIN_BASE_M:
+                gk_ = None      # (a timber house high on its stumps: the car stands under it, no door in its wall)
         mside = _au_mapped_drive(mdrives, a, d, Le, out) if mdrives and getattr(spec, "au", None) else None
         if gk_ == "front" and Le >= AU_GARAGE_FRONT_MIN_M:
             f = 0.25 if _hash01(spec.seed, "door") < 0.5 else 0.75     # (the front door away from the garage)
