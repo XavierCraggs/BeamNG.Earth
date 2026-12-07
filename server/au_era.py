@@ -164,8 +164,12 @@ def _gaps(xy, owner, n_feat):
             dst = order[np.repeat(a, cnt) + off]
             other = owner[src] != owner[dst]
             src, dst = src[other], dst[other]
+            if not len(src):
+                continue
             d = dnp.hypot(xy[src, 0] - xy[dst, 0], xy[src, 1] - xy[dst, 1])
-            np.minimum.at(best, src, d)
+            st = np.flatnonzero(np.r_[True, src[1:] != src[:-1]])     # (src ascends: each point's run, min per run)
+            u = src[st]
+            best[u] = np.minimum(best[u], np.minimum.reduceat(d, st))
     out = np.full(n_feat, np.inf)
     np.minimum.at(out, owner, best)
     out[out > GAP_SEARCH_M] = np.inf
@@ -174,21 +178,26 @@ def _gaps(xy, owner, n_feat):
 
 def _wall_points(ll, s, e, kx, ky, lon0, lat0, pick):
     """Points along the first rings of features `pick` (every corner, then every GAP_STEP_M) and their owners."""
-    pts, own = [], []
-    for i in pick:
-        r = ll[s[i]:e[i]]
-        x = (r[:, 0] - lon0) * kx
-        y = (r[:, 1] - lat0) * ky
-        dx, dy = np.diff(x), np.diff(y)
-        L = dnp.hypot(dx, dy)
-        m = np.maximum(1, np.ceil(L / GAP_STEP_M).astype(np.int64))
-        seg = np.repeat(np.arange(len(L)), m)
-        t = (np.arange(int(m.sum())) - np.repeat(np.cumsum(m) - m, m)) / np.repeat(m, m)
-        pts.append(np.stack([x[seg] + t * dx[seg], y[seg] + t * dy[seg]], 1))
-        own.append(np.full(len(seg), i, np.int64))
-    if not pts:
+    pick = np.asarray(pick, np.int64)
+    if not len(pick):
         return np.zeros((0, 2)), np.zeros(0, np.int64)
-    return np.concatenate(pts), np.concatenate(own)
+    # every pick's ring at once (the same per-vertex and per-segment numbers as one ring at a time, in pick order)
+    nv = e[pick] - s[pick]
+    vs = np.cumsum(nv) - nv
+    vi = np.repeat(s[pick] - vs, nv) + np.arange(int(nv.sum()))
+    x = (ll[vi, 0] - lon0) * kx
+    y = (ll[vi, 1] - lat0) * ky
+    last = np.zeros(len(vi), bool)
+    last[(vs + nv - 1)[nv > 0]] = True
+    a = np.flatnonzero(~last)                       # segment starts (not a ring's last vertex)
+    dx, dy = x[a + 1] - x[a], y[a + 1] - y[a]
+    L = dnp.hypot(dx, dy)
+    m = np.maximum(1, np.ceil(L / GAP_STEP_M).astype(np.int64))
+    seg = np.repeat(np.arange(len(L)), m)
+    t = (np.arange(int(m.sum())) - np.repeat(np.cumsum(m) - m, m)) / np.repeat(m, m)
+    owner = np.repeat(pick, nv)[a]
+    pts = np.stack([x[a][seg] + t * dx[seg], y[a][seg] + t * dy[seg]], 1)
+    return pts, owner[seg]
 
 
 def _bend_grid(rf, kx, ky, lon0, lat0, gx0, gy0, shape):

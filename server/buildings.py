@@ -2457,8 +2457,10 @@ def _hs_post(m, hs, c, d, z_top, mat_idx):
     if z_top - z0 < 0.3:
         return
     h = HS_POST_M / 2
-    v = np.array([-d[1], d[0]])
-    k = [c + d * sx * h + v * sy * h for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    c0, c1, d0, d1 = float(c[0]), float(c[1]), float(d[0]), float(d[1])
+    v0, v1 = -d1, d0
+    k = [((c0 + d0 * sx * h) + v0 * sy * h, (c1 + d1 * sx * h) + v1 * sy * h)
+         for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]      # (Python floats: numpy's products and sums per axis)
     mat = mat_idx[hs.post]
     for i in range(4):
         a, b = k[i], k[(i + 1) % 4]
@@ -2738,10 +2740,12 @@ def _hs_stair(m, spec, hs, ring, mat_idx):
         """Draw one flight from top at o + f2 s0 down k steps to the ground g (its sides, its rails)."""
         rise = (top - g) / k
         l2 = np.array([-f2[1], f2[0]])
+        o0, o1_, fx, fy = float(o[0]), float(o[1]), float(f2[0]), float(f2[1])
+        lx, ly = -fy, fx
 
-        def P(s, z, t):
-            p = o + f2 * s + l2 * t
-            return float(p[0]), float(p[1]), float(z)
+        def P(s, z, t):     # o + f2 s + l2 t on Python floats (the same products and sums as numpy's, per axis)
+            s, t = float(s), float(t)
+            return (o0 + fx * s) + lx * t, (o1_ + fy * s) + ly * t, float(z)
         for i in range(1, k + 1):
             s = s0 + (i - 1) * tread
             zh, zl = top - (i - 1) * rise, top - i * rise
@@ -3727,8 +3731,10 @@ def _otri(m, pts, hint, uvs, mat):
 
 def _prism(m, c, u, hx, hy, z0, z1, mat):
     """The four sides of a thin upright box (a post, a pipe)."""
-    v = np.array([-u[1], u[0]])
-    k = [c + u * sx * hx + v * sy * hy for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    c0, c1, u0, u1, hx, hy, z0, z1 = (float(x) for x in (c[0], c[1], u[0], u[1], hx, hy, z0, z1))
+    v0, v1 = -u1, u0
+    k = [((c0 + u0 * sx * hx) + v0 * sy * hy, (c1 + u1 * sx * hx) + v1 * sy * hy)
+         for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]      # (Python floats: numpy's products and sums per axis)
     for i in range(4):
         a, b = k[i], k[(i + 1) % 4]
         m.quad((a[0], a[1], z0), (b[0], b[1], z0), (b[0], b[1], z1), (a[0], a[1], z1), *_FLAT_UV, mat)
@@ -9030,13 +9036,17 @@ def _au_front_fence_mesh(m, spec, gnd, mat_idx):
             else:
                 for zz in (0.25, h - 0.2):          # (the rails behind the pickets)
                     _box(m, c - nrm * 0.03, u, bl / 2, 0.02, z + zz - 0.04, z + zz + 0.04, white)
-                npk = max(1, int(bl / ps))
-                for t in range(npk):
-                    x = p + u * (bl * j + (t + 0.5) * bl / npk)
-                    for sg in (1.0, -1.0):
-                        a_, b_ = x - u * (pw / 2) + nrm * (sg * 0.01), x + u * (pw / 2) + nrm * (sg * 0.01)
-                        _oquad(m, [(a_[0], a_[1], z - 0.05), (b_[0], b_[1], z - 0.05), (b_[0], b_[1], z + h),
-                                   (a_[0], a_[1], z + h)], np.array([*(nrm * sg), 0.0]), _FLAT_UV, white)
+                npk = max(1, int(bl / ps))         # the bay's pickets, both faces, in one call (in the same order)
+                x = p + u[None] * (bl * j + (np.arange(npk) + 0.5) * bl / npk)[:, None]      # (npk, 2)
+                off = nrm[None] * np.array([[0.01], [-0.01]])                                 # (2, 2): sg 1, -1
+                A = (x - u * (pw / 2))[:, None] + off[None]
+                B = (x + u * (pw / 2))[:, None] + off[None]
+                za, zb = np.full(A.shape[:2] + (1,), z - 0.05), np.full(A.shape[:2] + (1,), z + h)
+                Q = np.stack([np.concatenate([A, za], 2), np.concatenate([B, za], 2), np.concatenate([B, zb], 2),
+                              np.concatenate([A, zb], 2)], 2).reshape(-1, 4, 3)
+                hint = np.concatenate([np.stack([nrm, -nrm]), np.zeros((2, 1))], 1)
+                _oquads(m, Q, np.broadcast_to(np.asarray(_FLAT_UV, np.float64), (len(Q), 4, 2)).copy(),
+                        np.tile(hint, (npk, 1)), white)
         for j in range(nb + 1):                     # the posts / piers
             x = p + u * (bl * j)
             z = min(zs[max(j - 1, 0)], zs[j], zs[min(j + 1, nb)])
