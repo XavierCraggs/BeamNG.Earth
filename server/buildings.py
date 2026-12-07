@@ -2659,49 +2659,97 @@ def _hs_stair(m, spec, hs, ring, mat_idx):
                     break
             if plans:
                 break
-    if not plans:
-        return
-    o, f2, s0, k, g, tread = plans[0]
-    if top - g < 0.12:
-        return
-    rise = (top - g) / k
-    l2 = np.array([-f2[1], f2[0]])
+    switch = None
+    if not plans:       # a switchback (Xavier 2026-12-07): along the wall to a half-way landing, back the other way one
+        side = (1.0, -1.0) if sd < L / 2 else (-1.0, 1.0)      # stair-width further out, down to the ground
+        for rise_max, tread in ((HS_RISE, HS_TREAD), HS_STEEP):
+            for sg in side:
+                f2 = d * sg
+                s_c = (s0 + w2) if porch else w2
+                o1 = c + out * s_c + f2 * (0.0 if porch else HS_LANDING_W / 2)
+                room = (L - sd if sg > 0 else sd) + 1.5 - (0.0 if porch else HS_LANDING_W / 2)
+                g_ = hs.ground(*(o1 + out * (2 * w2)))
+                n_ = int(math.ceil((top - g_) / rise_max))
+                k1 = int(np.clip(math.ceil(n_ / 2), 1, HS_MAX_STEPS))
+                rise1 = (top - g_) / max(n_, 1)
+                zm = top - k1 * rise1
+                lm = o1 + f2 * ((k1 - 1) * tread)           # the half-way landing's near edge (the first flight's foot)
+                o2 = lm + out * (2 * w2)                    # the second flight's head, back along -f2
+                g2 = hs.ground(*(o2 - f2 * ((n_ - k1) * tread)))
+                k2 = int(np.clip(math.ceil((zm - g2) / rise_max), 1, HS_MAX_STEPS))
+                g2 = hs.ground(*(o2 - f2 * ((k2 - 1) * tread)))
+                k2 = int(np.clip(math.ceil((zm - g2) / rise_max), 1, HS_MAX_STEPS))
+                if (k1 * tread + HS_STAIR_W <= room and s_c + 3 * w2 <= HS_STAIR_REACH_M + 1.0
+                        and (zm - g2) / k2 <= rise_max + 1e-9 and k2 * tread <= k1 * tread + 1.5
+                        and clear(o1, f2, 0.0, k1 * tread + HS_STAIR_W) and clear(o2, -f2, 0.0, k2 * tread)):
+                    switch = (o1, f2, k1, zm, lm, o2, k2, g2, tread)
+                    break
+            if switch:
+                break
+        if switch is None:
+            return
 
-    def P(s, z, t):
-        p = o + f2 * s + l2 * t
-        return float(p[0]), float(p[1]), float(z)
-    for i in range(1, k + 1):
-        s = s0 + (i - 1) * tread
-        zh, zl = top - (i - 1) * rise, top - i * rise
-        m.quad(P(s, zl, -w2), P(s, zl, w2), P(s, zh, w2), P(s, zh, -w2),
-               (0.0, zl), (HS_STAIR_W, zl), (HS_STAIR_W, zh), (0.0, zh), mat)             # riser (faces out)
-        if i < k:
-            m.quad(P(s, zl, -w2), P(s + tread, zl, -w2), P(s + tread, zl, w2), P(s, zl, w2),
-                   (0.0, s), (tread, s), (tread, s + HS_STAIR_W), (0.0, s + HS_STAIR_W), mat)    # tread (faces up)
-    s1 = s0 + (k - 1) * tread
-    zf = g + rise                                       # the last nose
+    def flight(o, f2, s0, k, top, g, tread, first):
+        """Draw one flight from top at o + f2 s0 down k steps to the ground g (its sides, its rails)."""
+        rise = (top - g) / k
+        l2 = np.array([-f2[1], f2[0]])
+
+        def P(s, z, t):
+            p = o + f2 * s + l2 * t
+            return float(p[0]), float(p[1]), float(z)
+        for i in range(1, k + 1):
+            s = s0 + (i - 1) * tread
+            zh, zl = top - (i - 1) * rise, top - i * rise
+            m.quad(P(s, zl, -w2), P(s, zl, w2), P(s, zh, w2), P(s, zh, -w2),
+                   (0.0, zl), (HS_STAIR_W, zl), (HS_STAIR_W, zh), (0.0, zh), mat)             # riser (faces out)
+            if i < k:
+                m.quad(P(s, zl, -w2), P(s + tread, zl, -w2), P(s + tread, zl, w2), P(s, zl, w2),
+                       (0.0, s), (tread, s), (tread, s + HS_STAIR_W), (0.0, s + HS_STAIR_W), mat)    # tread (faces up)
+        s1 = s0 + (k - 1) * tread
+        zf = g + rise                                       # the last nose
+        if timber:
+            m.quad(P(s0, top - 0.3, w2), P(s0, top, w2), P(s1, zf, w2), P(s1, g, w2),
+                   (0.0, 0.0), (0.0, 0.3), (tread * k, 0.3), (tread * k, 0.0), mat)            # stringer, +l2 side
+            m.quad(P(s0, top - 0.3, -w2), P(s1, g, -w2), P(s1, zf, -w2), P(s0, top, -w2),
+                   (0.0, 0.0), (tread * k, 0.0), (tread * k, 0.3), (0.0, 0.3), mat)            # stringer, -l2 side
+        else:       # solid sides in the base's look, down to the ground (a step's front riser closes the foot)
+            g0 = min(g, hs.ground(*(o + f2 * s0))) - HS_BURY_M
+            for t, sg in ((w2, 1.0), (-w2, -1.0)):
+                g1 = min(g, hs.ground(*(o + f2 * s1))) - HS_BURY_M     # (down to the ground: a half-way flight's foot)
+                q = [P(s0, g0, t), P(s0, top, t), P(s1, zf, t), P(s1, g1, t)]
+                uv = [(0.0, g0 / skin_uv), (0.0, top / skin_uv), ((s1 - s0) / skin_uv, zf / skin_uv),
+                      ((s1 - s0) / skin_uv, g1 / skin_uv)]
+                _oquad(m, q, np.array([*(l2 * sg), 0.0]), uv, skin)
+        if top - g >= HS_RAIL_MIN_M:        # a handrail each side: posts at the top and the foot, the rail HS_RAIL_H over the noses
+            rail = mat_idx[HS_RAIL_TIMBER if timber else HS_RAIL]
+            for t in (w2 - 0.05, -(w2 - 0.05)):
+                a3, b3 = np.array(P(s0, top + HS_RAIL_H, t)), np.array(P(s1, zf + HS_RAIL_H, t))
+                for p3, zb in ((a3, top), (b3, g)):
+                    _prism(m, p3[:2], f2, HS_RAIL_W / 2, HS_RAIL_W / 2, zb, float(p3[2]), rail)
+                _beam(m, a3, b3, HS_RAIL_W, rail)
+                if first and not porch and s0 > 0.2:      # (a straight flight: the rail goes on along the landing to the wall)
+                    w3 = np.array(P(0.05, top + HS_RAIL_H, t))
+                    _beam(m, w3, a3, HS_RAIL_W, rail)
+    if switch is None:
+        o, f2, s0_, k, g, tread = plans[0]
+        if top - g < 0.12:
+            return
+        flight(o, f2, s0_, k, top, g, tread, True)
+        return
+    o1, f2, k1, zm, lm, o2, k2, g2, tread = switch
+    flight(o1, f2, 0.0, k1, top, zm, tread, True)
+    ctr = lm + f2 * (HS_STAIR_W / 2) + out * w2         # the half-way landing (both lanes)
+    gl = hs.ground(*ctr)
     if timber:
-        m.quad(P(s0, top - 0.3, w2), P(s0, top, w2), P(s1, zf, w2), P(s1, g, w2),
-               (0.0, 0.0), (0.0, 0.3), (tread * k, 0.3), (tread * k, 0.0), mat)            # stringer, +l2 side
-        m.quad(P(s0, top - 0.3, -w2), P(s1, g, -w2), P(s1, zf, -w2), P(s0, top, -w2),
-               (0.0, 0.0), (tread * k, 0.0), (tread * k, 0.3), (0.0, 0.3), mat)            # stringer, -l2 side
-    else:       # solid sides in the base's look, down to the ground (a step's front riser closes the foot)
-        g0 = min(g, hs.ground(*(o + f2 * s0))) - HS_BURY_M
-        for t, sg in ((w2, 1.0), (-w2, -1.0)):
-            q = [P(s0, g0, t), P(s0, top, t), P(s1, zf, t), P(s1, g - HS_BURY_M, t)]
-            uv = [(0.0, g0 / skin_uv), (0.0, top / skin_uv), ((s1 - s0) / skin_uv, zf / skin_uv),
-                  ((s1 - s0) / skin_uv, (g - HS_BURY_M) / skin_uv)]
-            _oquad(m, q, np.array([*(l2 * sg), 0.0]), uv, skin)
-    if top - g >= HS_RAIL_MIN_M:        # a handrail each side: posts at the top and the foot, the rail HS_RAIL_H over the noses
-        rail = mat_idx[HS_RAIL_TIMBER if timber else HS_RAIL]
-        for t in (w2 - 0.05, -(w2 - 0.05)):
-            a3, b3 = np.array(P(s0, top + HS_RAIL_H, t)), np.array(P(s1, zf + HS_RAIL_H, t))
-            for p3, zb in ((a3, top), (b3, g)):
-                _prism(m, p3[:2], f2, HS_RAIL_W / 2, HS_RAIL_W / 2, zb, float(p3[2]), rail)
-            _beam(m, a3, b3, HS_RAIL_W, rail)
-            if not porch and s0 > 0.2:      # (a straight flight: the rail goes on along the landing to the wall)
-                w3 = np.array(P(0.05, top + HS_RAIL_H, t))
-                _beam(m, w3, a3, HS_RAIL_W, rail)
+        _box_tiled(m, ctr, d, HS_STAIR_W / 2, 2 * w2, zm - 0.15, zm - 0.02, mat, 1.0)
+        for t_ in (-1, 1):
+            for u_ in (-1, 1):
+                _hs_post(m, hs, ctr + f2 * (t_ * (HS_STAIR_W / 2 - 0.1)) + out * (u_ * (2 * w2 - 0.1)), d, zm - 0.15,
+                         mat_idx)
+    else:
+        _box_tiled(m, ctr, d, HS_STAIR_W / 2, 2 * w2, gl - HS_BURY_M, zm - 0.1, skin, skin_uv)
+        _box_tiled(m, ctr, d, HS_STAIR_W / 2 + 0.03, 2 * w2 + 0.03, zm - 0.1, zm - 0.02, mat, 1.0)
+    flight(o2, -f2, 0.0, k2, zm, g2, tread, False)
 
 
 AU_STAIR_GARAGE_M = 0.4    # m: a raised house's front stair keeps this clear of its garage door's ends
