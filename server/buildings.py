@@ -3016,6 +3016,7 @@ def _au_chimneys(m, spec, ring, z_eave, rl, mat_idx):
 # balustrade under its own iron roof, and an iron palisade on a plinth AU_FOOTPATH_M back from the kerb
 AU_PARTY_TOL_M = 0.6        # m: a wall quad this close to a party wall's line is on it
 AU_FIRE_OVER_M = 0.3        # m: a fire wall's top over the roof
+AU_FIRE_MATCH_M = 1.0       # m: a party wall's middle this near another house's party wall: that house is its neighbour
 AU_FIRE_HALF_M = 0.12       # m: each house's half of it
 AU_PARAPET = {"terrace_syd": (0.55, 0.9), "terrace_mel": (0.8, 0.8)}
 AU_TER_VER_M = 1.8          # m: a terrace's verandah / balcony depth
@@ -3066,6 +3067,44 @@ AU_PAIR_FILL = 0.85         # a pair's two outlines fill this much of their join
 AU_PAIR_KINDS = ("semi", "duplex")
 AU_ONE_ROOF_KINDS = ("semi", "duplex", "townhouse")     # (a row of townhouses: one roof too, up to AU_ONE_ROOF_MAX)
 AU_ONE_ROOF_MAX = 8
+
+
+def _au_box_across(sp):
+    """A terrace whose roof is drawn as one gable across its box (ridge along the street): the roof its fire walls
+    follow. A skeleton roof (an L-shaped or deep outline) slopes down onto its party walls instead."""
+    q = getattr(sp, "qld", None) or {}
+    return q.get("att") == "terrace" and sp.roof == "gabled" and bool(getattr(sp, "across", False)) \
+        and not getattr(sp, "skel", False) and not getattr(sp, "hf", False)
+
+
+def _au_fire_walls(out):
+    """Spec.qld["fire"] of each terrace with a box gable across: its party walls that get a fire wall, all but those
+    shared with a house whose roof is shaped otherwise (a skeleton or hipped roof beside it would leave the wall's
+    gable standing bare over that roof). A party wall whose neighbour is not in this tile keeps its fire wall."""
+    segs = []
+    for k, (sp, _g0, _g1) in enumerate(out):
+        q = getattr(sp, "qld", None)
+        for p, qq in (q or {}).get("party") or ():
+            segs.append((k, float(p[0]), float(p[1]), float(qq[0]), float(qq[1])))
+    if not segs:
+        return out
+    S = np.array(segs, np.float64)
+    K = S[:, 0].astype(np.int64)
+    P, D = S[:, 1:3], S[:, 3:5] - S[:, 1:3]
+    DD = np.maximum(D[:, 0] * D[:, 0] + D[:, 1] * D[:, 1], 1e-12)
+    for k, (sp, _g0, _g1) in enumerate(out):
+        if not _au_box_across(sp):
+            continue
+        keep = []
+        for p, qq in sp.qld["party"]:
+            mx, my = (float(p[0]) + float(qq[0])) / 2, (float(p[1]) + float(qq[1])) / 2
+            t = np.clip(((mx - P[:, 0]) * D[:, 0] + (my - P[:, 1]) * D[:, 1]) / DD, 0.0, 1.0)
+            dist = dnp.hypot(P[:, 0] + D[:, 0] * t - mx, P[:, 1] + D[:, 1] * t - my)
+            nb = set(K[(K != k) & (dist < AU_FIRE_MATCH_M)].tolist())
+            if all(_au_box_across(out[j][0]) for j in sorted(nb)):
+                keep.append((p, qq))
+        sp.qld["fire"] = keep
+    return out
 
 
 def _au_pairs(out):
@@ -3151,9 +3190,9 @@ def _au_terrace(m, spec, ring, z_eave, gnd, rl, mat_idx):
     c0 = np.asarray(ring, np.float64).mean(0)
     # fire walls: over each party wall, the roof's height along it + AU_FIRE_OVER_M (a gable across: its slopes face
     # the front and back, so the wall rises to the ridge's line and down)
-    if spec.roof == "gabled" and getattr(spec, "across", False):
+    if _au_box_across(spec):
         WQ, WU, WH, CQ = [], [], [], []
-        for p, qq in q["party"]:
+        for p, qq in q.get("fire", q["party"]):
             p, qq = np.asarray(p, np.float64), np.asarray(qq, np.float64)
             L = float(dnp.hypot(*(qq - p)))
             if L < 1.5:
@@ -7685,7 +7724,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                         np.ascontiguousarray(np.concatenate(tun_passages[1]), np.float64))
         out = road_clearance(out, carriageways, frame, x0, y0, elev, clear_stats, passages=passages)
     if AU_ATTACHED and out:
-        out = _au_pairs(out)
+        out = _au_fire_walls(_au_pairs(out))
     return out
 
 

@@ -1047,7 +1047,7 @@
     "doubleSided": true,
     "Stages": [
       {
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_bld_au_lace_b.color.dds",
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_bld_au_lace_o.data.dds",
         "metallicFactor": 0.3,
         "roughnessFactor": 0.5,
         "baseColorFactor": [

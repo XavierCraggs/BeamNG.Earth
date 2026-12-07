@@ -1,7 +1,8 @@
-"""Draw the cast-iron lace texture of Australian terrace verandahs (bne_bld_au_lace): RGBA, white (tinted per house
-through LOOKS) where there is iron, alpha 0 between. Top half (v 0-0.5): a balustrade panel, 1.0 m tall and 1.2 m a
+"""Draw the cast-iron lace texture of Australian terrace verandahs (bne_bld_au_lace): an opacity map
+(255 where there is iron, 0 between; the material is plain white, tinted per house through LOOKS, alpha-tested on
+it: the game's PBR materials read see-through from opacityMap, not from a colour map's alpha). Top half (v 0-0.5): a balustrade panel, 1.0 m tall and 1.2 m a
 repeat; bottom half (v 0.5-1): the frieze under a verandah beam, 0.4 m tall and 1.2 m a repeat. Written as WebP
-lossless to mod/texture_sources (made into BC7 DDS at install, textures.json).
+lossless to mod/texture_sources (made into BC4 DDS at install with coverage-kept mips, textures.json).
 
     python3 tools/au_attached/make_lace.py [out.webp]
 """
@@ -12,9 +13,9 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[2]
-REL = "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_au_lace_b.color"
+REL = "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_au_lace_o.data"
 S = 512
-IRON = (255, 255, 255, 255)
+IRON = 255
 
 
 def balustrade(d, y0, h):
@@ -60,7 +61,7 @@ def frieze(d, y0, h):
 
 def main(argv):
     out = Path(argv[0]) if argv else ROOT / "mod" / "texture_sources" / f"{REL}.webp"
-    im = Image.new("RGBA", (S, S), (255, 255, 255, 0))
+    im = Image.new("L", (S, S), 0)
     d = ImageDraw.Draw(im)
     balustrade(d, 0, S // 2)
     frieze(d, S // 2, S // 2)
