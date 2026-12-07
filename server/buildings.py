@@ -1955,13 +1955,16 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False):
         WIN_CELLS if spec.wall else [],
         [-1] if hole else [int(e) for e in (spec.street or ())],    # (a shop's ground floor on its street walls: doors())
         LOBBY_BAND if lobby else None)
-    au_win = _au_rooms_ok(spec, band, hole)
+    # (far, lite: the kernel's walls as they come, its window sheet a band a floor; the garage cut, the blind party walls
+    # and the windows by room are near detail: AU_LITE_SIMPLE, 2026-12-08, they cost ~3x the whole lite house)
+    au_lite = lite and bool(spec.qld) and AU_LITE_SIMPLE
+    au_win = _au_rooms_ok(spec, band, hole) and not au_lite
     if len(mid) and band is BAND_BRICK and not spec.wall and not spec.plain and spec.facade.startswith("bne_bld_fac_qbrick") \
             and not au_win:
         _qld_brick_scale(spec, ring, P, UV, mid)        # one brick scale on every face
-    if len(mid) and spec.qld and spec.qld.get("gdoor"):
+    if len(mid) and spec.qld and spec.qld.get("gdoor") and not au_lite:
         P, UV, mid = _au_garage_cut(m, spec, P, UV, mid, band, mat_idx)     # no window over a front garage's door
-    if len(mid) and spec.qld and spec.qld.get("party") and not hole:
+    if len(mid) and spec.qld and spec.qld.get("party") and not hole and not au_lite:
         P, UV, mid = _au_party_cut(m, spec, P, UV, mid, mat_idx)            # an attached house's party walls: blind
     if au_win and len(mid):
         P, UV, mid = _au_rooms(m, spec, ring, z_eave, P, UV, mid, mat_idx, lite)  # windows by room, not every bay
@@ -4597,7 +4600,7 @@ class _AuRoof:
     __slots__ = ("ring", "eave", "dist", "ze", "tri", "grad", "gab", "k")
 
 
-def _au_skel_roof(m, spec, ring, z_eave, rm, mat_idx):
+def _au_skel_roof(m, spec, ring, z_eave, rm, mat_idx, lite=False):
     """An Australian house's skeleton roof (see above): an _AuRoof, or None when the skeleton failed (the caller's
     other roof)."""
     fast.require(242, "skeleton_roof_uv")
@@ -4617,7 +4620,7 @@ def _au_skel_roof(m, spec, ring, z_eave, rm, mat_idx):
     if gabled:
         ge = _gable_edges(r, gab)
         dist[list(ge)] = 0.0
-    eave = offset_ring(r, dist)
+    eave = None if lite and AU_LITE_SIMPLE else offset_ring(r, dist)     # (far: no overhang, the one skeleton)
     ze = z_eave
     if eave is not None:
         drop = ex * k
@@ -4946,7 +4949,7 @@ def _roof(m, spec, ring, z_eave, mat_idx, lite=False):
         _bld.bld_lid(m, np.asarray(ring, np.float64), float(z_eave), float(ru), False, rm, float(rv))
         return
     if getattr(spec, "skel", False) and getattr(spec, "qld", None) and not getattr(spec, "holes", None):
-        info = _au_skel_roof(m, spec, ring, z_eave, rm, mat_idx)    # (Australia's houses: eaves, gables in their look)
+        info = _au_skel_roof(m, spec, ring, z_eave, rm, mat_idx, lite)    # (Australia's houses: eaves, gables in their look)
         if info is not None:
             return info
     if getattr(spec, "skel", False) and _skel_roof(m, spec, ring, z_eave, rm, mat_idx[spec.facade]):
@@ -7327,6 +7330,10 @@ def ml_box_centres(f, frame):
 
 AU_ERA = os.environ.get("BNE_AU_ERA", "on").lower() not in {"off", "false", "0"}
 AU_ATTACHED = os.environ.get("BNE_AU_ATTACHED", "on").lower() not in {"off", "false", "0"}
+# Far / LOD (lite) Australian houses without the near detail (2026-12-08): the kernel's walls and window sheet as they come
+# (no garage cut, blind party walls or windows by room) and the skeleton roof on the walls' own ring (no eave overhang:
+# one skeleton, no offset). Measured: Fitzroy's lite mesh 98 -> ~30 ms a tile; the far tiles are ~4 of 5 tiles loaded.
+AU_LITE_SIMPLE = os.environ.get("BNE_AU_LITE_SIMPLE", "on").lower() not in {"off", "false", "0"}
 
 
 def _au_eras(f, rf):

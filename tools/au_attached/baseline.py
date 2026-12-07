@@ -1,7 +1,9 @@
 """Save (or compare against) the AU house pipeline's output on 3 tiles: every building's near and far mesh, the door /
 fence rows and the drives, and the era layer (tools/au_era/data pickles). For speed-ups that must not change a thing.
 
-    python3 tools/au_attached/baseline.py save DIR | compare DIR
+    python3 tools/au_attached/baseline.py save DIR | compare DIR [--skip lite,...]
+
+--skip leaves parts out of the comparison (era, rows, drives, near, lite): for a change meant to touch only those.
 """
 import pickle, sys, time
 from pathlib import Path
@@ -70,6 +72,7 @@ def same(a, b_, path, bad):
 
 def main():
     mode, d = sys.argv[1], Path(sys.argv[2])
+    skip = sys.argv[sys.argv.index("--skip") + 1].split(",") if "--skip" in sys.argv else []
     d.mkdir(parents=True, exist_ok=True)
     for name, (dx, dy) in TILES.items():
         run(name, dx, dy)                                   # (warm)
@@ -80,6 +83,9 @@ def main():
             print(name, "saved;", tt, "ms")
         else:
             ref = pickle.load(open(d / f"{name}.pkl", "rb"))
+            for k in skip:
+                ref.pop(k, None)
+                out.pop(k, None)
             bad = []
             same(_plain(ref), _plain(out), name, bad)
             print(name, "SAME" if not bad else f"{len(bad)} DIFFS: " + "; ".join(bad[:6]), ";", tt, "ms")
