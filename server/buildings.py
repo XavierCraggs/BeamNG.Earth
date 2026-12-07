@@ -1836,7 +1836,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                "fam": fam.name if fam is not None else None,
                "ver": fam.pick_ver(_hash01(gseed, "au ver")) if fam is not None else None}
     if qld is not None and att is not None:
-        # an attached house (au_attached): its party walls blind and no rake over them (_au_party_cut, _eaves), no
+        # an attached house (au_attached): its party walls blind and no rake over them (au_walls, _eaves), no
         # vents or awnings; a terrace's verandah, parapet and fire walls its own (_au_terrace), group-wide
         kind = att["kind"]
         qld.update(att=kind, party=att["party"], gid=att["gid"], n=att["n"], sid=str(attrs.get("seed_id") or ""), awn=False, whirly=0,
@@ -2951,7 +2951,7 @@ def _au_chimneys(m, spec, ring, z_eave, rl, mat_idx):
 
 
 # Attached houses (au_attached.py; plan claude.ai/artifact/4WuewrGGFDfFajqWNNhz4H): the party walls blind
-# (_au_party_cut), and a Victorian terrace's street face (_au_terrace): a fire wall standing AU_FIRE_OVER_M proud of the
+# (au_walls), and a Victorian terrace's street face (_au_terrace): a fire wall standing AU_FIRE_OVER_M proud of the
 # roof along each party wall (each house draws its own half, AU_FIRE_HALF_M thick: the two halves make the wall), a
 # front parapet hiding the roof (AU_PARAPET: a share and its height over the eaves, Sydney / Melbourne), a verandah
 # between wing walls with cast-iron lace (LACE) under its beam, on two-storey ones a balcony over it with a lace
@@ -2988,7 +2988,7 @@ AU_ROOM_DOOR_M = 0.75       # m kept clear each side of the front door's middle
 
 
 def _au_rooms_ok(spec, band, hole):
-    """Whether a wall set gets _au_rooms' windows: an Australian house (Spec.qld) of face brick on the window sheet
+    """Whether a wall set gets au_walls' room windows : an Australian house (Spec.qld) of face brick on the window sheet
     or of a plain look with laid-over sashes; not a hole's walls, a shop, or a windowless outline."""
     if hole or not getattr(spec, "qld", None) or spec.shop or spec.windows is False:
         return False
@@ -7900,7 +7900,7 @@ def _au_roller(m, spec, q0, q1, zb, zt, nrm2, mat_idx):
 
 def _au_garage_door(m, spec, gnd, mat_idx):
     """The front garage's roller door (Spec.qld["gdoor"]) set AU_GARAGE_INSET_M into the front wall, its jambs and head
-    in the wall's plain look (_au_garage_cut left the opening)."""
+    in the wall's plain look (au_walls' garage cut left the opening)."""
     g = spec.qld["gdoor"]
     p0, p1, out = np.array(g["p0"]), np.array(g["p1"]), np.array(g["out"])
     if "zt" in g:

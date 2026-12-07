@@ -1289,3 +1289,11 @@ pub fn au_hs_flight(m: &Bound<'_, BldMesh>, mats: &Bound<'_, PyAny>, o: (f64, f6
     }
     Ok(())
 }
+
+/// The skeleton roof's ring helpers for tests: (offset_ring(ring, dist) or None, ring_simplify(ring, tol)).
+#[pyfunction]
+pub fn au_ring_tools<'py>(py: Python<'py>, ring: PyReadonlyArray2<'py, f64>, dist: Vec<f64>, tol: f64)
+                          -> (Option<Bound<'py, PyArray2<f64>>>, Bound<'py, PyArray2<f64>>) {
+    let r: Vec<P2> = ring.as_array().rows().into_iter().map(|p| [p[0], p[1]]).collect();
+    (offset_ring(&r, &dist).map(|o| ring_arr(py, &o)), ring_arr(py, &ring_simplify(&r, tol)))
+}

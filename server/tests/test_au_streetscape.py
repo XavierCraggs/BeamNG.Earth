@@ -87,10 +87,11 @@ class FenceTest(unittest.TestCase):
 
     def test_offset_ring_and_simplify(self):
         ring = np.array([(0.0, 0), (20, 0), (20, 14), (9, 14), (9, 8), (0, 8)])
-        o = buildings.offset_ring(ring, [0.5, 0.5, 0.0, 0.5, 0.5, 0.0])
+        o, _ = buildings.fast._ef.au_ring_tools(ring, [0.5, 0.5, 0.0, 0.5, 0.5, 0.0], 0.0)     # (earthfast 702)
         np.testing.assert_allclose(o, [(0, -0.5), (20.5, -0.5), (20.5, 14), (8.5, 14), (8.5, 8.5), (0, 8.5)], atol=1e-9)
         jog = np.array([(0.0, 0), (6, 0), (6, 0.2), (12, 0.2), (12, 9), (0, 9)])
-        self.assertEqual(len(buildings._ring_simplify(jog, buildings.AU_ROOF_JOG_M)), 4)
+        _, r = buildings.fast._ef.au_ring_tools(jog, [0.0] * 6, buildings.AU_ROOF_JOG_M)
+        self.assertEqual(len(r), 4)
 
     def test_a_house_in_australia_has_tall_fences_behind_its_front_wall_only(self):
         road = [(np.array([(-80.0, -14.0), (80.0, -14.0)]), 4.0)]
