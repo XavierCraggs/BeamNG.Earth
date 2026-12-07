@@ -1,7 +1,7 @@
 """Save (or compare against) the AU house pipeline's output on 3 tiles: every building's near and far mesh, the door /
 fence rows and the drives, and the era layer (tools/au_era/data pickles). For speed-ups that must not change a thing.
 
-    python3 tools/au_attached/baseline.py save DIR | compare DIR [--skip lite,...]
+    python3 tools/au_attached/baseline.py save DIR | compare DIR [--skip lite,...] [--all]
 
 --skip leaves parts out of the comparison (era, rows, drives, near, lite): for a change meant to touch only those.
 """
@@ -14,10 +14,15 @@ import buildings as b, geodesy, au_era  # noqa: E402
 
 TILES = {"fitzroy_vic": (-400, 400), "paddington_qld": (300, 500), "kellyville_ridge_nsw": (-100, -400)}
 STATE = {"fitzroy_vic": "VIC", "paddington_qld": "QLD", "kellyville_ridge_nsw": "NSW"}
+if "--all" in sys.argv:     # (the densest tiles of three more suburbs: tools/au_era/fetch.py pulls them too)
+    TILES.update({"fitzroy_vic@2": (-128, -128), "paddington_nsw": (-128, -128), "west_end_qld": (384, -128),
+                  "new_farm_qld": (-384, 384), "yeppoon_qld": (0, 0), "haberfield_nsw": (0, 0), "north_lakes_qld": (0, 0)})
+    STATE.update({"fitzroy_vic@2": "VIC", "paddington_nsw": "NSW", "west_end_qld": "QLD", "new_farm_qld": "QLD", "yeppoon_qld": "QLD",
+                  "haberfield_nsw": "NSW", "north_lakes_qld": "QLD"})
 
 
 def run(name, dx, dy):
-    d = pickle.load(open(ROOT / "tools" / "au_era" / "data" / f"{name}.pkl", "rb"))
+    d = pickle.load(open(ROOT / "tools" / "au_era" / "data" / f"{name.split('@')[0]}.pkl", "rb"))
     out, t = {}, {}
     t0 = time.perf_counter()
     out["era"] = au_era.of_layer(d["buildings"], d["roads"], STATE[name])
