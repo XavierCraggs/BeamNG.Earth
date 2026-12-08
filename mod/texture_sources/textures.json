@@ -151,6 +151,11 @@
    "format": "BC7",
    "role": "color"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_au_postbox.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_au_postbox.webp",
+   "format": "BC7",
+   "role": "color"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/bne_au_speed.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_au_speed.webp",
    "format": "BC7",
@@ -165,6 +170,12 @@
    "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_au_wrongway.webp",
    "format": "BC7",
    "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_au_lace_o.data.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_au_lace_o.data.webp",
+   "format": "BC4",
+   "role": "data",
+   "derive": "coverage:100"
   },
   "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_glasshouse_b.color.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_glasshouse_b.color.webp",
@@ -1549,12 +1560,6 @@
    "source": "levels/beamng_earth/art/weather/bngEarth_snowflake.color.webp",
    "format": "BC7_SRGB",
    "role": "color"
-  },
-  "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_au_lace_o.data.dds": {
-   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_au_lace_o.data.webp",
-   "format": "BC4",
-   "role": "data",
-   "derive": "coverage:100"
   }
  }
 }

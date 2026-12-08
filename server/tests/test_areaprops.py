@@ -256,6 +256,11 @@ class PlacesTest(unittest.TestCase):
         eu = places.street_rows(FRAME, BOX, md, flat, road, "DE", keys=KEYS)
         self.assertIn("hydrant_eu", [r[0] for r in eu])
         self.assertIn("postbox_eu", [r[0] for r in eu])
+        au = places.street_rows(FRAME, BOX, md, flat, road, "AU", keys=KEYS)
+        box_au = next(r for r in au if r[0] == "postbox_au")      # Australia's pillar box, not Europe's
+        self.assertNotIn("postbox_eu", [r[0] for r in au])
+        self.assertAlmostEqual(box_au[6], places.STREET_H["postbox_au"])
+        self.assertAlmostEqual((box_au[4] - 90.0) % 360.0, 270.0, 1)   # its -Y front toward the road (at -y)
 
     def test_a_hydrant_at_a_junction_corner_lands_off_every_road(self):
         # (the player's report 5T7V9FNQ: a hydrant mapped 2-3 m from the lines of the roads meeting at a corner was

@@ -1,7 +1,8 @@
-"""street payphones and post boxes from OpenStreetMap (amenity=telephone / post_box rows of osmfuel.py's cells), one prop
+"""street payphones from OpenStreetMap (amenity=telephone rows of osmfuel.py's cells), one prop
 each, in the gas stations' road tile records (gasstations.tile_sites: the same background fetch of the cells and the same
 resend of the tiles when one arrives). Australia only for now: MODELS maps a region to its models, another region adds its
-own entry and a test in region_of. Pure and deterministic (every tile, anchor and BeamMP peer agrees): the points are
+own entry and a test in region_of. (Post boxes were here too until 2026-12-08: upstream's mapped street furniture,
+areaprops.street_rows, now places them everywhere, Australia's with its own model, STREET_REGION.) Pure and deterministic (every tile, anchor and BeamMP peer agrees): the points are
 merged within DUP_M by id order, one off a carriageway is moved onto the verge, one inside a building (an indoor phone) is
 left out, each faces its nearest road."""
 import numpy as np
@@ -11,9 +12,9 @@ import gasstations as gs
 
 _SHAPES = "/levels/beamng_earth/art/shapes/beamngEarth/"
 MODELS = {      # region -> amenity -> the model (tools/build_au_street_amenities.py: no logos, front towards -Y)
-    "AU": {"telephone": _SHAPES + "bne_au_payphone.dae", "post_box": _SHAPES + "bne_au_postbox.dae"},
+    "AU": {"telephone": _SHAPES + "bne_au_payphone.dae"},
 }
-AMENITIES = ("telephone", "post_box")
+AMENITIES = ("telephone",)
 FRONT_DYAW = 90.0       # the mod's yaw turns a model's -Y front to yaw + 90 degrees (evchargers.CHARGER_DYAW)
 DUP_M = 3.0             # points of one kind this close are one (a node and its way, two mappers)
 EDGE_MIN_M = 0.4        # a point nearer than this to a carriageway's edge (or on it) is moved off it ...
