@@ -16,6 +16,8 @@ footprints and a ground-height function; no game state.
 from runtimeprofiler import step as profile_step
 import os
 import math
+import threading
+import time
 
 import numpy as np
 
@@ -6931,11 +6933,13 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     years by way (a building's _year, its parts' too: era, tower_era). colours: osmcolours.Fetch, OSM's colours by way
     or relation, a building's or a part's facade_color / roof_color where Overture's is empty. road_layers: the road
     layers of the same map cells as layers, in the same order (an Australian house's era reads its streets: au_era)."""
+    t_split = time.perf_counter()
     year_idx = years.years() if years is not None else None
     col_idx = osmcolours.Index(colours.colours()) if colours is not None else None
     # building id -> [(ring in the anchor frame, (own height, bottom), own attrs)]
     parts_of = _PartsOf(frame, part_layers, col_idx if col_idx is not None and col_idx.c is not None else None)
     nyc_idx = nyc.index() if nyc is not None else None
+    t_split = _split_add("osm_waits", t_split)
     seen = set()
     turbines = None                             # (turbine_points, looked up at the first building)
     # the decks' and the tunnels' floors at their heights (decks): a building such a floor runs through gets its way at
@@ -6955,7 +6959,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         a = f.attrs
         ids = getattr(f, "ids", None)
         # (Australia: each house's era and family from its map cell, au_era.of_layer; plan() reads at["_au_era"])
+        t_era = time.perf_counter()
         au_eras = _au_eras(f, road_layers[li_] if road_layers is not None and li_ < len(road_layers) else None)
+        t_split += _split_add("au_era", t_era) - t_era       # (not in the plans' share)
         rows = range(len(f.kind))
         ml_c = None
         if isinstance(f, mapgeom.Features):     # only the buildings whose centre may be in the tile (the exact test below)
@@ -7323,7 +7329,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     if AU_ATTACHED and any(at.get("_au_era") is not None for at in attrs):
         # (Australia's terraces, semis, duplexes and townhouses: whole rows cut into houses, party walls, kinds)
         import au_attached
+        t_att = time.perf_counter()
         rings, attrs, looks, mins = au_attached.prepare(rings, attrs, looks, mins, roads_xy, au_ctx)
+        t_split += _split_add("au_attached", t_att) - t_att
     shared = _shared_walls(rings)
     cover = sum(_area2(r) / 2 for r, mh in zip(rings, mins) if mh <= 0.5) / ((x1 - x0) * (y1 - y0))
     town, dense = cover < TOWN_COVERAGE, cover > BRICK_WALK_COVERAGE
@@ -7364,8 +7372,10 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     first_of = {}
     pick = [k_ for k_, at in enumerate(attrs) if at.get("_photo_group") is None
             or first_of.setdefault(at["_photo_group"], k_) == k_]
+    t_ph = time.perf_counter()
     roof_rgb = photo.colours([np.asarray(rings[k_], np.float64)[:, :2] + [x0, y0] for k_ in pick]) \
         if photo is not None and len(rings) else None
+    t_split += _split_add("roof_photo", t_ph) - t_ph
     if roof_rgb is not None and len(roof_rgb) != len(pick):
         roof_rgb = None
     if roof_rgb is not None and len(pick) != len(rings):
@@ -7466,6 +7476,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         out = road_clearance(out, carriageways, frame, x0, y0, elev, clear_stats, passages=passages)
     if AU_ATTACHED and out:
         out = _au_fire_walls(_au_pairs(out))
+    _split_add("plans", t_split)
     return out
 
 
@@ -9144,6 +9155,24 @@ def custom_models(frame, custom, ground, out_dir, vfs_dir, road_ends=None, items
     )
 
 
+_split = threading.local()
+
+
+def _split_add(name, t0):
+    """Add the time since t0 to this thread's road tile buildings split (items_split), return now."""
+    t = time.perf_counter()
+    d = getattr(_split, "d", None)
+    if d is not None:
+        d[name] = d.get(name, 0.0) + t - t0
+    return t
+
+
+def items_split():
+    """{part: s} of this thread's last road_tile_items: map cells, OSM years / colours / NYC waits, AU eras, AU attached
+    houses, the roof photo, the rest of tile_buildings (plans), 3dmr (the server log's split of the "items" stage)."""
+    return dict(getattr(_split, "d", None) or {})
+
+
 def road_tile_items(
     frame, tx, ty, md, ground, decks=None, skip=frozenset(), cache_dir=None, urban_fn=None, widths=None,
     left_hand=False, clear_stats=None
@@ -9176,6 +9205,8 @@ def road_tile_items(
     years = osmyears.Fetch(frame, x0, y0, x1, y1, md)   # (OSM's construction years, likewise)
     colours = osmcolours.Fetch(frame, x0, y0, x1, y1, md)   # (OSM's colours Overture dropped, likewise)
     house_layers = ("land_use",) if francehouses.needs_residential_land(frame, box) else ()
+    _split.d = {}
+    t_ = time.perf_counter()
     keys = roads.cells_of_tile(frame, tx, ty, margin=0.0)
     measured_wait(md, keys)
     cds = [
@@ -9186,6 +9217,7 @@ def road_tile_items(
         )
         for k in keys
     ]
+    t_ = _split_add("cells", t_)
     items = tile_buildings(
         frame,
         x0,
@@ -9237,6 +9269,7 @@ def road_tile_items(
                                           urban_fn=urban_fn, widths=widths, left_hand=left_hand),
         clear_stats=clear_stats,
     )
+    t_ = time.perf_counter()
     custom = []
     if cache_dir is not None:
         import logging
@@ -9272,6 +9305,7 @@ def road_tile_items(
                         "source": "local",
                     }
                 )
+    _split_add("3dmr", t_)
     return items, custom
 
 

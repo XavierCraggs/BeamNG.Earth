@@ -28,8 +28,8 @@
 "order": 92,
 "ctx": "tlua",
 "onDown": "if beamngEarth_report then beamngEarth_report.profiler() end",
-"title": "BeamNG.Earth: performance profiler (30 s)",
-"desc": "Records 30 s of frame times while you drive, then opens the report window for a performance issue (Ctrl+Shift+Y)."
+"title": "BeamNG.Earth: performance profiler (until loaded)",
+"desc": "Records frame times and the server log from now until the area has loaded (press again to stop sooner), then opens the report window for a performance issue (Ctrl+Shift+Y)."
 },
 "beamngEarth_nearestStation": {
 "cat": "gameplay",

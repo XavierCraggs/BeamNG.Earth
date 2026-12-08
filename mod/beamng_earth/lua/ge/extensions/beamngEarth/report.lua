@@ -26,6 +26,12 @@ local M = {}
 M.dependencies = { 'ui_imgui' }
 
 M.BENCH_S = 30
+-- The hotkey's recording (Xavier 2026-12-08: "record continuously, for the whole loading period"): from the key until
+-- the area has loaded (LOADED_S seconds in a row with nothing queued or held, after at least BENCH_S), or the key
+-- again, at most BENCH_MAX_S; the server log over all of it goes in (about LOG_LINES_S lines a second).
+M.BENCH_MAX_S = 900
+M.LOADED_S = 10
+M.LOG_LINES_S = 6
 -- Only on the BeamNG.Earth level: the hotkeys, the settings page's Feedback buttons and the frame-time ring do nothing
 -- elsewhere (the user, 2026-10-20: the mod should be effectively off on other maps)
 M.LEVEL_ID = 'beamng_earth'
@@ -292,6 +298,10 @@ end
 -- Ctrl+Shift+Y: the performance profiler over the next BENCH_S seconds. With the report window open,
 -- the profile goes into that report (kind Performance issue).
 function M.profiler(seconds)
+  if prof and prof.untilLoaded and not seconds then      -- the key again: stop now, save what was recorded
+    prof.dur, prof.stopped = 0, true
+    return
+  end
   if prof or not ourLevel then return end
   local rel, start, pending
   if form then
@@ -304,9 +314,15 @@ function M.profiler(seconds)
     start.screenshot = screenshot(rel)
     pcall(sender.askContext, rel, start)
   end
-  prof = { t0 = now(), dur = tonumber(seconds) or M.BENCH_S, dts = {}, held = {}, track = {}, hitches = {}, dir = rel,
-    lastSample = -1, start = start, form = pending }
-  toast, toastUntil = string.format('Performance profiler: recording %d s (keep driving)', prof.dur), now() + 3
+  local untilLoaded = tonumber(seconds) == nil
+  prof = { t0 = now(), dur = tonumber(seconds) or M.BENCH_MAX_S, dts = {}, held = {}, track = {}, hitches = {}, dir = rel,
+    lastSample = -1, start = start, form = pending, untilLoaded = untilLoaded, quiet = 0 }
+  if untilLoaded then
+    toast = 'Performance profiler: recording until the area has loaded (Ctrl+Shift+Y again to stop)'
+  else
+    toast = string.format('Performance profiler: recording %d s (keep driving)', prof.dur)
+  end
+  toastUntil = now() + 4
 end
 M.benchmark = M.profiler   -- the input action (beamngEarth_reportBench) and older console calls
 
@@ -342,8 +358,13 @@ local function profFrame(dtMs)
         s.trees = st.trees and st.trees.items or nil
         s.sea = st.sea and st.sea.tiles or nil
         s.pacerWait = st.pacer and st.pacer.wait or nil     -- (the frame pacer's sleep, inside the engine's LuaPre)
+        s.backlog = st.serverBacklog
       end
     end
+    -- (loaded: no far tiles queued, no server backlog, nothing held, for LOADED_S samples in a row)
+    local busy = why or (s.far and (s.far.queued or 0) > 0) or (s.backlog or 0) > 0
+    b.quiet = busy and 0 or (b.quiet or 0) + 1
+    if b.untilLoaded and t >= M.BENCH_S and b.quiet >= M.LOADED_S then b.dur, b.loaded = t, true end
     local m = {}
     if Engine.Debug and Engine.Debug.getLastPerformanceMetrics then pcall(Engine.Debug.getLastPerformanceMetrics, m) end
     s.metrics = m
@@ -355,6 +376,9 @@ local function profFrame(dtMs)
     data.bench = stats(b.dts, b.held)
     data.bench.seconds = t
     data.bench.hitches = b.hitches
+    data.bench.ended = b.loaded and 'loaded' or b.stopped and 'key' or b.untilLoaded and 'cap' or 'timer'
+    -- (the server's part again at the end: the log over the whole recording)
+    pcall(sender.askContext, b.dir, data, math.floor(300 + t * M.LOG_LINES_S))
     data.track = b.track
     data.endState = capture()
     prof = nil
@@ -366,7 +390,8 @@ local function profFrame(dtMs)
       -- the hotkey: saved at once (nothing is lost), then the window for the title / description
       write(b.dir, data, true)
       openForm(b.dir, data, 'perf')
-      toast, toastUntil = 'Performance profiler done: add a title and Save', now() + 4
+      toast, toastUntil = string.format('Performance profiler done (%d s): add a title and Save', math.floor(t)),
+        now() + 4
     end
   end
 end
@@ -493,7 +518,7 @@ local function drawForm()
       im.SameLine()
       if im.Button(string.format('Save + record %d s profile', M.BENCH_S)) then
         formText(f)
-        M.profiler()
+        M.profiler(M.BENCH_S)
       end
     end
     im.SameLine()

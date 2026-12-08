@@ -198,13 +198,14 @@ end
 
 function M.status(name) return status[name] end
 
--- The moment's server part (report.lua calls it when a report is taken).
-function M.askContext(dir, data)
+-- The moment's server part (report.lua calls it when a report is taken; logLines: the server log's last lines to
+-- keep, the profiler's whole recording when it ends).
+function M.askContext(dir, data, logLines)
   local name = folderName(dir)
   local v = data.view or {}
   local function ll(t) return t and t.lat and { lat = t.lat, lon = t.lon } or nil end
   return net().send({ type = 'report_context', folder = name, camera = ll(v.camera), aim = ll(v.aim),
-    player = data.lat and { lat = data.lat, lon = data.lon } or nil })
+    player = data.lat and { lat = data.lat, lon = data.lon } or nil, log_lines = logLines })
 end
 
 -- The mod's files are written: the server scrubs them (user names, home folders).

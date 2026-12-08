@@ -46,6 +46,7 @@ TIMEOUT_S = 90
 NEAR_M = 30.0
 LOG_TAIL_BYTES = 4 << 20                     # of a log file read for its end
 SERVER_LINES = 300
+SERVER_LINES_MAX = 12000                     # a long profiler recording's server log (report_context's log_lines)
 GAME_LOG_S = 600.0
 SECRET_RE = re.compile(r"TOKEN|KEY|SECRET|PASS|AUTH|COOKIE|CRED", re.I)
 NEAR_LAYERS = ("roads", "buildings", "infrastructure")
@@ -337,15 +338,16 @@ def server_log_path(cache_dir):
     return None
 
 
-def logs_json(user_dir, cache_dir):
-    """{"server.log": its end, "beamng.log": the game's recent warnings and errors} (earthfast report_log_tail)."""
+def logs_json(user_dir, cache_dir, server_lines=SERVER_LINES):
+    """{"server.log": its end (its last server_lines lines), "beamng.log": the game's recent warnings and errors}
+    (earthfast report_log_tail)."""
     ef = _ef()
     out = {}
     p = server_log_path(cache_dir)
     if p:
         try:
             out["server.log"] = ef.report_log_tail(_read(p, LOG_TAIL_BYTES).decode("utf-8", "replace"), "server",
-                                                   SERVER_LINES, 0.0)
+                                                   int(server_lines), 0.0)
         except OSError as e:
             out["server.log"] = f"(could not read: {e.strerror})"
     g = os.path.join(user_dir, "beamng.log")
@@ -541,7 +543,11 @@ def context(server, conn, msg, version, server_version):
     names = user_names()
     state = server_state(server, conn, msg, version, server_version)
     try:
-        logs = logs_json(server.user_dir, server.cache_dir)
+        try:        # (the profiler's end: the server log over the whole recording, report.lua)
+            lines = min(max(int(msg.get("log_lines") or SERVER_LINES), SERVER_LINES), SERVER_LINES_MAX)
+        except (TypeError, ValueError):
+            lines = SERVER_LINES
+        logs = logs_json(server.user_dir, server.cache_dir, lines)
     except Exception as e:
         logs = {"error": f"{type(e).__name__}: {e}"}
     write_context(path, state, logs, names)

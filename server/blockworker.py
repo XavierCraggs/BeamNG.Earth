@@ -1698,6 +1698,7 @@ def _write_bytes(path, data):
 # depend on the anchor but for its placement (buildings, decks, tunnels, walls, wires, rails, props, guardrails,
 # parking, fuel, wells, sound); "skin" stages follow the anchor's 2 m lattice and height quantum (the draped road mesh,
 # plazas, sidewalks / walk collision in write_tile); "shared" are the stores both read (grading plans, chain profiles).
+ITEMS_SPLIT_LOG_S = 0.5      # s: a road tile's buildings this slow get their split in the log (buildings.items_split)
 TILE_STAGE_KIND = {"warm": "shared", "anchor": "shared", "profiles": "shared", "fuel": "content", "items": "content",
                    "build_tile": "content", "rails": "content", "airports": "content", "doors_park": "content",
                    "markings": "content", "guardrails": "content", "medians": "content", "mesh": "skin",
@@ -1987,6 +1988,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         # (the tile's buildings and their footprint share: the mod's scene complexity for anonymous performance
         # reports, perfsummary.lua; no place in them)
         _scene = (len(items), round(float(_cover), 3))
+        _split = buildingsmod.items_split()     # (where a slow "items" stage went: the map cells, waits, AU, plans)
+        if sum(_split.values()) >= ITEMS_SPLIT_LOG_S:
+            log.info("road tile %s buildings %.1f s (%d): %s", getattr(tx, "key", f"{tx}_{ty}"), sum(_split.values()),
+                     len(items),
+                     " ".join(f"{k} {v:.2f}" for k, v in sorted(_split.items(), key=lambda kv: -kv[1])))
     mark("items")
     rwalls = []
     ctx = []
