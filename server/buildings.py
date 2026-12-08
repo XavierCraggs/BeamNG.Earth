@@ -9167,6 +9167,11 @@ def _split_add(name, t0):
     return t
 
 
+def items_split_reset():
+    """Forget this thread's last split (a road tile whose content came from the cache has none)."""
+    _split.d = None
+
+
 def items_split():
     """{part: s} of this thread's last road_tile_items: map cells, OSM years / colours / NYC waits, AU eras, AU attached
     houses, the roof photo, the rest of tile_buildings (plans), 3dmr (the server log's split of the "items" stage)."""

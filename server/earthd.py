@@ -570,6 +570,7 @@ ROAD_PROCESSES = 2              # road-tile processes (--block-process on, --roa
 # visit's slowest tiles take ~1 min on a busy 6-core laptop and several times that on a Steam Deck, where a tile given
 # up at 2 min would be built and given up again for good; BNGE_ROAD_TILE_TIMEOUT=<s> to change it
 ROAD_GEO_SLOW_S = 3.0           # a road geotile slower than this is logged (queue and build)
+ITEMS_SPLIT_LOG_S = 0.5     # s: a slow road geotile's buildings stage this long gets its parts in its line
 VEG_GEO_BATCH = 32              # trees geotiles one road-process job builds at most (_veg_geo_job): its nearest wait
                                 # for the rest of it
 VEG_GEO_PER_POSE = 64           # trees geotiles asked for at once when the road processes build them: two jobs' worth
@@ -3334,6 +3335,9 @@ class Server:
                     for k, v in (part or {}).items():
                         st[k] = st.get(k, 0.0) + v
                 top = " ".join(f"{k} {v:.1f}" for k, v in sorted(st.items(), key=lambda kv: -kv[1])[:5])
+                sp = (res or {}).get("items_split") or {}
+                if sum(sp.values()) >= ITEMS_SPLIT_LOG_S:      # (the buildings' "items" stage, in its parts)
+                    top += " | items: " + " ".join(f"{k} {v:.2f}" for k, v in sorted(sp.items(), key=lambda kv: -kv[1]))
                 tm = (res or {}).get("time") or {}
                 log.info("road geotile %d_%d in %.1f s (queue %.1f; content %.1f s %.1f cpu, skin %.1f s %.1f cpu, "
                          "exact %.1f s): %s",
