@@ -713,6 +713,8 @@ for _, g in ipairs({ 'portcrane', 'caravan', 'towercrane' }) do M.ONE_SPELLING[g
 M.CATALOG.hydrant_eu = { { IT .. 'buildings/italy_clutter_fire_hydrant', 0.79 } }
 M.CATALOG.postbox_eu = { { IT .. 'buildings/italy_clutter_mailboxstand', 1.60 } }
 M.CATALOG.postbox_us = { { WCA .. 'objects/postbox_blue', 1.56 } }
+-- Australia's red pillar box (tools/build_au_street_amenities.py, the server's STREET_REGION), its front to local -Y
+M.CATALOG.postbox_au = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_postbox', 1.27 } }
 M.CATALOG.bikestand = { { ECA .. 'clutter/clutter_city_bike_stand', 1.16 } }
 M.CATALOG.recyclebin = { { JV .. 'misc/s_recyclebin_brown', 1.48 } }
 -- obstruction lights on tall roofs (server places.warning_rows: West Coast USA's red marker light, emissive) and the
@@ -727,7 +729,7 @@ for _, g in ipairs({ 'warnlight', 'jetfan', 'jetfan_rotor' }) do
   M.ONE_SPELLING[g] = true
   M.NO_COLLIDE[g] = true
 end
-for _, g in ipairs({ 'hydrant_eu', 'postbox_eu', 'postbox_us', 'bikestand', 'recyclebin' }) do
+for _, g in ipairs({ 'hydrant_eu', 'postbox_eu', 'postbox_us', 'postbox_au', 'bikestand', 'recyclebin' }) do
   M.GROUP_MAX_M[g] = 250
   M.ONE_SPELLING[g] = true
 end
