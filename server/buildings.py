@@ -16,6 +16,8 @@ footprints and a ground-height function; no game state.
 from runtimeprofiler import step as profile_step
 import os
 import math
+import threading
+import time
 
 import numpy as np
 
@@ -1836,7 +1838,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                "fam": fam.name if fam is not None else None,
                "ver": fam.pick_ver(_hash01(gseed, "au ver")) if fam is not None else None}
     if qld is not None and att is not None:
-        # an attached house (au_attached): its party walls blind and no rake over them (_au_party_cut, _eaves), no
+        # an attached house (au_attached): its party walls blind and no rake over them (au_walls, _eaves), no
         # vents or awnings; a terrace's verandah, parapet and fire walls its own (_au_terrace), group-wide
         kind = att["kind"]
         qld.update(att=kind, party=att["party"], gid=att["gid"], n=att["n"], sid=str(attrs.get("seed_id") or ""), awn=False, whirly=0,
@@ -1955,16 +1957,19 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False):
         WIN_CELLS if spec.wall else [],
         [-1] if hole else [int(e) for e in (spec.street or ())],    # (a shop's ground floor on its street walls: doors())
         LOBBY_BAND if lobby else None)
-    au_win = _au_rooms_ok(spec, band, hole)
+    # (far, lite: the kernel's walls as they come, its window sheet a band a floor; the garage cut, the blind party walls
+    # and the windows by room are near detail: AU_LITE_SIMPLE, 2026-12-08, they cost ~3x the whole lite house)
+    au_lite = lite and bool(spec.qld) and AU_LITE_SIMPLE
+    au_win = _au_rooms_ok(spec, band, hole) and not au_lite
     if len(mid) and band is BAND_BRICK and not spec.wall and not spec.plain and spec.facade.startswith("bne_bld_fac_qbrick") \
             and not au_win:
         _qld_brick_scale(spec, ring, P, UV, mid)        # one brick scale on every face
-    if len(mid) and spec.qld and spec.qld.get("gdoor"):
-        P, UV, mid = _au_garage_cut(m, spec, P, UV, mid, band, mat_idx)     # no window over a front garage's door
-    if len(mid) and spec.qld and spec.qld.get("party") and not hole:
-        P, UV, mid = _au_party_cut(m, spec, P, UV, mid, mat_idx)            # an attached house's party walls: blind
-    if au_win and len(mid):
-        P, UV, mid = _au_rooms(m, spec, ring, z_eave, P, UV, mid, mat_idx, lite)  # windows by room, not every bay
+    q = spec.qld
+    gd = q.get("gdoor") if q and not au_lite else None
+    party = q.get("party") if q and not hole and not au_lite else None
+    if len(mid) and (gd or party or au_win):
+        # (in Rust, earthfast.au_walls: the front garage's cut, the blind party walls, the windows by room)
+        P, UV, mid = _au_walls(m, spec, ring, z_eave, P, UV, mid, band, mat_idx, gd, party, au_win, lite)
     if len(mid):
         m.quads(P, UV, mid, mats)
 
@@ -2609,25 +2614,6 @@ HS_RAIL_MIN_M = 0.6         # m of rise from which a stair has handrails
 HS_RAIL_H, HS_RAIL_W = 0.9, 0.05
 
 
-def _beam(m, a, b, w, mat):
-    """A square rail w thick from 3-point a to b (its four long faces)."""
-    a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
-    ax = b - a
-    L = float(dnp.norm(ax))
-    if L < 1e-6:
-        return
-    ax = ax / L
-    h = np.array([-ax[1], ax[0], 0.0])
-    if dnp.norm(h) < 1e-6:
-        h = np.array([1.0, 0.0, 0.0])
-    h = h / dnp.norm(h)
-    v = np.cross(ax, h)
-    c = [h * w / 2 + v * w / 2, -h * w / 2 + v * w / 2, -h * w / 2 - v * w / 2, h * w / 2 - v * w / 2]
-    for i in range(4):
-        p, q = c[i], c[(i + 1) % 4]
-        _oquad(m, [tuple(a + p), tuple(b + p), tuple(b + q), tuple(a + q)], (p + q) / 2, _FLAT_UV, mat)
-
-
 def _hs_stair(m, spec, hs, ring, mat_idx):
     """The front stair of a raised house, down from its door (spec.door) to the ground: a landing at the door (none
     under a verandah: the stair starts at the deck, beside its middle post), risers and treads between two stringers."""
@@ -2741,48 +2727,16 @@ def _hs_stair(m, spec, hs, ring, mat_idx):
             return
 
     def flight(o, f2, s0, k, top, g, tread, first):
-        """Draw one flight from top at o + f2 s0 down k steps to the ground g (its sides, its rails)."""
-        rise = (top - g) / k
-        l2 = np.array([-f2[1], f2[0]])
-        o0, o1_, fx, fy = float(o[0]), float(o[1]), float(f2[0]), float(f2[1])
-        lx, ly = -fy, fx
-
-        def P(s, z, t):     # o + f2 s + l2 t on Python floats (the same products and sums as numpy's, per axis)
-            s, t = float(s), float(t)
-            return (o0 + fx * s) + lx * t, (o1_ + fy * s) + ly * t, float(z)
-        for i in range(1, k + 1):
-            s = s0 + (i - 1) * tread
-            zh, zl = top - (i - 1) * rise, top - i * rise
-            m.quad(P(s, zl, -w2), P(s, zl, w2), P(s, zh, w2), P(s, zh, -w2),
-                   (0.0, zl), (HS_STAIR_W, zl), (HS_STAIR_W, zh), (0.0, zh), mat)             # riser (faces out)
-            if i < k:
-                m.quad(P(s, zl, -w2), P(s + tread, zl, -w2), P(s + tread, zl, w2), P(s, zl, w2),
-                       (0.0, s), (tread, s), (tread, s + HS_STAIR_W), (0.0, s + HS_STAIR_W), mat)    # tread (faces up)
-        s1 = s0 + (k - 1) * tread
-        zf = g + rise                                       # the last nose
-        if timber:
-            m.quad(P(s0, top - 0.3, w2), P(s0, top, w2), P(s1, zf, w2), P(s1, g, w2),
-                   (0.0, 0.0), (0.0, 0.3), (tread * k, 0.3), (tread * k, 0.0), mat)            # stringer, +l2 side
-            m.quad(P(s0, top - 0.3, -w2), P(s1, g, -w2), P(s1, zf, -w2), P(s0, top, -w2),
-                   (0.0, 0.0), (tread * k, 0.0), (tread * k, 0.3), (0.0, 0.3), mat)            # stringer, -l2 side
-        else:       # solid sides in the base's look, down to the ground (a step's front riser closes the foot)
+        """Draw one flight from top at o + f2 s0 down k steps to the ground g (its sides, its rails:
+        earthfast.au_hs_flight; a masonry flight's sides down to the ground at its head and foot, asked here)."""
+        g0 = g1 = 0.0
+        if not timber:
             g0 = min(g, hs.ground(*(o + f2 * s0))) - HS_BURY_M
-            for t, sg in ((w2, 1.0), (-w2, -1.0)):
-                g1 = min(g, hs.ground(*(o + f2 * s1))) - HS_BURY_M     # (down to the ground: a half-way flight's foot)
-                q = [P(s0, g0, t), P(s0, top, t), P(s1, zf, t), P(s1, g1, t)]
-                uv = [(0.0, g0 / skin_uv), (0.0, top / skin_uv), ((s1 - s0) / skin_uv, zf / skin_uv),
-                      ((s1 - s0) / skin_uv, g1 / skin_uv)]
-                _oquad(m, q, np.array([*(l2 * sg), 0.0]), uv, skin)
-        if top - g >= HS_RAIL_MIN_M:        # a handrail each side: posts at the top and the foot, the rail HS_RAIL_H over the noses
-            rail = mat_idx[HS_RAIL_TIMBER if timber else HS_RAIL]
-            for t in (w2 - 0.05, -(w2 - 0.05)):
-                a3, b3 = np.array(P(s0, top + HS_RAIL_H, t)), np.array(P(s1, zf + HS_RAIL_H, t))
-                for p3, zb in ((a3, top), (b3, g)):
-                    _prism(m, p3[:2], f2, HS_RAIL_W / 2, HS_RAIL_W / 2, zb, float(p3[2]), rail)
-                _beam(m, a3, b3, HS_RAIL_W, rail)
-                if first and not porch and s0 > 0.2:      # (a straight flight: the rail goes on along the landing to the wall)
-                    w3 = np.array(P(0.05, top + HS_RAIL_H, t))
-                    _beam(m, w3, a3, HS_RAIL_W, rail)
+            g1 = min(g, hs.ground(*(o + f2 * (s0 + (k - 1) * tread)))) - HS_BURY_M
+        fast._ef.au_hs_flight(m, (mat, skin, mat_idx[HS_RAIL_TIMBER if timber else HS_RAIL]),
+                              (float(o[0]), float(o[1])), (float(f2[0]), float(f2[1])), float(s0), int(k), float(top),
+                              float(g), float(tread), timber, bool(first and not porch and s0 > 0.2), float(g0),
+                              float(g1), [float(w2), float(skin_uv), HS_RAIL_MIN_M, HS_RAIL_H, HS_RAIL_W, HS_STAIR_W])
     if switch is None:
         o, f2, s0_, k, g, tread = plans[0]
         if top - g < 0.12:
@@ -2817,22 +2771,8 @@ def _au_porch_roof(m, spec, c, d, out, w, D, z_front, z_wall, roof, white):
     invisible from under it): a Colorbond skillion from the wall (z_wall, under the house's soffit) down to the posts
     (z_front), its ribs down the slope at the sheet's real repeat, lined white under, white fascia round its open sides."""
     ru, rv = ROOF_UV_M_OF[ROOF_COLORBOND]
-    hw, Dp = w / 2 + 0.15, D + 0.2
-    th = AU_PORCH_SLAB
-    f = math.sqrt(1.0 + dnp.sq((z_wall - z_front) / Dp))
-
-    def P(t, s_):
-        q = c + d * t + out * s_
-        return float(q[0]), float(q[1])
-    W0, W1, F1, F0 = P(-hw, 0.0), P(hw, 0.0), P(hw, Dp), P(-hw, Dp)
-    zt = lambda p, z: (p[0], p[1], float(z))       # noqa: E731
-    up = np.array([*(out * (z_wall - z_front) / Dp), 1.0])
-    _oquad(m, [zt(W0, z_wall + th), zt(W1, z_wall + th), zt(F1, z_front + th), zt(F0, z_front + th)], up,
-           [(-hw / ru, Dp * f / rv), (hw / ru, Dp * f / rv), (hw / ru, 0.0), (-hw / ru, 0.0)], roof)
-    _oquad(m, [zt(W0, z_wall), zt(W1, z_wall), zt(F1, z_front), zt(F0, z_front)], -up, _FLAT_UV, white)
-    for a, b, za, zb, n in ((F0, F1, z_front, z_front, out), (W0, F0, z_wall, z_front, -d), (W1, F1, z_wall, z_front, d)):
-        _oquad(m, [zt(a, za - 0.04), zt(b, zb - 0.04), zt(b, zb + th + 0.02), zt(a, za + th + 0.02)],
-               np.array([n[0], n[1], 0.0]), _FLAT_UV, white)
+    fast._ef.au_porch_roof(m, (float(c[0]), float(c[1])), (float(d[0]), float(d[1])), (float(out[0]), float(out[1])),
+                       float(w), float(D), float(z_front), float(z_wall), float(ru), float(rv), roof, white)
 
 
 def _porch(m, spec, base, mat_idx, hs=None, z_eave=None):
@@ -3013,7 +2953,7 @@ def _au_chimneys(m, spec, ring, z_eave, rl, mat_idx):
 
 
 # Attached houses (au_attached.py; plan claude.ai/artifact/4WuewrGGFDfFajqWNNhz4H): the party walls blind
-# (_au_party_cut), and a Victorian terrace's street face (_au_terrace): a fire wall standing AU_FIRE_OVER_M proud of the
+# (au_walls), and a Victorian terrace's street face (_au_terrace): a fire wall standing AU_FIRE_OVER_M proud of the
 # roof along each party wall (each house draws its own half, AU_FIRE_HALF_M thick: the two halves make the wall), a
 # front parapet hiding the roof (AU_PARAPET: a share and its height over the eaves, Sydney / Melbourne), a verandah
 # between wing walls with cast-iron lace (LACE) under its beam, on two-storey ones a balcony over it with a lace
@@ -3031,40 +2971,6 @@ AU_LACE_REPEAT_M = 1.2      # m of lace a texture repeat
 AU_FOOTPATH_M = 2.2         # m from the kerb to a terrace's front fence (the footpath)
 AU_PALISADE = (0.45, 0.8)   # m: its plinth, the railing over it
 
-
-def _au_party_cut(m, spec, P, UV, mid, mat_idx):
-    """The wall quads (building_walls_np's P (n, 12), UV (n, 8), mid (n,)) on an attached house's party walls
-    (Spec.qld["party"]: (p, q) segments) redrawn in its plain look, no windows; the laid-over windows there dropped."""
-    P3 = np.asarray(P, np.float64).reshape(-1, 4, 3)
-    on = np.zeros(len(P3), bool)
-    dirs = np.zeros((len(P3), 2))
-    for p, q in spec.qld["party"]:
-        p, q = np.asarray(p, np.float64), np.asarray(q, np.float64)
-        L = float(dnp.hypot(*(q - p)))
-        if L < 0.5:
-            continue
-        d = (q - p) / L
-        rel = P3[:, :, :2] - p[None, None]
-        sd = rel[:, :, 0] * d[0] + rel[:, :, 1] * d[1]
-        od = rel[:, :, 0] * -d[1] + rel[:, :, 1] * d[0]
-        hit = (np.abs(od).max(1) < AU_PARTY_TOL_M) & (sd.min(1) > -AU_PARTY_TOL_M) & (sd.max(1) < L + AU_PARTY_TOL_M)
-        dirs[hit & ~on] = d
-        on |= hit
-    if not on.any():
-        return P, UV, mid
-    mid = np.asarray(mid)
-    rep = on & (mid != 2)
-    if rep.any():
-        look, uvm = _au_plain_look(spec)
-        Q = P3[rep]
-        d = dirs[rep]
-        u = (Q[:, :, 0] * d[:, None, 0] + Q[:, :, 1] * d[:, None, 1]) / uvm
-        v = Q[:, :, 2] / uvm
-        m.quads(np.ascontiguousarray(Q.reshape(-1, 12)), np.ascontiguousarray(np.stack([u, v], 2).reshape(-1, 8)),
-                np.zeros(len(Q), mid.dtype), [mat_idx[look]])
-    keep = ~on
-    return (np.ascontiguousarray(np.asarray(P).reshape(-1, 12)[keep]),
-            np.ascontiguousarray(np.asarray(UV).reshape(-1, 8)[keep]), np.ascontiguousarray(mid[keep]))
 
 
 # An Australian house's windows by room (Xavier, 2026-12-07: "so many windows everywhere on every brick house"): the
@@ -3084,7 +2990,7 @@ AU_ROOM_DOOR_M = 0.75       # m kept clear each side of the front door's middle
 
 
 def _au_rooms_ok(spec, band, hole):
-    """Whether a wall set gets _au_rooms' windows: an Australian house (Spec.qld) of face brick on the window sheet
+    """Whether a wall set gets au_walls' room windows : an Australian house (Spec.qld) of face brick on the window sheet
     or of a plain look with laid-over sashes; not a hole's walls, a shop, or a windowless outline."""
     if hole or not getattr(spec, "qld", None) or spec.shop or spec.windows is False:
         return False
@@ -3093,154 +2999,44 @@ def _au_rooms_ok(spec, band, hole):
     return band is BAND_BRICK and not spec.plain and str(spec.facade or "").startswith("bne_bld_fac_qbrick")
 
 
-def _au_room_plan(role, L, floor, seed):
-    """The window groups (kinds) along a wall of role front / rear / side, L m long, on floor (0: the ground)."""
-    h = lambda k: _hash01(seed, f"au room {role} {floor} {k}")     # noqa: E731
-    if role == "front":
-        out = ["living" if floor == 0 else "bed"]
-        if L >= 6.0:
-            out.append("bed")
-        if L >= 11.0 and h(0) < 0.6:
-            out.append("bed")
-    elif role == "rear":
-        out = ["slider" if floor == 0 else "bed"]
-        if L >= 7.0:
-            out.append("bed" if h(0) < 0.5 else "wet")
-        if L >= 11.0:
-            out.append("wet")
-    else:
-        out = []
-        if L >= 4.0 and h(0) < 0.85:
-            out.append("wet")
-        if L >= 9.0 and h(1) < 0.55:
-            out.append("bed")
-        if L >= 14.0 and h(2) < 0.5:
-            out.append("wet")
-    return out
+_AU_ROOM_ORDER = ("living", "bed", "wet", "slider")     # (earthfast.au_walls' kinds rows)
 
 
-def _au_rooms(m, spec, ring, z_eave, P, UV, mid, mat_idx, lite=False):
-    """The wall quads (building_walls_np's P, UV, mid) of an _au_rooms_ok house: the window sheet's quads (slot 0 on a
-    brick sheet) redrawn in the house's plain look, its laid-over sashes (slot 2) dropped, and the windows laid by
-    room instead (see AU_ROOM_KINDS). Returns what is left for the caller to draw (the rest, as it was)."""
-    mid = np.asarray(mid)
-    P3 = np.asarray(P, np.float64).reshape(-1, 4, 3)
+def _au_walls(m, spec, ring, z_eave, P, UV, mid, band, mat_idx, gd, party, rooms, lite):
+    """_walls' Australian passes on the kernel's wall quads (P, UV, mid), in Rust (earthfast.au_walls, 702): a front
+    garage's stretch of the front wall (Spec.qld["gdoor"], gd) cleared from the ground to AU_GARAGE_CLEAR_M over the door,
+    its window sheet cut at whole bays round it and the cut drawn in the house's plain look (_au_plain_look); the quads on
+    an attached house's party walls (party: (p, q) segments) drawn plain, their laid-over windows dropped; and the windows
+    by room (rooms: _au_rooms_ok): the window sheet's quads (slot 0 on a brick sheet) redrawn plain, the laid-over sashes
+    (slot 2) dropped and the windows laid in groups by room (AU_ROOM_KINDS, by wall role front / rear / side, kept clear
+    of the corners, the front door and a garage door; one night cell a group; far, lite: one quad a group, the small
+    ones left out). Returns the quads left for the caller to draw."""
+    fast.require(702, "au_walls")
     sheet = not spec.wall
-    rep = (mid == 0) if sheet else np.zeros(len(mid), bool)
-    if rep.any():
-        look, uvm = _au_plain_look(spec)
-        Q = P3[rep]
-        e = Q[:, 1, :2] - Q[:, 0, :2]
-        el = dnp.hypot(e[:, 0], e[:, 1])
-        ok = el > 1e-6
-        d = np.where(ok[:, None], e / np.where(ok, el, 1.0)[:, None], np.array([[1.0, 0.0]]))
-        u = (Q[:, :, 0] * d[:, None, 0] + Q[:, :, 1] * d[:, None, 1]) / uvm
-        v = Q[:, :, 2] / uvm
-        m.quads(np.ascontiguousarray(Q.reshape(-1, 12)), np.ascontiguousarray(np.stack([u, v], 2).reshape(-1, 8)),
-                np.zeros(len(Q), mid.dtype), [mat_idx[look]])
-    keep = ~rep & (mid != 2)
-    _au_room_windows(m, spec, np.asarray(ring, np.float64)[:, :2], float(z_eave), mat_idx, lite)
-    return (np.ascontiguousarray(np.asarray(P).reshape(-1, 12)[keep]),
-            np.ascontiguousarray(np.asarray(UV).reshape(-1, 8)[keep]), np.ascontiguousarray(mid[keep]))
-
-
-def _au_room_windows(m, spec, ring, z_eave, mat_idx, lite=False):
-    """Lay _au_rooms' window groups on each wall of ring, floor by floor (one quad per sash, in one call). On Python
-    floats (a numpy call per wall cost more than the walls). Far (lite): a group is one quad, its sashes stretched."""
-    n = len(ring)
-    if n < 3:
-        return
-    q = spec.qld
-    seed = spec.seed
-    fh = float(spec.floor_h)
-    nf = max(1, int(spec.floors))
-    z_g = z_eave - nf * fh
-    R = [(float(x), float(y)) for x, y in np.asarray(ring, np.float64)[:, :2]]
-    E = []                          # (ax, ay, dx, dy, L, ox, oy) per edge (outward normal of the counter-clockwise ring)
-    for i in range(n):
-        (ax, ay), (bx, by) = R[i], R[(i + 1) % n]
-        L = math.hypot(bx - ax, by - ay)
-        dx, dy = ((bx - ax) / L, (by - ay) / L) if L > 1e-9 else (1.0, 0.0)
-        E.append((ax, ay, dx, dy, L, dy, -dx))
-    front = int(spec.front) if spec.front is not None and 0 <= int(spec.front) < n else None
-    if front is None and spec.door and 0 <= int(spec.door[0]) < n:
-        front = int(spec.door[0])
-    door = spec.door if spec.door and 0 <= int(spec.door[0]) < n else None
-    gd = q.get("gdoor")
-    G = (float(gd["p0"][0]), float(gd["p0"][1]), float(gd["p1"][0]), float(gd["p1"][1])) if gd else None
-    party = [(float(p[0]), float(p[1]), float(r[0]), float(r[1])) for p, r in q.get("party") or ()]
-    Q, UVs, H = [], [], []
-    v0, v1 = WIN_UV[2], WIN_UV[3]
-    for i, (ax, ay, dx, dy, L, ox, oy) in enumerate(E):
-        if L < 1.5:
-            continue
-        mx, my = ax + dx * L / 2, ay + dy * L / 2
-        on_party = False
-        for px, py, rx, ry in party:            # (as _au_on_party: the wall's middle on a party wall)
-            ex, ey = rx - px, ry - py
-            l2 = ex * ex + ey * ey
-            t = min(max(((mx - px) * ex + (my - py) * ey) / l2, 0.0), 1.0) if l2 > 1e-12 else 0.0
-            if math.hypot(px + ex * t - mx, py + ey * t - my) < AU_PARTY_TOL_M:
-                on_party = True
-                break
-        if on_party:
-            continue
-        if i == front:
-            role = "front"
-        elif front is not None and ox * E[front][5] + oy * E[front][6] < -0.7:
-            role = "rear"
-        else:
-            role = "side"
-        gspan = None
-        if G is not None:                       # a garage door along this wall: its span on it, kept clear
-            g0 = (G[0] - ax) * dx + (G[1] - ay) * dy
-            g1 = (G[2] - ax) * dx + (G[3] - ay) * dy
-            o0 = (G[0] - ax) * ox + (G[1] - ay) * oy
-            o1 = (G[2] - ax) * ox + (G[3] - ay) * oy
-            if abs(o0) < 0.6 and abs(o1) < 0.6 and max(g0, g1) > 0.0 and min(g0, g1) < L:
-                gspan = (min(g0, g1) - 0.3, max(g0, g1) + 0.3)
-        for f in range(nf):
-            kinds = _au_room_plan(role, L, f, f"{seed}|{i}")
-            if not kinds:
-                continue
-            # the wall's free stretches: corners, the front door and a garage door kept clear
-            blocked = []
-            if f == 0 and door is not None and int(door[0]) == i:
-                blocked.append((float(door[1]) - AU_ROOM_DOOR_M, float(door[1]) + AU_ROOM_DOOR_M))
-            if f == 0 and gspan is not None:
-                blocked.append(gspan)
-            free = [(AU_ROOM_CORNER_M, L - AU_ROOM_CORNER_M)]
-            for b0, b1 in blocked:
-                free = [x for f0, f1 in free for x in ((f0, min(f1, b0)), (max(f0, b1), f1)) if x[1] - x[0] > 0.3]
-            zf = z_g + f * fh
-            for j, k in enumerate(kinds):          # each group in the widest free stretch, at a hashed place in it
-                ns, sw, sh, sill = AU_ROOM_KINDS[k]
-                w = ns * sw
-                if not free:
-                    break
-                fi = max(range(len(free)), key=lambda x: free[x][1] - free[x][0])
-                f0, f1 = free[fi]
-                if f1 - f0 < w:
-                    continue
-                s0 = f0 + (f1 - f0 - w) * (0.2 + 0.6 * _hash01(seed, f"au room at {i} {f} {j}"))
-                free[fi:fi + 1] = [x for x in ((f0, s0 - AU_ROOM_GAP_M), (s0 + w + AU_ROOM_GAP_M, f1))
-                                   if x[1] - x[0] > 0.3]
-                if lite and k == "wet":
-                    continue                           # (far: the small windows left out, after taking their place)
-                zb = zf + sill
-                zt = min(zb + sh, zf + fh - 0.25)
-                if zt - zb < 0.4:
-                    continue
-                cu0, cu1 = WIN_CELLS[int(_hash01(seed, f"au room lit {i} {f} {j}") * len(WIN_CELLS))]
-                bx0, by0 = ax + ox * WIN_OUT_M, ay + oy * WIN_OUT_M
-                for t in range(1 if lite else ns):
-                    sa, sb = (s0, s0 + w) if lite else (s0 + t * sw, s0 + (t + 1) * sw)
-                    px, py, rx, ry = bx0 + dx * sa, by0 + dy * sa, bx0 + dx * sb, by0 + dy * sb
-                    Q.append(((px, py, zb), (rx, ry, zb), (rx, ry, zt), (px, py, zt)))
-                    UVs.append(((cu0, v0), (cu1, v0), (cu1, v1), (cu0, v1)))
-                    H.append((ox, oy, 0.0))
-    if Q:
-        _oquads(m, Q, UVs, H, mat_idx["bne_bld_fac_white"])
+    door = spec.door
+    f64 = lambda v: np.ascontiguousarray(np.asarray(v, np.float64))     # noqa: E731
+    gdt = None
+    if gd:
+        zt = gd.get("zt")
+        gdt = (*(float(v) for v in gd["p0"]), *(float(v) for v in gd["p1"]), *(float(v) for v in gd["out"]),
+               float("nan") if zt is None else float(zt))
+    segs = f64([[*p_, *q_] for p_, q_ in party] if party else np.zeros((0, 4))).reshape(-1, 4)
+    look, uvm = _au_plain_look(spec)
+    bays = float(band[1]) if band and len(band) > 1 and band[1] else 0.0
+    (Pe, UVe, me), (P, UV, mid), opened = fast._ef.au_walls(
+        f64(P).reshape(-1, 12), f64(UV).reshape(-1, 8), np.ascontiguousarray(np.asarray(mid), np.int64),
+        f64(np.asarray(ring, np.float64)[:, :2]),
+        (float(z_eave), float(spec.floor_h), int(spec.floors), -1 if spec.front is None else int(spec.front),
+         int(door[0]) if door else -1, float(door[1]) if door else 0.0, bays, bool(lite)),
+        (repr(spec.seed), str(spec.seed)), gdt, segs, bool(rooms), sheet,
+        f64([AU_ROOM_KINDS[k] for k in _AU_ROOM_ORDER]), f64(WIN_CELLS), (WIN_UV[2], WIN_UV[3]),
+        [AU_GARAGE_OUT_M, AU_GARAGE_SIDE_M, AU_GARAGE_PLANE_M, AU_GARAGE_DOOR[1], AU_GARAGE_CLEAR_M, uvm,
+         AU_PARTY_TOL_M, AU_ROOM_CORNER_M, AU_ROOM_GAP_M, AU_ROOM_DOOR_M, WIN_OUT_M])
+    if opened:
+        gd["open"] = True
+    if len(me):
+        m.quads(Pe, UVe, me, [mat_idx[look], mat_idx["bne_bld_fac_white"]])
+    return P, UV, mid
 
 
 AU_PAIR_FILL = 0.85         # a pair's two outlines fill this much of their joint box at least: one roof over both
@@ -3260,7 +3056,8 @@ def _au_box_across(sp):
 def _au_fire_walls(out):
     """Spec.qld["fire"] of each terrace with a box gable across: its party walls that get a fire wall, all but those
     shared with a house whose roof is shaped otherwise (a skeleton or hipped roof beside it would leave the wall's
-    gable standing bare over that roof). A party wall whose neighbour is not in this tile keeps its fire wall."""
+    gable standing bare over that roof). A party wall whose neighbour is not in this tile keeps its fire wall
+    (earthfast.au_fire_walls: the neighbours by AU_FIRE_MATCH_M of each wall's middle)."""
     segs = []
     for k, (sp, _g0, _g1) in enumerate(out):
         q = getattr(sp, "qld", None)
@@ -3268,22 +3065,14 @@ def _au_fire_walls(out):
             segs.append((k, float(p[0]), float(p[1]), float(qq[0]), float(qq[1])))
     if not segs:
         return out
-    S = np.array(segs, np.float64)
-    K = S[:, 0].astype(np.int64)
-    P, D = S[:, 1:3], S[:, 3:5] - S[:, 1:3]
-    DD = np.maximum(D[:, 0] * D[:, 0] + D[:, 1] * D[:, 1], 1e-12)
+    across = [_au_box_across(sp) for sp, _g0, _g1 in out]
+    keep = iter(fast._ef.au_fire_walls(np.array(segs, np.float64), across, AU_FIRE_MATCH_M))
     for k, (sp, _g0, _g1) in enumerate(out):
-        if not _au_box_across(sp):
-            continue
-        keep = []
-        for p, qq in sp.qld["party"]:
-            mx, my = (float(p[0]) + float(qq[0])) / 2, (float(p[1]) + float(qq[1])) / 2
-            t = np.clip(((mx - P[:, 0]) * D[:, 0] + (my - P[:, 1]) * D[:, 1]) / DD, 0.0, 1.0)
-            dist = dnp.hypot(P[:, 0] + D[:, 0] * t - mx, P[:, 1] + D[:, 1] * t - my)
-            nb = set(K[(K != k) & (dist < AU_FIRE_MATCH_M)].tolist())
-            if all(_au_box_across(out[j][0]) for j in sorted(nb)):
-                keep.append((p, qq))
-        sp.qld["fire"] = keep
+        q = getattr(sp, "qld", None)
+        party = (q or {}).get("party") or ()
+        ks = [next(keep) for _ in party]
+        if across[k]:
+            sp.qld["fire"] = [pq for pq, kp in zip(party, ks) if kp]
     return out
 
 
@@ -3325,15 +3114,17 @@ def _au_pairs(out):
 
 
 def _au_on_party(spec, pt, tol=AU_PARTY_TOL_M):
-    """Whether the point pt (2,) lies on one of the house's party walls."""
-    for p, q in (spec.qld or {}).get("party") or ():
-        p, q = np.asarray(p, np.float64), np.asarray(q, np.float64)
-        d = q - p
-        L2 = float(dnp.dot(d, d))
-        t = min(max(float(dnp.dot(np.asarray(pt, np.float64) - p, d)) / L2, 0.0), 1.0) if L2 > 1e-12 else 0.0
-        if float(dnp.hypot(*(p + d * t - pt))) < tol:
-            return True
-    return False
+    """Whether the point pt (2,) lies on one of the house's party walls (earthfast.au_on_party)."""
+    S = _au_party_rows(spec)
+    return S is not None and fast._ef.au_on_party(S, float(pt[0]), float(pt[1]), float(tol))
+
+
+def _au_party_rows(spec, key="party"):
+    """The house's party walls (spec.qld[key]: (p, q) pairs) as rows px, py, qx, qy, or None when it has none."""
+    segs = (spec.qld or {}).get(key) or ()
+    if not segs:
+        return None
+    return np.array([(float(p[0]), float(p[1]), float(q[0]), float(q[1])) for p, q in segs], np.float64)
 
 
 def _oquads(m, Q, UV, hints, mat):
@@ -3352,122 +3143,40 @@ def _oquads(m, Q, UV, hints, mat):
             np.zeros(len(Q), np.int64), [mat])
 
 
-def _au_lace(m, p0, p1, z0, z1, v0, v1, normal, mat):
-    """A lace panel from p0 to p1 (2,) between heights z0 and z1, texture rows v0..v1 (top to bottom), both faces."""
-    L = float(dnp.hypot(*(p1 - p0)))
-    u1 = L / AU_LACE_REPEAT_M
-    _oquad(m, [(p0[0], p0[1], z0), (p1[0], p1[1], z0), (p1[0], p1[1], z1), (p0[0], p0[1], z1)],
-           np.array([normal[0], normal[1], 0.0]), [(0.0, v1), (u1, v1), (u1, v0), (0.0, v0)], mat)
-
-
 def _au_terrace(m, spec, ring, z_eave, gnd, rl, mat_idx):
-    """A Victorian terrace's fire walls, front parapet, verandah (and balcony) and front fence (see above)."""
+    """A Victorian terrace's fire walls, front parapet, verandah (and balcony) and front fence (see above;
+    earthfast.au_terrace draws them, the ground asked here)."""
     q = spec.qld
     look, uvm = _au_plain_look(spec)
-    wall = mat_idx[look]
-    white = mat_idx["bne_bld_fac_white"]
     lace = mat_idx[f"{LACE}|q{int(_hash01(q.get('gid') or spec.seed, 'au lace') * len(AU_LACE_TINTS))}"]
-    c0 = np.asarray(ring, np.float64).mean(0)
-    # fire walls: over each party wall, the roof's height along it + AU_FIRE_OVER_M (a gable across: its slopes face
-    # the front and back, so the wall rises to the ridge's line and down)
-    if _au_box_across(spec):
-        WQ, WU, WH, CQ = [], [], [], []
-        for p, qq in q.get("fire", q["party"]):
-            p, qq = np.asarray(p, np.float64), np.asarray(qq, np.float64)
-            L = float(dnp.hypot(*(qq - p)))
-            if L < 1.5:
-                continue
-            d = (qq - p) / L
-            n = np.array([-d[1], d[0]])
-            if float(dnp.dot(c0 - p, n)) < 0:
-                n = -n
-            tp, tq = float(dnp.dot(p - rl.c, rl.v)), float(dnp.dot(qq - rl.c, rl.v))
-            ss = [0.0, L]
-            if tp * tq < 0:
-                ss.insert(1, L * tp / (tp - tq))           # (the ridge's line)
-
-            def top(s_):
-                t_ = tp + (tq - tp) * s_ / L
-                return min(max(rl.ze + (rl.hw2 - abs(t_)) * rl.tn, rl.ze), rl.zr) + AU_FIRE_OVER_M
-            zb = rl.ze - 0.25
-            tops = [top(s_) for s_ in ss]
-            nh = AU_FIRE_HALF_M * n
-            for o_, hint in ((0.0, -n), (AU_FIRE_HALF_M, n)):
-                for j in range(len(ss) - 1):
-                    a_, b_ = p + d * ss[j] + n * o_, p + d * ss[j + 1] + n * o_
-                    WQ.append(((a_[0], a_[1], zb), (b_[0], b_[1], zb), (b_[0], b_[1], tops[j + 1]),
-                               (a_[0], a_[1], tops[j])))
-                    WU.append(((ss[j] / uvm, zb / uvm), (ss[j + 1] / uvm, zb / uvm), (ss[j + 1] / uvm, tops[j + 1] / uvm),
-                               (ss[j] / uvm, tops[j] / uvm)))
-                    WH.append((hint[0], hint[1], 0.0))
-            for j in range(len(ss) - 1):                    # its coping
-                a_, b_ = p + d * ss[j], p + d * ss[j + 1]
-                CQ.append(((a_[0], a_[1], tops[j]), (b_[0], b_[1], tops[j + 1]),
-                           (b_[0] + nh[0], b_[1] + nh[1], tops[j + 1]), (a_[0] + nh[0], a_[1] + nh[1], tops[j])))
-            for s_, z_, hint in ((0.0, tops[0], -d), (L, tops[-1], d)):
-                a_ = p + d * s_
-                b_ = a_ + nh
-                WQ.append(((a_[0], a_[1], zb), (b_[0], b_[1], zb), (b_[0], b_[1], z_), (a_[0], a_[1], z_)))
-                WU.append(_FLAT_UV)
-                WH.append((hint[0], hint[1], 0.0))
-        _oquads(m, WQ, WU, WH, wall)
-        _oquads(m, CQ, [_FLAT_UV] * len(CQ), [(0.0, 0.0, 1.0)] * len(CQ), white)
-    fr = _au_front(spec, drawn_ring(spec))
-    if fr is None:
-        return
-    a, d, L, out, _sd = fr
-    if L < 3.0:
-        return
-    c = a + d * (L / 2)
-    fl = float(z_eave) - float(spec.height)            # the ground floor
-    g_front = gnd(*(c + out * (AU_TER_VER_M / 2)))
-    if q.get("parapet"):                                # the parapet over the front wall, a moulded white coping
-        z1 = float(z_eave) + q["parapet"]
-        _box_tiled(m, c + out * 0.02, d, L / 2, 0.12, rl.ze - 0.3, z1, wall, uvm)
-        _box(m, c + out * 0.06, d, L / 2, 0.2, z1 - 0.12, z1, white)
-        _box(m, c + out * 0.04, d, L / 2, 0.16, z1 - 0.42, z1 - 0.3, white)
-    D = AU_TER_VER_M
-    ends = [_au_on_party(spec, a), _au_on_party(spec, a + d * L)]
-    two = spec.floors >= 2
-    z_up = fl + float(spec.floor_h)                     # the upper floor (the balcony's)
-    head = z_up - 0.25 if two else fl + AU_TER_HEAD_M
-    # the verandah's floor (tiles), from the ground up to the house's floor
-    _box_tiled(m, c + out * (D / 2), d, L / 2, D / 2, min(g_front, fl) - 0.3, fl + 0.02,
-               mat_idx["qhs_stair_conc"], 1.0)
     roof_mat = mat_idx[f"{ROOF_COLORBOND}|q{_qld_trim(spec) if _qld_trim(spec) is not None else 2}"]
-    z_soff = rl.ze - FASCIA_H - 0.05
-    if two:                                             # the balcony: its floor on the beam, the lace rail on it
-        _box(m, c + out * (D / 2), d, L / 2, D / 2, head, z_up, white)
-        _au_lace(m, a + out * (D - 0.05), a + d * L + out * (D - 0.05), head - AU_TER_FRIEZE_M, head, 0.5, 1.0, out, lace)
-        _au_lace(m, a + out * (D - 0.08), a + d * L + out * (D - 0.08), z_up, z_up + AU_TER_RAIL_M, 0.0, 0.5, out, lace)
-        _box(m, c + out * (D - 0.08), d, L / 2, 0.05, z_up + AU_TER_RAIL_M, z_up + AU_TER_RAIL_M + 0.06, white)
-        top = z_up + 2.3
-    else:
-        top = head
-    z_wall = max(min(z_soff, top + 1.2), top + D * dmath.tan(math.radians(AU_PORCH_PITCH)))
-    _au_porch_roof(m, spec, c, d, out, L - 0.3, D - 0.2, top, z_wall, roof_mat, white)
-    _box(m, c + out * (D - 0.1), d, L / 2, 0.06, top - 0.18, top, white)         # the beam
-    _au_lace(m, a + out * (D - 0.05), a + d * L + out * (D - 0.05), top - 0.18 - AU_TER_FRIEZE_M, top - 0.18, 0.5, 1.0,
-             out, lace)
-    for k, s_ in enumerate((0.0, L)):
-        sg = 1.0 if k == 0 else -1.0                    # (into this house's frontage)
-        if ends[k]:                                     # a wing wall: this house's half of it
-            _box_tiled(m, a + d * (s_ + sg * AU_FIRE_HALF_M / 2) + out * (D / 2), out, D / 2 + 0.05,
-                       AU_FIRE_HALF_M / 2, min(g_front, fl) - 0.3, top + 0.15, wall, uvm)
-        else:                                           # a row's end: a cast-iron post
-            _box(m, a + d * (s_ + sg * 0.12) + out * (D - 0.12), d, 0.05, 0.05, fl, top, white)
-            if two:
-                _box(m, a + d * (s_ + sg * 0.12) + out * (D - 0.12), d, 0.05, 0.05, z_up, top, white)
-    # the front fence: a plinth and an iron palisade, AU_FOOTPATH_M back from the kerb (none where the verandah is at
-    # the footpath)
-    gap = q.get("front_gap")
-    if gap is not None and gap - AU_FOOTPATH_M >= D + 0.9:
-        sf = gap - AU_FOOTPATH_M
-        fc = c + out * sf
-        gz = gnd(*fc)
-        _box_tiled(m, fc, d, L / 2, 0.15, gz - 0.3, gz + AU_PALISADE[0], wall, uvm)
-        _au_lace(m, a + out * sf, a + d * L + out * sf, gz + AU_PALISADE[0], gz + sum(AU_PALISADE), 0.04, 0.46, out,
-                 lace)
+    c0 = np.asarray(ring, np.float64).mean(0)
+    fire = None
+    if _au_box_across(spec):
+        fire = _au_party_rows(spec, "fire" if "fire" in q else "party")
+        if fire is None:
+            fire = np.zeros((0, 4), np.float64)
+    party = _au_party_rows(spec)
+    if party is None:
+        party = np.zeros((0, 4), np.float64)
+    fr = _au_front(spec, drawn_ring(spec))
+    front = fence = None
+    g_front = 0.0
+    if fr is not None:
+        a, d, L, out, _sd = fr
+        front = [float(a[0]), float(a[1]), float(d[0]), float(d[1]), float(L), float(out[0]), float(out[1])]
+        c = a + d * (L / 2)
+        g_front = float(gnd(*(c + out * (AU_TER_VER_M / 2))))
+        gap = q.get("front_gap")
+        if L >= 3.0 and gap is not None and gap - AU_FOOTPATH_M >= AU_TER_VER_M + 0.9:
+            sf = gap - AU_FOOTPATH_M
+            fence = (float(sf), float(gnd(*(c + out * sf))))
+    ru, rv = ROOF_UV_M_OF[ROOF_COLORBOND]
+    k = [uvm, c0[0], c0[1], rl.c[0], rl.c[1], rl.v[0], rl.v[1], rl.ze, rl.hw2, rl.tn, rl.zr, z_eave, spec.height,
+         spec.floor_h, q.get("parapet") or 0.0, g_front, dmath.tan(math.radians(AU_PORCH_PITCH)), ru, rv,
+         AU_PARTY_TOL_M, AU_PALISADE[0], sum(AU_PALISADE)]
+    fast._ef.au_terrace(m, (mat_idx[look], mat_idx["bne_bld_fac_white"], lace, mat_idx["qhs_stair_conc"], roof_mat),
+                    [float(x) for x in k], spec.floors >= 2, party, fire, front, fence)
 
 
 def _au_verandah(m, spec, base, mat_idx, hs=None, z_eave=None):
@@ -4019,7 +3728,8 @@ def _qld_pipe_sites(spec, rl):
 
 
 def _qld_eaves(m, spec, rl, gnd, mat_idx):
-    """Soffit under the eaves, fascia on the eaves and the rakes, gutters on the eaves, the downpipes."""
+    """Soffit under the eaves, fascia on the eaves and the rakes, gutters on the eaves, the downpipes
+    (earthfast.au_qld_eaves; the ground under each pipe asked here)."""
     seed = spec.seed
     tk = _qld_trim(spec)
     if tk is None:
@@ -4029,47 +3739,13 @@ def _qld_eaves(m, spec, rl, gnd, mat_idx):
     else:
         fascia = gutter = mat_idx[f"qtrim|{tk}"]
     soffit = mat_idx[("bne_bld_fac_white", "bne_bld_fac_cream", "bne_bld_fac_grey")[int(_hash01(seed, "qsoff") * 3)]]
-    hl, hw, hl2, hw2, ze, at = rl.hl, rl.hw, rl.hl2, rl.hw2, rl.ze, rl.at
-    zf = ze - FASCIA_H + 0.02                       # the fascia's foot, the soffit's height
-    O = [(-hl2, -hw2), (hl2, -hw2), (hl2, hw2), (-hl2, hw2)]
-    I = [(-hl, -hw), (hl, -hw), (hl, hw), (-hl, hw)]
-    N = [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)]
-    eave_edges = (0, 2) if rl.gabled else (0, 1, 2, 3)
-    down, up = np.array([0.0, 0.0, -1.0]), np.array([0.0, 0.0, 1.0])
-    for i in eave_edges:
-        j = (i + 1) % 4
-        if rl.gabled:       # rectangles to the rake's end (the soffit runs under the corner)
-            i0, i1 = (O[i][0], I[i][1]), (O[j][0], I[j][1])
-        else:
-            i0, i1 = I[i], I[j]
-        _oquad(m, [at(*O[i], zf), at(*i0, zf), at(*i1, zf), at(*O[j], zf)], down, _FLAT_UV, soffit)
-        nrm = np.array([*(rl.u * N[i][0] + rl.v * N[i][1]), 0.0])
-        _oquad(m, [at(*O[i], zf), at(*O[j], zf), at(*O[j], ze + 0.02), at(*O[i], ze + 0.02)], nrm, _FLAT_UV, fascia)
-        n2 = (N[i][0] * GUTTER_M, N[i][1] * GUTTER_M)
-        Q0, Q1 = (O[i][0] + n2[0], O[i][1] + n2[1]), (O[j][0] + n2[0], O[j][1] + n2[1])
-        z0, z1 = ze - GUTTER_M, ze
-        _oquad(m, [at(*Q0, z0), at(*Q1, z0), at(*Q1, z1), at(*Q0, z1)], nrm, _FLAT_UV, gutter)
-        _oquad(m, [at(*O[i], z1), at(*Q0, z1), at(*Q1, z1), at(*O[j], z1)], up, _FLAT_UV, gutter)
-        _oquad(m, [at(*O[i], z0), at(*Q0, z0), at(*Q1, z0), at(*O[j], z0)], down, _FLAT_UV, gutter)
-    if rl.gabled:           # the rake boards, up each slope of both gable ends
-        for sg in (1.0, -1.0):
-            for t0, t1 in ((-hw2, 0.0), (0.0, hw2)):
-                zt0, zt1 = ze + (hw2 - abs(t0)) * rl.tn + 0.02, ze + (hw2 - abs(t1)) * rl.tn + 0.02
-                nrm = np.array([*(rl.u * sg), 0.0])
-                _oquad(m, [at(sg * hl2, t0, zt0 - FASCIA_H), at(sg * hl2, t1, zt1 - FASCIA_H), at(sg * hl2, t1, zt1),
-                           at(sg * hl2, t0, zt0)], nrm, _FLAT_UV, fascia)
     sig, sites = _qld_pipe_sites(spec, rl)
+    pipes = []
     for s in sites:
-        p = rl.c + rl.u * s + rl.v * sig * (hw + 0.065)
-        _prism(m, p, rl.u, PIPE_W / 2, PIPE_W / 2, gnd(p[0], p[1]) - 0.05, zf, gutter)
-        ta, tb = sig * hw, sig * (hw2 + 0.05)           # the offset under the soffit, wall to the gutter's outlet
-        zs = zf - PIPE_W
-        nv = np.array([*(rl.v * sig), 0.0])
-        _oquad(m, [at(s - PIPE_W / 2, ta, zs), at(s + PIPE_W / 2, ta, zs), at(s + PIPE_W / 2, tb, zs), at(s - PIPE_W / 2, tb, zs)],
-               down, _FLAT_UV, gutter)
-        for sx in (-1.0, 1.0):
-            _oquad(m, [at(s + sx * PIPE_W / 2, ta, zs), at(s + sx * PIPE_W / 2, tb, zs), at(s + sx * PIPE_W / 2, tb, zf),
-                       at(s + sx * PIPE_W / 2, ta, zf)], np.array([*(rl.u * sx), 0.0]), _FLAT_UV, gutter)
+        p = rl.c + rl.u * s + rl.v * sig * (rl.hw + 0.065)
+        pipes.append((float(s), float(sig), float(p[0]), float(p[1]), float(gnd(p[0], p[1]))))
+    fast._ef.au_qld_eaves(m, (fascia, gutter, soffit), [float(x) for x in (rl.hl, rl.hw, rl.hl2, rl.hw2, rl.ze, rl.tn,
+                                                                           *rl._cuv)], bool(rl.gabled), pipes)
 
 
 def _qld_solar(m, spec, rl, mat_idx):
@@ -4509,149 +4185,34 @@ def _skel_roof(m, spec, ring, z_eave, rm, fac):
 AU_ROOF_JOG_M = 0.35
 
 
-def _ring_simplify(r, tol):
-    """ring (k, 2) without the vertices that stand less than tol off the line through their neighbours (a jog or a
-    straight run's extra point), at least 4 left and the area within 4 %. Pure."""
-    r = np.asarray(r, np.float64)[:, :2]
-    a0 = abs(_area2(r))
-    while len(r) > 4:
-        p, q = np.roll(r, 1, 0), np.roll(r, -1, 0)
-        e = q - p
-        L = np.maximum(dnp.hypot(e[:, 0], e[:, 1]), 1e-9)
-        off = np.abs(e[:, 0] * (r[:, 1] - p[:, 1]) - e[:, 1] * (r[:, 0] - p[:, 0])) / L
-        i = int(np.argmin(off))
-        if off[i] >= tol:
-            break
-        r2 = np.delete(r, i, 0)
-        if abs(abs(_area2(r2)) - a0) > 0.04 * a0:
-            break
-        r = r2
-    return r
-
-
-def offset_ring(ring, dist):
-    """ring (k, 2), counter-clockwise, each edge i pushed out by dist[i] (m; 0 keeps it on its line), the corners where
-    the pushed lines meet (a straight joint: the next edge's start pushed); None where an edge turns over or the area
-    does not grow. Pure."""
-    r = np.asarray(ring, np.float64)[:, :2]
-    n = len(r)
-    if n < 3:
-        return None
-    e = np.roll(r, -1, 0) - r
-    L = dnp.hypot(e[:, 0], e[:, 1])
-    if (L < 1e-6).any():
-        return None
-    u = e / L[:, None]
-    nn = np.stack([u[:, 1], -u[:, 0]], 1)
-    dist = np.asarray(dist, np.float64)
-    out = np.empty_like(r)
-    for i in range(n):
-        j = i - 1
-        p1, d1 = r[j] + nn[j] * dist[j], u[j]
-        p2, d2 = r[i] + nn[i] * dist[i], u[i]
-        den = d1[0] * d2[1] - d1[1] * d2[0]
-        if abs(den) < 1e-9:
-            out[i] = p2
-            continue
-        w = p2 - p1
-        t = (w[0] * d2[1] - w[1] * d2[0]) / den
-        out[i] = p1 + d1 * t
-        if float(dnp.hypot(*(out[i] - r[i]))) > 4.0 * max(float(dist.max()), 0.05):
-            return None         # (a very sharp corner: its mitre runs far out)
-    e2 = np.roll(out, -1, 0) - out
-    if ((e2 * e).sum(1) <= 0.0).any() or _area2(out) < _area2(r) - 1e-9:
-        return None
-    return out
-
-
-def _gable_edges(ring, gab):
-    """The edges of ring whose both ends a gable triangle of the skeleton stands on (its two lowest corners)."""
-    r = np.asarray(ring, np.float64)[:, :2]
-    g = np.asarray(gab, np.float64)
-    out = set()
-    n = len(r)
-    for t in range(len(g) // 3):
-        T = g[3 * t:3 * t + 3]
-        lo = T[np.argsort(T[:, 2], kind="stable")[:2], :2]
-        for i in range(n):
-            a, b = r[i], r[(i + 1) % n]
-            ab = b - a
-            L2 = float((ab * ab).sum())
-            if L2 < 1e-9:
-                continue
-            ok = True
-            for p in lo:
-                tt = float(((p - a) * ab).sum()) / L2
-                if not (-1e-3 <= tt <= 1 + 1e-3) or float(dnp.hypot(*(a + ab * tt - p))) > 0.02:
-                    ok = False
-                    break
-            if ok:
-                out.add(i)
-                break
-    return out
-
-
 class _AuRoof:
     """The roof _au_skel_roof drew: the walls' ring (simplified), the eave ring, each edge's overhang, the eave height ze,
     the slope triangles (tri, grad), the gable triangles."""
-    __slots__ = ("ring", "eave", "dist", "ze", "tri", "grad", "gab", "k")
+    __slots__ = ("ring", "eave", "dist", "ze", "tri", "grad", "gab", "k", "gut")
 
 
-def _au_skel_roof(m, spec, ring, z_eave, rm, mat_idx):
+def _au_skel_roof(m, spec, ring, z_eave, rm, mat_idx, lite=False):
     """An Australian house's skeleton roof (see above): an _AuRoof, or None when the skeleton failed (the caller's
-    other roof)."""
-    fast.require(242, "skeleton_roof_uv")
+    other roof). In Rust (earthfast.au_skel_roof, 702): the walls' ring without its jogs (AU_ROOF_JOG_M), the skeleton,
+    the eave ring (each edge out by the eave, a gable's edge not: far, lite, none), the skeleton again from it, the
+    gable triangles 2 cm proud of their wall in the house's gable look, the roof's uvs (_skel_uv's) and the gutter ring."""
+    fast.require(702, "au_skel_roof")
     k = dmath.tan(math.radians(roof_pitch(spec)))
-    holes = [np.ascontiguousarray(np.asarray(h, np.float64)[:, :2]) for h in spec.holes or ()]
-    r = _ring_simplify(ring, AU_ROOF_JOG_M)
-    if _area2(r) < 0:
-        r = r[::-1]
-    r = np.ascontiguousarray(r)
-    gabled = spec.roof == "gabled"
-    cap = float(spec.skel_cap or 0.0)
-    ex = _eaves(spec)[0]
-    dist = np.full(len(r), ex)
-    tri, grad, gab = fast._ef.skeleton_roof(r, holes, float(k), float(z_eave), cap, gabled)
-    if not len(grad):
-        return None
-    if gabled:
-        ge = _gable_edges(r, gab)
-        dist[list(ge)] = 0.0
-    eave = offset_ring(r, dist)
-    ze = z_eave
-    if eave is not None:
-        drop = ex * k
-        t2, g2, b2 = fast._ef.skeleton_roof(np.ascontiguousarray(eave), holes, float(k), float(z_eave - drop),
-                                            float(cap + drop) if cap else 0.0, gabled)
-        if len(g2) and len(b2) == len(gab):
-            tri, grad, gab, ze = t2, g2, b2, z_eave - drop
-        else:
-            eave = None
-    if eave is None:
-        eave, dist = r.copy(), np.zeros(len(r))
     gk = getattr(spec, "gable", None)
-    gmat, guv = (mat_idx[gk[0]], float(gk[1])) if gk else (mat_idx[spec.facade], None)
-    gab = np.asarray(gab, np.float64)
-    for t in range(len(gab) // 3):
-        T = gab[3 * t:3 * t + 3].copy()
-        lo = np.argsort(T[:, 2], kind="stable")[:2]
-        base = T[lo[1], :2] - T[lo[0], :2]
-        bl = max(float(dnp.hypot(*base)), 1e-9)
-        bd = base / bl
-        nrm = np.array([bd[1], -bd[0]])
-        if float(((T[:, :2].mean(0) - r.mean(0)) * nrm).sum()) < 0:
-            nrm = -nrm
-        T[:, :2] += nrm * 0.02                  # (proud of the wall under it, which its foot overlaps by the drop)
-        if guv:
-            uv = [(float((p[:2] * bd).sum()) / guv, float(p[2]) / guv) for p in T]
-        else:
-            uv = [(0.0, 0.995), (0.02, 0.995), (0.01, 0.999)]
-        _otri(m, [tuple(float(x) for x in p) for p in T], np.array([*nrm, 0.0]), uv, gmat)
-    tri = np.ascontiguousarray(np.asarray(tri, np.float64)[:3 * len(grad), :3])
-    m.tris(tri, _skel_uv(spec, tri, grad), rm)
+    gmat, guv = (mat_idx[gk[0]], float(gk[1])) if gk else (mat_idx[spec.facade], 0.0)
+    out = fast._ef.au_skel_roof(np.ascontiguousarray(np.asarray(ring, np.float64)[:, :2]), float(k), float(z_eave),
+                                float(spec.skel_cap or 0.0), spec.roof == "gabled", float(_eaves(spec)[0]),
+                                AU_ROOF_JOG_M, bool(lite and AU_LITE_SIMPLE), guv, float(ROOF_UV_M),
+                                ROOF_UV_M_OF.get(spec.roof_mat.split("|")[0]), GUTTER_M)
+    if out is None:
+        return None
+    gP, gUV, tri, uv, r, eave, dist, ze, grad, gab, gut = out
+    if len(gP):
+        m.tris(gP, gUV, gmat)
+    m.tris(tri, uv, rm)
     info = _AuRoof()
-    info.ring, info.eave, info.dist, info.ze, info.tri, info.grad, info.gab, info.k = \
-        r, eave, dist, float(ze), tri, np.asarray(grad, np.float64), gab, float(k)
+    info.ring, info.eave, info.dist, info.ze, info.tri, info.grad, info.gab, info.k, info.gut = \
+        r, eave, dist, float(ze), tri, grad, gab, float(k), gut
     return info
 
 
@@ -4669,9 +4230,7 @@ def _au_ring_eaves(m, spec, info, gnd, mat_idx):
     soffit = mat_idx[("bne_bld_fac_white", "bne_bld_fac_cream", "bne_bld_fac_grey")[int(_hash01(seed, "qsoff") * 3)]]
     r, E, dist, ze = info.ring, info.eave, info.dist, info.ze
     n = len(r)
-    G = offset_ring(E, np.where(dist > 0, GUTTER_M, 0.0))
-    if G is None:
-        G = E
+    G = info.gut                            # (the gutter's ring: the eave ring out by GUTTER_M on the overhanging edges)
     # downpipes: at the walls' convex corners under a gutter, one or two of them (hashed), 0.3 m along the eave edge
     e = np.roll(r, -1, 0) - r
     turn = np.roll(e, 1, 0)[:, 0] * e[:, 1] - np.roll(e, 1, 0)[:, 1] * e[:, 0]
@@ -4946,7 +4505,7 @@ def _roof(m, spec, ring, z_eave, mat_idx, lite=False):
         _bld.bld_lid(m, np.asarray(ring, np.float64), float(z_eave), float(ru), False, rm, float(rv))
         return
     if getattr(spec, "skel", False) and getattr(spec, "qld", None) and not getattr(spec, "holes", None):
-        info = _au_skel_roof(m, spec, ring, z_eave, rm, mat_idx)    # (Australia's houses: eaves, gables in their look)
+        info = _au_skel_roof(m, spec, ring, z_eave, rm, mat_idx, lite)    # (Australia's houses: eaves, gables in their look)
         if info is not None:
             return info
     if getattr(spec, "skel", False) and _skel_roof(m, spec, ring, z_eave, rm, mat_idx[spec.facade]):
@@ -7327,6 +6886,10 @@ def ml_box_centres(f, frame):
 
 AU_ERA = os.environ.get("BNE_AU_ERA", "on").lower() not in {"off", "false", "0"}
 AU_ATTACHED = os.environ.get("BNE_AU_ATTACHED", "on").lower() not in {"off", "false", "0"}
+# Far / LOD (lite) Australian houses without the near detail (2026-12-08): the kernel's walls and window sheet as they come
+# (no garage cut, blind party walls or windows by room) and the skeleton roof on the walls' own ring (no eave overhang:
+# one skeleton, no offset). Measured: Fitzroy's lite mesh 98 -> ~30 ms a tile; the far tiles are ~4 of 5 tiles loaded.
+AU_LITE_SIMPLE = os.environ.get("BNE_AU_LITE_SIMPLE", "on").lower() not in {"off", "false", "0"}
 
 
 def _au_eras(f, rf):
@@ -7370,11 +6933,13 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     years by way (a building's _year, its parts' too: era, tower_era). colours: osmcolours.Fetch, OSM's colours by way
     or relation, a building's or a part's facade_color / roof_color where Overture's is empty. road_layers: the road
     layers of the same map cells as layers, in the same order (an Australian house's era reads its streets: au_era)."""
+    t_split = time.perf_counter()
     year_idx = years.years() if years is not None else None
     col_idx = osmcolours.Index(colours.colours()) if colours is not None else None
     # building id -> [(ring in the anchor frame, (own height, bottom), own attrs)]
     parts_of = _PartsOf(frame, part_layers, col_idx if col_idx is not None and col_idx.c is not None else None)
     nyc_idx = nyc.index() if nyc is not None else None
+    t_split = _split_add("osm_waits", t_split)
     seen = set()
     turbines = None                             # (turbine_points, looked up at the first building)
     # the decks' and the tunnels' floors at their heights (decks): a building such a floor runs through gets its way at
@@ -7394,7 +6959,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         a = f.attrs
         ids = getattr(f, "ids", None)
         # (Australia: each house's era and family from its map cell, au_era.of_layer; plan() reads at["_au_era"])
+        t_era = time.perf_counter()
         au_eras = _au_eras(f, road_layers[li_] if road_layers is not None and li_ < len(road_layers) else None)
+        t_split += _split_add("au_era", t_era) - t_era       # (not in the plans' share)
         rows = range(len(f.kind))
         ml_c = None
         if isinstance(f, mapgeom.Features):     # only the buildings whose centre may be in the tile (the exact test below)
@@ -7762,7 +7329,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     if AU_ATTACHED and any(at.get("_au_era") is not None for at in attrs):
         # (Australia's terraces, semis, duplexes and townhouses: whole rows cut into houses, party walls, kinds)
         import au_attached
+        t_att = time.perf_counter()
         rings, attrs, looks, mins = au_attached.prepare(rings, attrs, looks, mins, roads_xy, au_ctx)
+        t_split += _split_add("au_attached", t_att) - t_att
     shared = _shared_walls(rings)
     cover = sum(_area2(r) / 2 for r, mh in zip(rings, mins) if mh <= 0.5) / ((x1 - x0) * (y1 - y0))
     town, dense = cover < TOWN_COVERAGE, cover > BRICK_WALK_COVERAGE
@@ -7803,8 +7372,10 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     first_of = {}
     pick = [k_ for k_, at in enumerate(attrs) if at.get("_photo_group") is None
             or first_of.setdefault(at["_photo_group"], k_) == k_]
+    t_ph = time.perf_counter()
     roof_rgb = photo.colours([np.asarray(rings[k_], np.float64)[:, :2] + [x0, y0] for k_ in pick]) \
         if photo is not None and len(rings) else None
+    t_split += _split_add("roof_photo", t_ph) - t_ph
     if roof_rgb is not None and len(roof_rgb) != len(pick):
         roof_rgb = None
     if roof_rgb is not None and len(pick) != len(rings):
@@ -7905,6 +7476,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         out = road_clearance(out, carriageways, frame, x0, y0, elev, clear_stats, passages=passages)
     if AU_ATTACHED and out:
         out = _au_fire_walls(_au_pairs(out))
+    _split_add("plans", t_split)
     return out
 
 
@@ -8332,7 +7904,7 @@ def _au_roller(m, spec, q0, q1, zb, zt, nrm2, mat_idx):
 
 def _au_garage_door(m, spec, gnd, mat_idx):
     """The front garage's roller door (Spec.qld["gdoor"]) set AU_GARAGE_INSET_M into the front wall, its jambs and head
-    in the wall's plain look (_au_garage_cut left the opening)."""
+    in the wall's plain look (au_walls' garage cut left the opening)."""
     g = spec.qld["gdoor"]
     p0, p1, out = np.array(g["p0"]), np.array(g["p1"]), np.array(g["out"])
     if "zt" in g:
@@ -8372,125 +7944,6 @@ def _au_garage_ground(spec, hs, gmin, gmax):
     g["zg"], g["zt"] = min(ga, gb), max(ga, gb) + AU_GARAGE_DOOR[1]
     g.pop("open", None)
 
-
-def _cross3(u, v):
-    """The cross product of two 3-sequences, on Python floats."""
-    return (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
-
-
-def _au_garage_cut(m, spec, P, UV, mid, band, mat_idx):
-    """The walls' quads (building_walls_np's P (n, 12), UV (n, 8), mid (n,)) with the front garage's stretch of the front
-    wall (Spec.qld["gdoor"]) cleared from the ground to AU_GARAGE_CLEAR_M over the door: the laid-over windows (slot 2)
-    there dropped; a window sheet's quad (face brick) cut at the window bays' edges round the door (whole bays, never a
-    window cut in half: the sheet's plain strips are on its bay edges) and the cut's lower part drawn in the house's
-    plain look instead (_au_plain_look). Python on the few front-garage houses; the kernel's own door strip is for one
-    front door."""
-    g = spec.qld["gdoor"]
-    out = np.array(g["out"], np.float64)
-    p0 = np.array(g["p0"], np.float64) - out * AU_GARAGE_OUT_M
-    p1 = np.array(g["p1"], np.float64) - out * AU_GARAGE_OUT_M
-    w = float(math.hypot(*(p1 - p0)))
-    if w < 1.0:
-        return P, UV, mid
-    dvec = (p1 - p0) / w
-    g_lo, g_hi = -AU_GARAGE_SIDE_M, w + AU_GARAGE_SIDE_M         # the stretch to clear, along dvec from p0
-    P3 = np.asarray(P, np.float64).reshape(-1, 4, 3)
-    U2 = np.asarray(UV, np.float64).reshape(-1, 4, 2)
-    rel = P3[:, :, :2] - p0[None, None]
-    sd = rel[:, :, 0] * dvec[0] + rel[:, :, 1] * dvec[1]          # along the wall
-    od = rel[:, :, 0] * out[0] + rel[:, :, 1] * out[1]            # off its plane
-    z = P3[:, :, 2]
-    zt_ = float(g.get("zt", float(np.asarray(P).reshape(-1, 4, 3)[:, :, 2].min()) + AU_GARAGE_DOOR[1]))  # the door's top
-    on = (np.abs(od).max(1) < AU_GARAGE_PLANE_M) & (sd.max(1) > g_lo) & (sd.min(1) < g_hi)
-    if not on.any():
-        return P, UV, mid
-    keepP, keepU, keepM = [], [], []
-    look, uvm = _au_plain_look(spec)
-    plain = mat_idx[look]
-    nrm = np.array([*out, 0.0])
-    bays = float(band[1]) if band and len(band) > 1 and band[1] else 0.0
-
-    # (piece() on Python floats: numpy on 4-corner arrays cost ~1.5 ms a garage house, near and far meshes)
-    sdl, zl, Ul, Pl = sd.tolist(), z.tolist(), U2.tolist(), P3.tolist()
-    odm = od.mean(1).tolist()
-    px, py, dx_, dy_, ox, oy = (float(v) for v in (*p0, *dvec, *out))
-
-    def _first(vals, best):
-        j = 0
-        for i_ in range(1, 4):
-            if best(vals[i_], vals[j]):
-                j = i_
-        return j
-
-    def piece(k, a, b, za, zb):
-        """Quad k's part between along-wall a..b and heights za..zb, its UVs interpolated (u along the wall, v up)."""
-        s_, z_, uv_ = sdl[k], zl[k], Ul[k]
-        i0 = _first([s_[i_] + z_[i_] * 1e-6 for i_ in range(4)], lambda x, y: x < y)
-        i1 = _first([s_[i_] - z_[i_] * 1e-6 for i_ in range(4)], lambda x, y: x > y)
-        ka, kb = s_[i1] - s_[i0], max(z_) - min(z_)
-        su = (uv_[i1][0] - uv_[i0][0]) / ka if abs(ka) > 1e-9 else 0.0
-        top, bot = _first(z_, lambda x, y: x > y), _first(z_, lambda x, y: x < y)
-        sv = (uv_[top][1] - uv_[bot][1]) / kb if kb > 1e-9 else 0.0
-        o_ = odm[k]
-        out_p, out_u = [], []
-        for (ss, zz) in ((a, za), (b, za), (b, zb), (a, zb)):
-            out_p.append((px + dx_ * ss + ox * o_, py + dy_ * ss + oy * o_, zz))
-            out_u.append((uv_[i0][0] + su * (ss - s_[i0]), uv_[bot][1] + sv * (zz - z_[bot])))
-        q0, q1, q2 = Pl[k][0], Pl[k][1], Pl[k][2]
-        n_old = _cross3([q1[j_] - q0[j_] for j_ in range(3)], [q2[j_] - q0[j_] for j_ in range(3)])
-        n_new = _cross3([out_p[1][j_] - out_p[0][j_] for j_ in range(3)], [out_p[2][j_] - out_p[0][j_] for j_ in range(3)])
-        if n_old[0] * n_new[0] + n_old[1] * n_new[1] + n_old[2] * n_new[2] < 0:
-            out_p, out_u = out_p[::-1], out_u[::-1]
-        return out_p, out_u, (su, uv_[i0][0] - su * s_[i0])
-    prev = 0
-    for k in np.flatnonzero(on).tolist():       # (the quads off the door's stretch kept as they are, in runs)
-        if k > prev:
-            keepP.extend(P3[prev:k])
-            keepU.extend(U2[prev:k])
-            keepM.extend(mid[prev:k])
-        prev = k + 1
-        a, b = float(sd[k].min()), float(sd[k].max())
-        za, zb = float(z[k].min()), float(z[k].max())
-        zc = min(zb, zt_ + AU_GARAGE_CLEAR_M)
-        if int(mid[k]) == 2 and za < zt_ + AU_GARAGE_CLEAR_M:   # a laid-over window over the door: none (one a storey
-            continue                                            # up, over a lower-level garage, stays)
-        if zc <= za + 0.05:
-            keepP.append(P3[k])
-            keepU.append(U2[k])
-            keepM.append(mid[k])
-            continue
-        c0, c1 = max(a, g_lo), min(b, g_hi)
-        if bays > 0 and int(mid[k]) == 0:       # (the window sheet: out to its bays' edges, u = k / bays)
-            _, _, (su, u0) = piece(k, a, b, za, zb)
-            if abs(su) > 1e-9:
-                ua, ub = sorted((u0 + su * c0, u0 + su * c1))
-                ua, ub = math.floor(ua * bays) / bays, math.ceil(ub * bays) / bays
-                ca, cb = sorted(((ua - u0) / su, (ub - u0) / su))
-                c0, c1 = max(a, ca), min(b, cb)
-        parts = [(a, c0, za, zb), (c1, b, za, zb)]
-        if zb > zc + 0.05:
-            parts.append((c0, c1, zc, zb))          # the wall over the cleared stretch keeps its sheet
-        for (pa, pb, qa, qb) in parts:
-            if pb - pa > 0.02:
-                pp, uu, _ = piece(k, pa, pb, qa, qb)
-                keepP.append(np.array(pp))
-                keepU.append(np.array(uu))
-                keepM.append(mid[k])
-        for (pa, pb, qa, qb) in ((c0, max(c0, 0.0), za, zc), (min(c1, w), c1, za, zc),
-                                 (max(c0, 0.0), min(c1, w), max(za, zt_), zc)):
-            if pb - pa > 0.01 and qb - qa > 0.01:
-                pp, _, _ = piece(k, pa, pb, qa, qb)
-                _oquad(m, pp, nrm, ((pa / uvm, qa / uvm), (pb / uvm, qa / uvm), (pb / uvm, qb / uvm), (pa / uvm, qb / uvm)),
-                       plain)
-        g["open"] = True
-    if prev < len(mid):
-        keepP.extend(P3[prev:])
-        keepU.extend(U2[prev:])
-        keepM.extend(mid[prev:])
-    if not keepM:
-        return np.zeros((0, 12)), np.zeros((0, 8)), np.zeros(0, np.asarray(mid).dtype)
-    return (np.ascontiguousarray(np.array(keepP).reshape(-1, 12)), np.ascontiguousarray(np.array(keepU).reshape(-1, 8)),
-            np.ascontiguousarray(np.array(keepM, dtype=np.asarray(mid).dtype)))
 
 
 def _au_garage_box(m, spec, z_eave, gnd, mat_idx):
@@ -9186,30 +8639,16 @@ def _au_front_meshes(lots, C, U, own, z_at=None):
 
 
 def _seg_gaps(P, Q, dl):
-    """_seg_gap of each segment P[i]-Q[i] ((n, 2) arrays) at once: the same samples and arithmetic, elementwise."""
+    """The least distance between each segment P[i]-Q[i] ((n, 2) arrays) and the drive's centreline dl (start, end,
+    half width), sampled at nine points along it (earthfast.au_seg_gaps)."""
+    f = lambda v: np.ascontiguousarray(np.asarray(v, np.float64).reshape(-1, 2))      # noqa: E731
     a, b = np.asarray(dl[0], np.float64), np.asarray(dl[1], np.float64)
-    ab = b - a
-    l2 = max(float((ab * ab).sum()), 1e-12)
-    P, Q = np.asarray(P, np.float64).reshape(-1, 2), np.asarray(Q, np.float64).reshape(-1, 2)
-    best = np.full(len(P), 1e9)
-    for t in np.linspace(0.0, 1.0, 9):
-        x = P + (Q - P) * t
-        w = np.clip(((x[:, 0] - a[0]) * ab[0] + (x[:, 1] - a[1]) * ab[1]) / l2, 0.0, 1.0)
-        best = np.minimum(best, dnp.hypot(x[:, 0] - (a[0] + ab[0] * w), x[:, 1] - (a[1] + ab[1] * w)))
-    return best
+    return fast._ef.au_seg_gaps(f(P), f(Q), (float(a[0]), float(a[1])), (float(b[0]), float(b[1])))
 
 
 def _seg_gap(p, q, dl):
-    """The least distance between segment p-q and the drive's centreline dl (start, end, half width), sampled."""
-    a, b = np.asarray(dl[0], np.float64), np.asarray(dl[1], np.float64)
-    ab = b - a
-    l2 = max(float((ab * ab).sum()), 1e-12)
-    best = 1e9
-    for t in np.linspace(0.0, 1.0, 9):
-        x = p + (q - p) * t
-        w = float(np.clip(((x - a) * ab).sum() / l2, 0.0, 1.0))
-        best = min(best, float(dnp.hypot(*(x - (a + ab * w)))))
-    return best
+    """_seg_gaps of the one segment p-q."""
+    return float(_seg_gaps(p, q, dl)[0])
 
 
 def _au_cut_run(p, q, dl):
@@ -9716,6 +9155,29 @@ def custom_models(frame, custom, ground, out_dir, vfs_dir, road_ends=None, items
     )
 
 
+_split = threading.local()
+
+
+def _split_add(name, t0):
+    """Add the time since t0 to this thread's road tile buildings split (items_split), return now."""
+    t = time.perf_counter()
+    d = getattr(_split, "d", None)
+    if d is not None:
+        d[name] = d.get(name, 0.0) + t - t0
+    return t
+
+
+def items_split_reset():
+    """Forget this thread's last split (a road tile whose content came from the cache has none)."""
+    _split.d = None
+
+
+def items_split():
+    """{part: s} of this thread's last road_tile_items: map cells, OSM years / colours / NYC waits, AU eras, AU attached
+    houses, the roof photo, the rest of tile_buildings (plans), 3dmr (the server log's split of the "items" stage)."""
+    return dict(getattr(_split, "d", None) or {})
+
+
 def road_tile_items(
     frame, tx, ty, md, ground, decks=None, skip=frozenset(), cache_dir=None, urban_fn=None, widths=None,
     left_hand=False, clear_stats=None
@@ -9748,6 +9210,8 @@ def road_tile_items(
     years = osmyears.Fetch(frame, x0, y0, x1, y1, md)   # (OSM's construction years, likewise)
     colours = osmcolours.Fetch(frame, x0, y0, x1, y1, md)   # (OSM's colours Overture dropped, likewise)
     house_layers = ("land_use",) if francehouses.needs_residential_land(frame, box) else ()
+    _split.d = {}
+    t_ = time.perf_counter()
     keys = roads.cells_of_tile(frame, tx, ty, margin=0.0)
     measured_wait(md, keys)
     cds = [
@@ -9758,6 +9222,7 @@ def road_tile_items(
         )
         for k in keys
     ]
+    t_ = _split_add("cells", t_)
     items = tile_buildings(
         frame,
         x0,
@@ -9809,6 +9274,7 @@ def road_tile_items(
                                           urban_fn=urban_fn, widths=widths, left_hand=left_hand),
         clear_stats=clear_stats,
     )
+    t_ = time.perf_counter()
     custom = []
     if cache_dir is not None:
         import logging
@@ -9844,6 +9310,7 @@ def road_tile_items(
                         "source": "local",
                     }
                 )
+    _split_add("3dmr", t_)
     return items, custom
 
 

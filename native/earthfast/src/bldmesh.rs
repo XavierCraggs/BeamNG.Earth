@@ -27,7 +27,7 @@ pub struct Mat {
     rgba: [u8; 4],
 }
 
-fn mat_of(o: &Bound<'_, PyAny>) -> PyResult<Mat> {
+pub(crate) fn mat_of(o: &Bound<'_, PyAny>) -> PyResult<Mat> {
     let idx: i64 = o.get_item(0)?.extract()?;
     let c = o.get_item(1)?;
     if c.len()? != 4 {
@@ -109,7 +109,7 @@ fn ring2(ring: &PyReadonlyArray2<'_, f64>) -> PyResult<Vec<[f64; 2]>> {
 }
 
 /// buildings._area2: twice the signed area (counter-clockwise positive), dnp.dot's sums of x . roll(y) and roll(x) . y.
-fn area2(xy: &[[f64; 2]]) -> f64 {
+pub(crate) fn area2(xy: &[[f64; 2]]) -> f64 {
     let n = xy.len();
     let x: Vec<f64> = xy.iter().map(|p| p[0]).collect();
     let y: Vec<f64> = xy.iter().map(|p| p[1]).collect();
@@ -149,7 +149,7 @@ const UV_PLAIN: [[f64; 2]; 4] = [[0.002, 0.995], [0.012, 0.995], [0.012, 0.999],
 const UV_WALL: [[f64; 2]; 3] = [[0.0, 0.995], [0.02, 0.995], [0.01, 0.999]];
 
 impl BldMesh {
-    fn put_quad(&mut self, q: [[f64; 3]; 4], uv: [[f64; 2]; 4], mat: Mat) {
+    pub(crate) fn put_quad(&mut self, q: [[f64; 3]; 4], uv: [[f64; 2]; 4], mat: Mat) {
         let i = self.n;
         for v in q {
             self.p.extend_from_slice(&v);
@@ -211,7 +211,7 @@ impl BldMesh {
 
     /// buildings._box: an axis-u box (half sizes hx along u, hy across) from z0 to z1: four sides and a top.
     #[allow(clippy::too_many_arguments)]
-    fn put_box(&mut self, c: [f64; 2], u: [f64; 2], hx: f64, hy: f64, z0: f64, z1: f64, mat: Mat) {
+    pub(crate) fn put_box(&mut self, c: [f64; 2], u: [f64; 2], hx: f64, hy: f64, z0: f64, z1: f64, mat: Mat) {
         let k = box_corners(c, u, hx, hy);
         for i in 0..4 {
             let (a, b) = (k[i], k[(i + 1) % 4]);
@@ -222,7 +222,7 @@ impl BldMesh {
 
     /// buildings._box_tiled: _box with the material tiled at `tile` m per repeat.
     #[allow(clippy::too_many_arguments)]
-    fn put_box_tiled(&mut self, c: [f64; 2], u: [f64; 2], hx: f64, hy: f64, z0: f64, z1: f64, mat: Mat, tile: f64) {
+    pub(crate) fn put_box_tiled(&mut self, c: [f64; 2], u: [f64; 2], hx: f64, hy: f64, z0: f64, z1: f64, mat: Mat, tile: f64) {
         let k = box_corners(c, u, hx, hy);
         for i in 0..4 {
             let (p, q) = (k[i], k[(i + 1) % 4]);

@@ -3813,8 +3813,11 @@ def roads_geo(aid, lat, lon, zoom, gx, gy, gzoom, out_dir, vfs_dir, sidewalks, l
                                     lamp_region, country, pole_profile, de_junctions=de_junctions, towns_on=towns_on,
                                     wear=wear)
         if content:
+            import buildings as buildingsmod
+            buildingsmod.items_split_reset()
             out["content"] = build_content()
             out["stages"]["content"] = last_tile_stages()
+            out["items_split"] = buildingsmod.items_split()     # (the "items" stage's parts: earthd's slow-tile line)
             import roadsys
             if roadsys.SHADOW:      # (BNE_ROADSYS=shadow: the new road product built again in the background)
                 roadsys.enqueue(gx, gy, _s.md, _s.dem, _s.cache_dir, country)

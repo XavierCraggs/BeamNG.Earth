@@ -14,11 +14,12 @@ _shared_walls:
    size (kind_of), at["_au_att"] = {"kind", "n", "party": ((p, q), ...) segments, "ends": party sides}.
 
 plan() reads at["_au_att"]: the attached family (au_era.FAMILIES), the house drawn as a house, not a US row box.
-Pure Python (no kernel: a Rust port only if it costs over ~10 ms a tile, plan section 5); dnp for the maths.
+The party walls' search in Rust (earthfast.au_party_walls, 702: ~18 ms a Fitzroy tile in numpy); dnp for the maths.
 """
 import numpy as np
 
 import dnp
+import fast
 
 PARTY_TOL_M = 0.6           # m: an edge this close to another ring's edge is a party wall (_shared_walls' tolerance)
 PARTY_MIN_M = 1.0           # m of an edge's length at least
@@ -61,75 +62,19 @@ CELL_M = 2.0                # the party search's grid (the edges' boxes, grown b
 
 def party_walls(allr, which):
     """For the rings allr[k], k in which: {k: ([(edge index, p (2,), q (2,))], {indices into allr it shares them
-    with})}. Every sample of every edge (PARTY_STEP_M) against the other rings' edges in its CELL_M cell, at once."""
-    cnt = np.array([len(r) for r in allr], np.int64)
-    A = np.concatenate(allr)
-    B = np.concatenate([np.concatenate((r[1:], r[:1])) for r in allr])
-    O = np.repeat(np.arange(len(allr)), cnt)
-    # the edges' cells
-    lo = np.floor((np.minimum(A, B) - PARTY_TOL_M) / CELL_M).astype(np.int64)
-    hi = np.floor((np.maximum(A, B) + PARTY_TOL_M) / CELL_M).astype(np.int64)
-    nx, ny = hi[:, 0] - lo[:, 0] + 1, hi[:, 1] - lo[:, 1] + 1
-    m = nx * ny
-    sid = np.repeat(np.arange(len(A)), m)
-    r_ = np.arange(len(sid)) - np.repeat(np.cumsum(m) - m, m)
-    cx = lo[sid, 0] + r_ % nx[sid]
-    cy = lo[sid, 1] + r_ // nx[sid]
-    key = cx * 1000003 + cy
-    o = np.argsort(key, kind="stable")
-    key, sid = key[o], sid[o]
-    # the candidates' edge samples
+    with})}. Every sample of every edge (PARTY_STEP_M) against the other rings' edges in its CELL_M cell (Rust:
+    earthfast.au_party_walls, 702)."""
+    fast.require(702, "au_party_walls")
     which = list(which)
-    off = np.concatenate(([0], np.cumsum(cnt)))
-    ei = np.concatenate([np.arange(off[k], off[k + 1]) for k in which])        # (global edge ids)
-    L = np.sqrt(dnp.sq(B[ei] - A[ei]).sum(1))
-    ks = np.maximum(2, (L / PARTY_STEP_M).astype(np.int64))
-    pe = np.repeat(np.arange(len(ei)), ks)                                     # (sample -> its edge, local)
-    first = np.concatenate(([0], np.cumsum(ks)[:-1]))
-    t = (np.arange(len(pe)) - first[pe] + 0.5) / ks[pe]
-    P = A[ei][pe] + t[:, None] * (B[ei] - A[ei])[pe]
-    pk = np.floor(P[:, 0] / CELL_M).astype(np.int64) * 1000003 + np.floor(P[:, 1] / CELL_M).astype(np.int64)
-    s0 = np.searchsorted(key, pk, "left")
-    s1 = np.searchsorted(key, pk, "right")
-    nn = s1 - s0
-    pi = np.repeat(np.arange(len(P)), nn)
-    si = sid[np.repeat(s0, nn) + (np.arange(len(pi)) - np.repeat(np.cumsum(nn) - nn, nn))]
-    own = O[ei][pe]
-    keep = O[si] != own[pi]
-    pi, si = pi[keep], si[keep]
-    a, d = A[si], B[si] - A[si]
-    w = P[pi] - a
-    dd = np.maximum((d * d).sum(1), 1e-12)
-    tr = (w * d).sum(1) / dd
-    q = w - tr[:, None] * d
-    # (close, its foot inside the other edge, and the two edges near parallel: a neighbour's front wall in line with
-    # this one's, or its side wall meeting this one's corner, is not a party wall)
-    e_ = (B[ei] - A[ei])[pe[pi]]
-    cosv = (e_ * d).sum(1)
-    par = cosv * cosv >= PARTY_COS * PARTY_COS * (e_ * e_).sum(1) * dd
-    close = ((q * q).sum(1) < PARTY_TOL_M * PARTY_TOL_M) & (tr > 0.0) & (tr < 1.0) & par
-    pi, si = pi[close], si[close]
-    hit = np.zeros(len(P), bool)
-    hit[pi] = True
-    cov = np.add.reduceat(hit.astype(np.float64), first) * L / ks if len(first) else np.zeros(0)
-    good = (cov >= PARTY_MIN_M) & (L >= PARTY_MIN_M)
-    # each party edge's covered stretch: its first and last hit sample
-    big = np.iinfo(np.int64).max
-    loc = np.arange(len(P)) - first[pe]
-    fi = np.minimum.reduceat(np.where(hit, loc, big), first)
-    la = np.maximum.reduceat(np.where(hit, loc, -1), first)
-    ring_of = O[ei]
+    cnt = np.array([len(r) for r in allr], np.int64)
+    rows, pairs = fast._ef.au_party_walls(np.ascontiguousarray(np.concatenate(allr)[:, :2], np.float64), cnt,
+                                          np.array(which, np.int64), PARTY_TOL_M, PARTY_MIN_M, PARTY_COS,
+                                          PARTY_STEP_M, CELL_M)
     out = {}
-    for e in np.flatnonzero(good).tolist():
-        g = int(ei[e])
-        k = int(ring_of[e])
-        a0, b0 = A[g], B[g]
-        f0, f1 = float(fi[e]) / ks[e], float(la[e] + 1) / ks[e]
-        out.setdefault(k, ([], set()))[0].append((g - int(off[k]), a0 + f0 * (b0 - a0), a0 + f1 * (b0 - a0)))
-    gp = good[pe[pi]]
-    for k, j in set(zip(own[pi][gp].tolist(), O[si][gp].tolist())):
-        if k in out:
-            out[k][1].add(j)
+    for r in rows:
+        out.setdefault(int(r[0]), ([], set()))[0].append((int(r[1]), r[2:4].copy(), r[4:6].copy()))
+    for k, j in pairs.tolist():
+        out[k][1].add(j)
     return out
 
 

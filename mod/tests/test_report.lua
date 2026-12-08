@@ -24,6 +24,8 @@ FS = { directoryExists = function() return false end, directoryCreate = function
 
 -- 1) no engine at all: every hardware field missing, no error
 Engine = {}
+local fakeMs = 1000000      -- (report.lua's wall clock, moved by hand: the profiler's until-loaded test, part 5)
+package.loaded['beamngEarth/stopwatch'] = { clock = function() return function() return fakeMs end end }
 local report = require('beamngEarth/report')
 -- other levels: the hotkeys do nothing (the user, 2026-10-20: the mod effectively off there)
 getCurrentLevelIdentifier = function() return 'gridmap_v2' end
@@ -143,5 +145,46 @@ T.check(sj:find('"exactLocation":false', 1, true) and sj:find('"screenshot":true
 report.onServerMessage({ type = 'report_status', folder = name, state = 'sent', id = 'ABCD-EFGH' })
 local st = require('beamngEarth/reportsend').status(name)
 T.check(st and st.state == 'sent' and st.id == 'ABCD-EFGH', 'the id from the server')
+
+-- 5) the profiler's hotkey (Xavier 2026-12-08): records until the area has loaded (LOADED_S quiet seconds after BENCH_S),
+-- or until the key again; at the end the server is asked for its log over the whole recording
+local function lastProfile()
+  local best
+  for k in pairs(files) do
+    if k:match('_profile_%d+/report%.json$') and (not best or k > best) then best = k end
+  end
+  return best and files[best] or ''
+end
+local function run(seconds)
+  for _ = 1, seconds * 2 do fakeMs = fakeMs + 500; report.onPreRender(0.02) end
+end
+local busy = true
+beamngEarth_core = beamngEarth_core or {}
+beamngEarth_core.status = function()
+  return busy and '{ far = { queued = 3, live = 10 }, serverBacklog = 7 }' or '{ far = { queued = 0, live = 10 }, serverBacklog = 0 }'
+end
+netSent = {}
+report.profiler()
+T.check(report.status().profilerRunning, 'Ctrl+Shift+Y starts the profiler')
+run(60)
+T.check(report.status().profilerRunning, 'still loading after 60 s: still recording')
+busy = false
+run(report.LOADED_S - 2)
+T.check(report.status().profilerRunning, 'not yet LOADED_S quiet seconds')
+run(3)
+T.check(not report.status().profilerRunning, 'loaded: the recording ends by itself')
+T.check(lastProfile():find('"ended":"loaded"', 1, true), 'ended: loaded')
+local ctx
+for _, m in ipairs(netSent) do if m.type == 'report_context' and m.log_lines then ctx = m end end
+T.check(ctx and ctx.log_lines > 300 + 60 * report.LOG_LINES_S, 'the server log over the whole recording: '
+  .. tostring(ctx and ctx.log_lines))
+report.saveNote('x', 'perf')
+busy = true
+report.profiler()
+run(5)
+report.profiler()
+run(1)
+T.check(not report.status().profilerRunning, 'the key again stops it')
+T.check(lastProfile():find('"ended":"key"', 1, true), 'ended: key')
 
 T.done('test_report')

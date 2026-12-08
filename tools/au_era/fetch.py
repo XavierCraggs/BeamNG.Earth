@@ -15,7 +15,7 @@ SUBS = {
  "springfield_lakes_qld": (-27.668, 152.925), "sunnybank_qld": (-27.578, 153.058), "fitzroy_vic": (-37.799, 144.978),
  "tarneit_vic": (-37.840, 144.680), "glenroy_vic": (-37.705, 144.920), "castle_hill_nsw": (-33.735, 151.005),
  "ashgrove_qld": (-27.444, 152.987), "zillmere_qld": (-27.358, 153.040), "oran_park_nsw": (-34.005, 150.740),
- "ringwood_north_vic": (-37.790, 145.240), "norwood_sa": (-34.921, 138.630), "ellenbrook_wa": (-31.780, 115.970)}
+ "ringwood_north_vic": (-37.790, 145.240), "norwood_sa": (-34.921, 138.630), "ellenbrook_wa": (-31.780, 115.970), "new_farm_qld": (-27.467, 153.048), "west_end_qld": (-27.481, 153.006)}
 class Cell:
     def __init__(s, b): s.b = b
     def bounds(s): return s.b

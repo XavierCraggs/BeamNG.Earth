@@ -728,6 +728,27 @@ pub fn sky_walls<'py>(py: Python<'py>, ring: PyReadonlyArray2<'py, f64>, zt: num
     Ok((numpy::IntoPyArray::into_pyarray(p, py), numpy::IntoPyArray::into_pyarray(t, py)))
 }
 
+/// skeleton_roof_uv on Rust values: tri's corners (x, y) (3m), grad (m): (u, v) per corner, flat.
+pub(crate) fn skeleton_uv_core(t: &[[f64; 2]], g: &[[f64; 2]], uv_m: f64) -> Vec<f64> {
+    let mut out = vec![0.0; 2 * t.len()];
+    for (j, gg) in g.iter().enumerate() {
+        let (gx, gy) = (gg[0], gg[1]);
+        let gm = crate::py_hypot(gx, gy);
+        let (d, a, f) = if gm < 1e-9 {
+            ((0.0, 1.0), (1.0, 0.0), 1.0)
+        } else {
+            let d = (gx / gm, gy / gm);
+            (d, (-d.1, d.0), (1.0 + gm * gm).sqrt())
+        };
+        for i in 0..3 {
+            let (px, py_) = (t[3 * j + i][0], t[3 * j + i][1]);
+            out[2 * (3 * j + i)] = (px * a.0 + py_ * a.1) / uv_m;
+            out[2 * (3 * j + i) + 1] = (px * d.0 + py_ * d.1) * f / uv_m;
+        }
+    }
+    out
+}
+
 /// buildings._skel_roof's texture coordinates of skeleton_roof's triangles (tri (m * 3, 3), grad (m, 2)): per corner
 /// (along the slope's level line, up the slope stretched by its length) / uv_m, as the per-triangle Python loop made
 /// them (CPython's math.hypot: py_hypot). Returns (m * 3, 2) (version 242).
@@ -738,23 +759,116 @@ pub fn skeleton_roof_uv<'py>(py: Python<'py>, tri: PyReadonlyArray2<'py, f64>, g
     if t.nrows() != 3 * g.nrows() || t.ncols() < 2 || g.ncols() < 2 {
         return Err(pyo3::exceptions::PyValueError::new_err("skeleton_roof_uv: three corners per slope"));
     }
-    let mut out = numpy::ndarray::Array2::<f64>::zeros((t.nrows(), 2));
-    for j in 0..g.nrows() {
-        let (gx, gy) = (g[[j, 0]], g[[j, 1]]);
-        let gm = crate::py_hypot(gx, gy);
-        let (d, a, f) = if gm < 1e-9 {
-            ((0.0, 1.0), (1.0, 0.0), 1.0)
-        } else {
-            let d = (gx / gm, gy / gm);
-            (d, (-d.1, d.0), (1.0 + gm * gm).sqrt())
-        };
-        for i in 0..3 {
-            let (px, py_) = (t[[3 * j + i, 0]], t[[3 * j + i, 1]]);
-            out[[3 * j + i, 0]] = (px * a.0 + py_ * a.1) / uv_m;
-            out[[3 * j + i, 1]] = (px * d.0 + py_ * d.1) * f / uv_m;
+    let tv: Vec<[f64; 2]> = (0..t.nrows()).map(|i| [t[[i, 0]], t[[i, 1]]]).collect();
+    let gv: Vec<[f64; 2]> = (0..g.nrows()).map(|j| [g[[j, 0]], g[[j, 1]]]).collect();
+    let flat = skeleton_uv_core(&tv, &gv, uv_m);
+    let out = numpy::ndarray::Array2::from_shape_vec((t.nrows(), 2), flat).unwrap();
+    Ok(out.into_pyarray(py))
+}
+
+/// skeleton_roof on Rust values: (triangles xyz flat, slopes flat, gable triangles xyz flat); empty when it failed.
+pub(crate) fn skeleton_roof_core(mut o: Vec<P>, hs: Vec<Vec<P>>, k: f64, e: f64, cap: f64, gable: bool)
+                                 -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let area = |r: &[P]| -> f64 { (0..r.len()).map(|i| r[i].0 * r[(i + 1) % r.len()].1 - r[(i + 1) % r.len()].0 * r[i].1).sum::<f64>() / 2.0 };
+    if area(&o) < 0.0 { o.reverse(); }
+    let mut loops = vec![o.clone()];
+    let mut want = area(&o);
+    for mut h in hs {
+        if h.len() < 3 { continue; }
+        if area(&h) > 0.0 { h.reverse(); }
+        want += area(&h);
+        loops.push(h);
+    }
+    let mut tri: Vec<f64> = Vec::new();
+    let mut grad: Vec<f64> = Vec::new();
+    let mut gab: Vec<f64> = Vec::new();
+    let orig: Vec<P> = loops.iter().flatten().copied().collect();
+    // (a tenth of a millimetre's nudge per corner, the same every build: an L's arm walls meet at the very time
+    // its reflex corner reaches the far wall, and the vertex left between two opposite edges has no bisector;
+    // the eave's corners are put back on the outline below)
+    for (li, lp) in loops.iter_mut().enumerate() {
+        for (i, q) in lp.iter_mut().enumerate() {
+            let h = ((li * 7919 + i * 104729) as f64 * 12.9898).dsin() * 43758.5453;
+            let (a, b) = (h.fract(), (h * 1.618).fract());
+            q.0 += (a - 0.5) * 2e-4;
+            q.1 += (b - 0.5) * 2e-4;
         }
     }
-    Ok(out.into_pyarray(py))
+    let Some((faces, gables)) = skeleton_faces(&loops, gable) else { return (tri, grad, gab) };
+    let zcap = if cap > 0.0 { e + cap } else { f64::INFINITY };
+    let mut got = 0.0;
+    let mut out: Vec<[(f64, f64, f64); 3]> = Vec::new();
+    for f0 in &faces {
+        // (simultaneous events leave a node twice: consecutive copies dropped)
+        let mut f: Vec<(f64, f64, f64)> = Vec::with_capacity(f0.len());
+        for q in f0 {
+            if f.last().map_or(true, |l: &(f64, f64, f64)| (l.0 - q.0).abs() > 1e-7 || (l.1 - q.1).abs() > 1e-7) {
+                f.push(*q);
+            }
+        }
+        while f.len() > 1 && (f[0].0 - f[f.len() - 1].0).abs() <= 1e-7 && (f[0].1 - f[f.len() - 1].1).abs() <= 1e-7 {
+            f.pop();
+        }
+        if f.len() < 3 { continue; }
+        let xy: Vec<P> = f.iter().map(|q| (q.0, q.1)).collect();
+        if area(&xy) <= 1e-9 { continue; }
+        for t in ear_clip_bridged(&xy) {
+            let pts = [f[t[0] as usize], f[t[1] as usize], f[t[2] as usize]];
+            got += area(&[(pts[0].0, pts[0].1), (pts[1].0, pts[1].1), (pts[2].0, pts[2].1)]);
+            out.push([(pts[0].0, pts[0].1, e + k * pts[0].2), (pts[1].0, pts[1].1, e + k * pts[1].2),
+                      (pts[2].0, pts[2].1, e + k * pts[2].2)]);
+        }
+    }
+    if (got - want).abs() > 0.01 * want.abs() + 0.5 {
+        return (Vec::new(), Vec::new(), Vec::new());   // (the skeleton did not cover the outline: the other roof)
+    }
+    for t3 in out.iter_mut() {
+        for q in t3.iter_mut() {
+            if (q.2 - e).abs() < 1e-9 {
+                if let Some(o) = orig.iter().find(|o| (o.0 - q.0).abs() < 5e-4 && (o.1 - q.1).abs() < 5e-4) {
+                    q.0 = o.0;
+                    q.1 = o.1;
+                }
+            }
+        }
+    }
+    for t3 in out {
+        // (cut at the cap: the part over it flat at zcap)
+        let below: Vec<(f64, f64, f64)> = clip_z(&t3, zcap, true);
+        let above: Vec<(f64, f64, f64)> = clip_z(&t3, zcap, false);
+        for (poly, flat) in [(below, false), (above, true)] {
+            if poly.len() < 3 { continue; }
+            for i in 1..poly.len() - 1 {
+                let mut tr = [poly[0], poly[i], poly[i + 1]];
+                if flat { for q in tr.iter_mut() { q.2 = zcap; } }
+                // the triangle's slope: z = z0 + gx x + gy y
+                let (a, b, c) = (tr[0], tr[1], tr[2]);
+                let (ux, uy, uz) = (b.0 - a.0, b.1 - a.1, b.2 - a.2);
+                let (vx, vy, vz) = (c.0 - a.0, c.1 - a.1, c.2 - a.2);
+                let nz = ux * vy - uy * vx;
+                if nz.abs() < 1e-9 { continue; }
+                let gx = -(uy * vz - uz * vy) / nz;
+                let gy = -(uz * vx - ux * vz) / nz;
+                for q in tr { tri.extend_from_slice(&[q.0, q.1, q.2]); }
+                grad.extend_from_slice(&[gx, gy]);
+            }
+        }
+    }
+    // the gables' walls, under the cap (over it the roof is flat: the wall stops there too)
+    for g in gables {
+        let mut t3 = [(g[0].0, g[0].1, e), (g[1].0, g[1].1, e), (g[2].0, g[2].1, e + k * g[2].2)];
+        for q in t3.iter_mut().take(2) {
+            if let Some(o) = orig.iter().find(|o| (o.0 - q.0).abs() < 5e-4 && (o.1 - q.1).abs() < 5e-4) {
+                q.0 = o.0;
+                q.1 = o.1;
+            }
+        }
+        let below = clip_z(&t3, zcap, true);
+        for i in 1..below.len().saturating_sub(1) {
+            for q in [below[0], below[i], below[i + 1]] { gab.extend_from_slice(&[q.0, q.1, q.2]); }
+        }
+    }
+    (tri, grad, gab)
 }
 
 /// buildings._roof's hipped roof over any outline (and its courtyards) by the straight skeleton: outer (n, 2), holes
@@ -769,110 +883,9 @@ pub fn skeleton_roof<'py>(py: Python<'py>, outer: PyReadonlyArray2<'py, f64>, ho
         let v = a.as_array();
         (0..v.nrows()).map(|i| (v[[i, 0]], v[[i, 1]])).collect()
     };
-    let area = |r: &[P]| -> f64 { (0..r.len()).map(|i| r[i].0 * r[(i + 1) % r.len()].1 - r[(i + 1) % r.len()].0 * r[i].1).sum::<f64>() / 2.0 };
-    let mut o = rd(&outer);
+    let o = rd(&outer);
     let hs: Vec<Vec<P>> = holes.iter().map(|h| rd(h)).collect();
-    let (tri, grad, gab) = py.detach(move || {
-        if area(&o) < 0.0 { o.reverse(); }
-        let mut loops = vec![o.clone()];
-        let mut want = area(&o);
-        for mut h in hs {
-            if h.len() < 3 { continue; }
-            if area(&h) > 0.0 { h.reverse(); }
-            want += area(&h);
-            loops.push(h);
-        }
-        let mut tri: Vec<f64> = Vec::new();
-        let mut grad: Vec<f64> = Vec::new();
-        let mut gab: Vec<f64> = Vec::new();
-        let orig: Vec<P> = loops.iter().flatten().copied().collect();
-        // (a tenth of a millimetre's nudge per corner, the same every build: an L's arm walls meet at the very time
-        // its reflex corner reaches the far wall, and the vertex left between two opposite edges has no bisector;
-        // the eave's corners are put back on the outline below)
-        for (li, lp) in loops.iter_mut().enumerate() {
-            for (i, q) in lp.iter_mut().enumerate() {
-                let h = ((li * 7919 + i * 104729) as f64 * 12.9898).dsin() * 43758.5453;
-                let (a, b) = (h.fract(), (h * 1.618).fract());
-                q.0 += (a - 0.5) * 2e-4;
-                q.1 += (b - 0.5) * 2e-4;
-            }
-        }
-        let Some((faces, gables)) = skeleton_faces(&loops, gable) else { return (tri, grad, gab) };
-        let zcap = if cap > 0.0 { e + cap } else { f64::INFINITY };
-        let mut got = 0.0;
-        let mut out: Vec<[(f64, f64, f64); 3]> = Vec::new();
-        for f0 in &faces {
-            // (simultaneous events leave a node twice: consecutive copies dropped)
-            let mut f: Vec<(f64, f64, f64)> = Vec::with_capacity(f0.len());
-            for q in f0 {
-                if f.last().map_or(true, |l: &(f64, f64, f64)| (l.0 - q.0).abs() > 1e-7 || (l.1 - q.1).abs() > 1e-7) {
-                    f.push(*q);
-                }
-            }
-            while f.len() > 1 && (f[0].0 - f[f.len() - 1].0).abs() <= 1e-7 && (f[0].1 - f[f.len() - 1].1).abs() <= 1e-7 {
-                f.pop();
-            }
-            if f.len() < 3 { continue; }
-            let xy: Vec<P> = f.iter().map(|q| (q.0, q.1)).collect();
-            if area(&xy) <= 1e-9 { continue; }
-            for t in ear_clip_bridged(&xy) {
-                let pts = [f[t[0] as usize], f[t[1] as usize], f[t[2] as usize]];
-                got += area(&[(pts[0].0, pts[0].1), (pts[1].0, pts[1].1), (pts[2].0, pts[2].1)]);
-                out.push([(pts[0].0, pts[0].1, e + k * pts[0].2), (pts[1].0, pts[1].1, e + k * pts[1].2),
-                          (pts[2].0, pts[2].1, e + k * pts[2].2)]);
-            }
-        }
-        if (got - want).abs() > 0.01 * want.abs() + 0.5 {
-            return (Vec::new(), Vec::new(), Vec::new());   // (the skeleton did not cover the outline: the other roof)
-        }
-        for t3 in out.iter_mut() {
-            for q in t3.iter_mut() {
-                if (q.2 - e).abs() < 1e-9 {
-                    if let Some(o) = orig.iter().find(|o| (o.0 - q.0).abs() < 5e-4 && (o.1 - q.1).abs() < 5e-4) {
-                        q.0 = o.0;
-                        q.1 = o.1;
-                    }
-                }
-            }
-        }
-        for t3 in out {
-            // (cut at the cap: the part over it flat at zcap)
-            let below: Vec<(f64, f64, f64)> = clip_z(&t3, zcap, true);
-            let above: Vec<(f64, f64, f64)> = clip_z(&t3, zcap, false);
-            for (poly, flat) in [(below, false), (above, true)] {
-                if poly.len() < 3 { continue; }
-                for i in 1..poly.len() - 1 {
-                    let mut tr = [poly[0], poly[i], poly[i + 1]];
-                    if flat { for q in tr.iter_mut() { q.2 = zcap; } }
-                    // the triangle's slope: z = z0 + gx x + gy y
-                    let (a, b, c) = (tr[0], tr[1], tr[2]);
-                    let (ux, uy, uz) = (b.0 - a.0, b.1 - a.1, b.2 - a.2);
-                    let (vx, vy, vz) = (c.0 - a.0, c.1 - a.1, c.2 - a.2);
-                    let nz = ux * vy - uy * vx;
-                    if nz.abs() < 1e-9 { continue; }
-                    let gx = -(uy * vz - uz * vy) / nz;
-                    let gy = -(uz * vx - ux * vz) / nz;
-                    for q in tr { tri.extend_from_slice(&[q.0, q.1, q.2]); }
-                    grad.extend_from_slice(&[gx, gy]);
-                }
-            }
-        }
-        // the gables' walls, under the cap (over it the roof is flat: the wall stops there too)
-        for g in gables {
-            let mut t3 = [(g[0].0, g[0].1, e), (g[1].0, g[1].1, e), (g[2].0, g[2].1, e + k * g[2].2)];
-            for q in t3.iter_mut().take(2) {
-                if let Some(o) = orig.iter().find(|o| (o.0 - q.0).abs() < 5e-4 && (o.1 - q.1).abs() < 5e-4) {
-                    q.0 = o.0;
-                    q.1 = o.1;
-                }
-            }
-            let below = clip_z(&t3, zcap, true);
-            for i in 1..below.len().saturating_sub(1) {
-                for q in [below[0], below[i], below[i + 1]] { gab.extend_from_slice(&[q.0, q.1, q.2]); }
-            }
-        }
-        (tri, grad, gab)
-    });
+    let (tri, grad, gab) = py.detach(move || skeleton_roof_core(o, hs, k, e, cap, gable));
     let m = grad.len() / 2;
     let g = gab.len() / 3;
     (numpy::ndarray::Array2::from_shape_vec((m * 3, 3), tri).unwrap().into_pyarray(py),

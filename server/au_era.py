@@ -21,6 +21,7 @@ import numpy as np
 
 import dmath
 import dnp
+import fast
 
 BANDS = ("pre1890", "1890-1915", "1915-45", "1945-65", "1965-80", "1980-2000", "2000+")
 # per band: normalised distance d', footprint m2, gap m, street bend deg/km
@@ -140,101 +141,19 @@ def _box_sum(grid, r):
     return c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]
 
 
-def _gaps(xy, owner, n_feat):
-    """Per feature: the distance (m) from its wall points to the nearest wall point of another feature (GAP_SEARCH_M
-    and up: inf)."""
-    key = np.floor(xy / GAP_BIN_M).astype(np.int64)
-    kx0, ky0 = key[:, 0].min(), key[:, 1].min()
-    W = int(key[:, 0].max() - kx0) + 3
-    lin = (key[:, 0] - kx0 + 1) * W + (key[:, 1] - ky0 + 1)
-    order = np.argsort(lin, kind="stable")
-    sl = lin[order]
-    best = np.full(len(xy), np.inf)
-    for dx in (-1, 0, 1):
-        for dy in (-1, 0, 1):
-            q = lin + dx * W + dy
-            a = np.searchsorted(sl, q, "left")
-            b = np.searchsorted(sl, q, "right")
-            cnt = b - a
-            tot = int(cnt.sum())
-            if tot == 0:
-                continue
-            src = np.repeat(np.arange(len(xy)), cnt)
-            off = np.arange(tot) - np.repeat(np.cumsum(cnt) - cnt, cnt)
-            dst = order[np.repeat(a, cnt) + off]
-            other = owner[src] != owner[dst]
-            src, dst = src[other], dst[other]
-            if not len(src):
-                continue
-            d = dnp.hypot(xy[src, 0] - xy[dst, 0], xy[src, 1] - xy[dst, 1])
-            st = np.flatnonzero(np.r_[True, src[1:] != src[:-1]])     # (src ascends: each point's run, min per run)
-            u = src[st]
-            best[u] = np.minimum(best[u], np.minimum.reduceat(d, st))
-    out = np.full(n_feat, np.inf)
-    np.minimum.at(out, owner, best)
-    out[out > GAP_SEARCH_M] = np.inf
-    return out
-
-
-def _wall_points(ll, s, e, kx, ky, lon0, lat0, pick):
-    """Points along the first rings of features `pick` (every corner, then every GAP_STEP_M) and their owners."""
-    pick = np.asarray(pick, np.int64)
-    if not len(pick):
-        return np.zeros((0, 2)), np.zeros(0, np.int64)
-    # every pick's ring at once (the same per-vertex and per-segment numbers as one ring at a time, in pick order)
-    nv = e[pick] - s[pick]
-    vs = np.cumsum(nv) - nv
-    vi = np.repeat(s[pick] - vs, nv) + np.arange(int(nv.sum()))
-    x = (ll[vi, 0] - lon0) * kx
-    y = (ll[vi, 1] - lat0) * ky
-    last = np.zeros(len(vi), bool)
-    last[(vs + nv - 1)[nv > 0]] = True
-    a = np.flatnonzero(~last)                       # segment starts (not a ring's last vertex)
-    dx, dy = x[a + 1] - x[a], y[a + 1] - y[a]
-    L = dnp.hypot(dx, dy)
-    m = np.maximum(1, np.ceil(L / GAP_STEP_M).astype(np.int64))
-    seg = np.repeat(np.arange(len(L)), m)
-    t = (np.arange(int(m.sum())) - np.repeat(np.cumsum(m) - m, m)) / np.repeat(m, m)
-    owner = np.repeat(pick, nv)[a]
-    pts = np.stack([x[a][seg] + t * dx[seg], y[a][seg] + t * dy[seg]], 1)
-    return pts, owner[seg]
-
-
 def _bend_grid(rf, kx, ky, lon0, lat0, gx0, gy0, shape):
-    """(bend degrees, street m) per GRID_M bin of the streets in road layer rf."""
-    bend = np.zeros(shape)
-    length = np.zeros(shape)
+    """(bend degrees, street m) per GRID_M bin of the streets in road layer rf (Rust: earthfast.au_era_bend, 702)."""
     if rf is None or not len(rf.part_off) - 1:
-        return bend, length
+        return np.zeros(shape), np.zeros(shape)
     cls = rf.attrs.get("class")
-    ll = np.asarray(rf.lonlat, np.float64)
-    co = np.asarray(rf.coord_off, np.int64)
-    ro = np.asarray(rf.ring_off, np.int64)
-    po = np.asarray(rf.part_off, np.int64)
-    for i in range(len(po) - 1):
-        if cls is None or str(cls[i]) not in STREET_CLASSES:
-            continue
-        for r in range(ro[po[i]], ro[po[i + 1]]):
-            p = ll[co[r]:co[r + 1]]
-            if len(p) < 2:
-                continue
-            x = (p[:, 0] - lon0) * kx
-            y = (p[:, 1] - lat0) * ky
-            dx, dy = np.diff(x), np.diff(y)
-            L = dnp.hypot(dx, dy)
-            mx, my = (x[:-1] + x[1:]) / 2, (y[:-1] + y[1:]) / 2
-            bx = np.clip(np.floor(mx / GRID_M).astype(np.int64) - gx0, 0, shape[0] - 1)
-            by = np.clip(np.floor(my / GRID_M).astype(np.int64) - gy0, 0, shape[1] - 1)
-            np.add.at(length, (bx, by), L)
-            ok = L > 1.0
-            if ok.sum() >= 2:
-                h = dnp.arctan2(dy[ok], dx[ok])
-                t = np.abs((np.diff(h) + math.pi) % (2 * math.pi) - math.pi)
-                t = np.where(t > math.radians(2.0), np.degrees(t), 0.0)
-                vx, vy = x[1:][ok][:-1], y[1:][ok][:-1]      # the vertex each turn is at
-                np.add.at(bend, (np.clip(np.floor(vx / GRID_M).astype(np.int64) - gx0, 0, shape[0] - 1),
-                                 np.clip(np.floor(vy / GRID_M).astype(np.int64) - gy0, 0, shape[1] - 1)), t)
-    return bend, length
+    nf = len(rf.part_off) - 1
+    street = np.zeros(nf, bool) if cls is None else np.array([str(c) in STREET_CLASSES for c in cls[:nf]], bool)
+    return fast._ef.au_era_bend(np.ascontiguousarray(np.asarray(rf.lonlat, np.float64)),
+                                np.ascontiguousarray(np.asarray(rf.coord_off, np.int64)),
+                                np.ascontiguousarray(np.asarray(rf.ring_off, np.int64)),
+                                np.ascontiguousarray(np.asarray(rf.part_off, np.int64)), street, float(kx), float(ky),
+                                float(lon0), float(lat0), GRID_M, int(gx0), int(gy0), (int(shape[0]), int(shape[1])),
+                                math.radians(2.0))
 
 
 def of_layer(bf, rf, state):
@@ -256,24 +175,17 @@ def of_layer(bf, rf, state):
     lon0 = float(ll[:, 0].min() + ll[:, 0].max()) / 2
     kx, ky = 111320.0 * dmath.cos(math.radians(lat0)), 110540.0
     cls = bf.attrs.get("class")
-    # area and centre of every first ring
-    A = np.zeros(n)
-    cx = np.zeros(n)
-    cy = np.zeros(n)
+    # area and centre of every first ring, and each one's wall-to-wall gap (Rust: earthfast.au_era_outlines, 702)
+    fast.require(702, "au_era_outlines")
     idx = np.nonzero(good)[0]
-    for i in idx:
-        r = ll[s[i]:e[i]]
-        x = (r[:, 0] - lon0) * kx
-        y = (r[:, 1] - lat0) * ky
-        A[i] = abs(float((x[:-1] * y[1:]).sum() - (x[1:] * y[:-1]).sum())) / 2
-        cx[i], cy[i] = float(x[:-1].mean()), float(y[:-1].mean())
+    A, cx, cy, gap = fast._ef.au_era_outlines(np.ascontiguousarray(ll), np.ascontiguousarray(s, np.int64),
+                                             np.ascontiguousarray(e, np.int64), np.ascontiguousarray(idx, np.int64),
+                                             float(kx), float(ky), lon0, lat0, GAP_STEP_M, GAP_BIN_M, GAP_SEARCH_M)
     house = good & (A >= HOUSE_AREA[0]) & (A <= HOUSE_AREA[1])
     if cls is not None:
         house &= np.array([str(c or "").lower() in HOUSE_CLASSES for c in cls])
     if not house.any():
         return out
-    xy, owner = _wall_points(ll, s, e, kx, ky, lon0, lat0, idx)
-    gap = _gaps(xy, owner, n)
     # neighbourhood means on the grid
     gx = np.floor(cx / GRID_M).astype(np.int64)
     gy = np.floor(cy / GRID_M).astype(np.int64)
