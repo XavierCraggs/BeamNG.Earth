@@ -8,6 +8,8 @@
 - **Stairs** for raised houses, including switchback stairs on steep lots.
 - **Vegetation** from NVIS 7.0 (rainforest, eucalypt woodland, mallee, grassland) and the long dry grass ground.
 - **Roads:** AU line markings, signs, guide posts, signalised junctions with pedestrian lanterns, AU speed limits.
+- **Mapped OpenStreetMap features on in Australia:** trees with Australian genera, mapped ground, speed humps, turning circles, gates and cattle grids, mapped fences (timber paling, barbed-wire farm fences on rural runs) and pool fences, mapped rooftop solar.
+- **Reflective signs, guide post reflectors and road lines** at night, **cat's eyes** on main roads, double-sided chevrons on two-way bends.
 - **Post boxes** in the Australia Post pillar box style, and payphones.
 - The heavy house geometry runs in Rust, so AU suburbs load about as fast as upstream.
 
