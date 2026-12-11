@@ -108,7 +108,7 @@ def code_inputs(release):
     return {"cip": [FORMAT, CONTENT], "pipeline": mapdata.VERSION, "layer_versions": dict(mapdata.LAYER_VERSIONS),
             "overture": release, "mapsrc": pmtiles.source_key() if mapdata.MAP_SOURCE == "pmtiles" else "parquet",
             "pmtiles": pmtiles.FORMAT, "worldcover": maprasters.WORLDCOVER_RELEASE, "canopy": maprasters.CHM_RELEASE,
-            "osm_columns": list(osmtags.COLUMNS), "osm_poi": mapdata.OSM_POI_VERSION,
+            "osm_columns": list(osmtags.COLUMNS), "osm_poi": mapdata.CIP_OSM_POI_VERSION,
             "lidar": lidarz.lkey_doc(), "lidar_gaps": bool(roads.LIDAR_GAPS_ON),
             "dem": [dem.ELEVATION_ID, dem.SOURCE_ID, dem.source_cache_id()]}
 
