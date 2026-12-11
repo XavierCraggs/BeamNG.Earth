@@ -233,7 +233,8 @@
     "folder": {"type": "str"},
     "camera": {"type": "dict", "optional": true},
     "aim": {"type": "dict", "optional": true},
-    "player": {"type": "dict", "optional": true}
+    "player": {"type": "dict", "optional": true},
+    "log_lines": {"type": "int", "optional": true}
    }
   },
   "report_saved": {
