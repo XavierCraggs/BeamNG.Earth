@@ -19,6 +19,10 @@ import json
 import os
 import uuid
 
+try:        # (first: numpy's AVX-512 kernels held back before anything imports numpy, tools/npyfirst.py)
+    import npyfirst  # noqa: E402,F401
+except ImportError:
+    pass
 import numpy as np
 
 from build_rail_crossing_props import OUT, Mesh, write_dae

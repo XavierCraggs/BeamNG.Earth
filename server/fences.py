@@ -815,7 +815,7 @@ def _pool_rect(xy):
             continue
         ax = e / ln
         ay = np.array([-ax[1], ax[0]])
-        u, t = xy @ ax, xy @ ay
+        u, t = dnp.matmul(xy, ax), dnp.matmul(xy, ay)
         area = float((u.max() - u.min()) * (t.max() - t.min()))
         if best is None or area < best[0] - 1e-9:
             best = (area, ax, ay, float(u.min()), float(u.max()), float(t.min()), float(t.max()))
