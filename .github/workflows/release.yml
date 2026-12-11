@@ -8,9 +8,11 @@
 # a development build's update check looks at these pre-releases.
 name: release
 
+# fork (AU test release): a push to the AU test release branch builds both and makes a DRAFT pre-release
+# (AU_TAG below), published by hand once tested (upstream: push to [main, dev])
 on:
   push:
-    branches: [main, dev]
+    branches: [claude/project-thread-ynz9co]
   workflow_dispatch:
     inputs:
       release:
@@ -29,6 +31,8 @@ concurrency:
 # (the tests start servers through the launcher: never usage reports from CI, telemetry.py)
 env:
   BNE_TELEMETRY: "off"
+  AU_TAG: v1.11.3-beta-au.1
+  AU_NAME: 1.11.3-beta-AU
 
 jobs:
   quality:
@@ -44,34 +48,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: v
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           v=$(tr -d '[:space:]' < VERSION)
-          dev=false
-          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/dev" ]; then
-            # a development build: the beta's version and a number that only goes up ("1.7.2-beta.dev.37")
-            case "$v" in *-*) v="$v.dev.${{ github.run_number }}";; *) v="$v-dev.${{ github.run_number }}";; esac
-            dev=true
-          fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          echo "dev=$dev" >> "$GITHUB_OUTPUT"
-          if gh release view "v$v" >/dev/null 2>&1; then exists=1; else exists=0; fi
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            [ "${{ inputs.release }}" = "true" ] && [ $exists = 0 ] && pub=true || pub=false
-          else
-            [ $exists = 0 ] && pub=true || pub=false
-            echo "build=$pub" >> "$GITHUB_OUTPUT"
-          fi
-          echo "publish=$pub" >> "$GITHUB_OUTPUT"
-          echo "VERSION $v, release exists: $exists, publish: $pub"
+          echo "dev=false" >> "$GITHUB_OUTPUT"
+          echo "build=true" >> "$GITHUB_OUTPUT"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          echo "VERSION $v: the AU test build, a draft release $AU_TAG"
 
-  # The thunder grain bank (native/weathersynth/assets/grains -> thunder_grains.bin, bank v3: 15.3 MB of raw i16): packed ONCE
-  # here and handed to both platform jobs, so the AppImage and the .exe bundle byte-identical files. The pack decodes
-  # the committed Ogg grains with ffmpeg's own Vorbis decoder (-c:a vorbis, float output; the i16 rounding is
-  # weathersynth's); the decoder is Ubuntu 22.04's ffmpeg package, its version logged, and a sha256 other than the
-  # committed one (packed with ffmpeg n9.0.2) is a warning: the sound is the same within a few LSB, but say so.
   grains:
     needs: [check, quality]
     if: needs.check.outputs.build == 'true'
@@ -326,159 +310,20 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: out
-      - name: Publish the development build v${{ needs.check.outputs.version }}
-        if: needs.check.outputs.dev == 'true'
+      - name: The AU test build's draft release (${{ env.AU_TAG }})
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v=${{ needs.check.outputs.version }}
-          printf '%s\n' "$v" > VERSION
-          python3 tools/package.py --beammp
-          prev=$(gh release list --limit 50 --json tagName,isPrerelease \
-                 -q '[.[] | select(.isPrerelease and (.tagName | test("dev\\.[0-9]+$")))][0].tagName' || true)
-          if [ -n "$prev" ] && git rev-parse -q --verify "refs/tags/$prev" >/dev/null; then range="$prev..$GITHUB_SHA"
-          else range="-20 $GITHUB_SHA"; fi
-          {
-            echo "> [!WARNING]"
-            echo "> **Development build.** This version is built automatically from the \`dev\` branch and has **not been"
-            echo "> thoroughly tested**: expect bugs, and things may change or break between builds. For a tested version,"
-            echo "> use the latest beta release. Please report problems on [Discord](https://discord.gg/tgf) or in the"
-            echo "> GitHub issues, with this version number ($v)."
-            echo
-            echo "**Download** the file for your system (Windows: \`BeamNG.Earth-$v.exe\`, Linux:"
-            echo "\`BeamNG.Earth-$v-x86_64.AppImage\`), run it, and it does the rest. A development build's update"
-            echo "check offers the next development build (or the next beta, when that is newer)."
-            echo
-            echo "### Changes since ${prev:-the last builds}"
-            git log --no-merges --format='%s' $range | grep -v '^VERSION ' \
-              | awk '{ if (length($0) > 200) $0 = substr($0, 1, 197) "..."; print "- " $0 }'
-            if [ -n "$prev" ]; then
-              echo
-              echo "Full list of changes: https://github.com/${{ github.repository }}/compare/$prev...v$v"
-            fi
-          } > notes.md
-          # every release's notes end with the launch steps (the user, 2026-11-04)
-          { echo; echo "---"; echo; python3 tools/release_notes.py --launch-only "$v"; } >> notes.md
-          gh release create "v$v" out/linux/* out/windows/* dist/BeamNG.Earth-BeamMP-Server-*.zip \
-            --target "$GITHUB_SHA" --title "BeamNG.Earth $v (development build)" --notes-file notes.md --prerelease
-          # only the newest DEV_KEEP development builds stay (the releases page has no filter: the betas got lost among
-          # them, and the in-game update check reads the newest 30 releases only)
-          DEV_KEEP=3
-          gh release list --limit 200 --json tagName,isPrerelease,createdAt \
-            | jq -r --argjson keep "$DEV_KEEP" '[.[] | select(.isPrerelease and (.tagName | test("dev\\.[0-9]+$")))]
-                | sort_by(.createdAt) | reverse | .[$keep:][] | .tagName' \
-            | while read -r old; do gh release delete "$old" --yes --cleanup-tag || true; done
-          # Older development builds stay downloadable from ONE release, "Development builds (archive)" (tag
-          # dev-builds; the user, 2026-11-09: "easier for players to access older versions without filling up the
-          # releases page"): each build's Windows .exe and Linux AppImage are added to it, its notes list the builds
-          # newest first with their links, and only the newest ARCH_KEEP builds' files are kept. Not a version tag:
-          # the in-game update check skips it (updates.parse). Never fails the build.
-          ARCH=dev-builds; ARCH_KEEP=60
-          (
-            set -e
-            if ! gh release view "$ARCH" >/dev/null 2>&1; then
-              echo "Older development builds." > arch.md
-              gh release create "$ARCH" --target "$GITHUB_SHA" --title "Development builds (archive)" \
-                --notes-file arch.md --prerelease --latest=false
-            fi
-            gh release upload "$ARCH" out/windows/*.exe out/linux/*.AppImage --clobber
-            # (the builds by their version, newest first; files past the newest ARCH_KEEP builds removed)
-            gh release view "$ARCH" --json assets -q '.assets[].name' \
-              | sed -nE 's/^BeamNG\.Earth-(.+)(\.exe|-x86_64\.AppImage)$/\1/p' | sort -u -V -r > arch_versions.txt
-            tail -n +$((ARCH_KEEP + 1)) arch_versions.txt | while read -r old; do
-              for f in "BeamNG.Earth-$old.exe" "BeamNG.Earth-$old-x86_64.AppImage"; do
-                gh release delete-asset "$ARCH" "$f" --yes || true
-              done
-            done
-            base="https://github.com/${{ github.repository }}/releases/download/$ARCH"
-            {
-              echo "> [!WARNING]"
-              echo "> **Development builds** from the \`dev\` branch, not thoroughly tested. For a tested version use the"
-              echo "> latest beta release. The newest is also the top \"development build\" pre-release."
-              echo
-              echo "Older development builds, newest first (the last $ARCH_KEEP are kept). Download the file for your"
-              echo "system and run it; the changes of each build are in the \`dev\` branch's history."
-              echo
-              echo "| Build | Windows | Linux |"
-              echo "|---|---|---|"
-              head -n "$ARCH_KEEP" arch_versions.txt | while read -r ver; do
-                echo "| $ver | [BeamNG.Earth-$ver.exe]($base/BeamNG.Earth-$ver.exe) | [AppImage]($base/BeamNG.Earth-$ver-x86_64.AppImage) |"
-              done
-              echo
-              echo "---"
-              echo
-              python3 tools/release_notes.py --launch-only "$v"
-            } > arch.md
-            gh release edit "$ARCH" --notes-file arch.md --prerelease --latest=false
-          ) || echo "::warning::the development builds archive was not updated"
-      - name: Publish v${{ needs.check.outputs.version }}
-        if: needs.check.outputs.dev != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          v=${{ needs.check.outputs.version }}
-          python3 tools/package.py --beammp
-          pre=""
-          case "$v" in *preview*|*alpha*|*rc*) pre="--prerelease";; esac     # preserve upstream: betas are full releases
-          cat > notes.md <<EOF
-          **Download** the file for your system, run it, and it does the rest: it installs the mod into BeamNG.drive,
-          starts the world server and starts the game. Then pick **Freeroam > BeamNG.Earth**.
-
-          - **Windows:** \`BeamNG.Earth-$v.exe\` (Windows may warn about an unknown app: More info > Run anyway)
-          - **Linux:** \`BeamNG.Earth-$v-x86_64.AppImage\` (make it executable: right-click > Properties, or
-            \`chmod +x\`). It starts the native game with the grass patch, no Steam launch options needed.
-          - **Hosting:** \`BeamNG.Earth-BeamMP-Server-$v.zip\` contains the Earth client mod and server plugin to install into a dedicated BeamMP server. Obtain the BeamMP server executable from its official releases; the player app's world companion is not the dedicated BeamMP server.
-
-          Steam must be running. Closing the game stops the server. See the README for details.
-          EOF
-          # the release's own CHANGELOG section (the TLDR table, the changes) and the launch steps: the notes were left off
-          # 1.11.1 by hand (the user, 2026-12-05: "make sure you don't miss adding the change log again"). A version with no
-          # CHANGELOG section keeps the short notes above and says so in the run (a warning), it never blocks the release.
-          if python3 tools/release_notes.py "$v" > full-notes.md 2> full-notes.err; then
-            mv full-notes.md notes.md
-          else
-            echo "::warning::CHANGELOG.md has no section for $v ($(tail -n 1 full-notes.err)); the release has only the short notes, add the changelog by hand"
-            { echo; echo "---"; echo; python3 tools/release_notes.py --launch-only "$v"; } >> notes.md
+          mkdir -p up
+          for f in out/windows/*.exe; do cp "$f" "up/BeamNG.Earth-$AU_NAME.exe"; done
+          for f in out/linux/*.AppImage; do cp "$f" "up/BeamNG.Earth-$AU_NAME-x86_64.AppImage"; done
+          ls -l up
+          # (a draft has no tag yet: an earlier draft of the same name is replaced; a published one is never touched)
+          gh release list --limit 50 --json tagName,isDraft,name -q '.[] | select(.isDraft and .tagName == env.AU_TAG) | .tagName' \
+            | while read -r t; do gh release delete "$t" --yes || true; done
+          if gh release view "$AU_TAG" --json isDraft -q .isDraft 2>/dev/null | grep -q false; then
+            echo "::error::$AU_TAG is already published: bump AU_TAG"; exit 1
           fi
-          gh release create "v$v" out/linux/* out/windows/* dist/BeamNG.Earth-BeamMP-Server-*.zip --target "$GITHUB_SHA" --title "BeamNG.Earth $v" \
-            --notes-file notes.md --generate-notes $pre
+          gh release create "$AU_TAG" up/* --draft --prerelease --target "$GITHUB_SHA" \
+            --title "BeamNG.Earth ${{ needs.check.outputs.version }}: Australia test build" --notes-file .github/au-release-notes.md
 
-  # the BeamMP server as a container image (docker/Dockerfile: the Linux host bundle), ghcr.io/<owner>/beamng.earth-server:
-  # a release tagged with its version and latest (next: a preview); a development build as dev only (the releases keep 3
-  # of those, the registry would keep every one)
-  container:
-    needs: [check, release]
-    runs-on: ubuntu-latest
-    # (the server image is extra: a failure here never marks a release that is already published as failed)
-    continue-on-error: true
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v7
-      - name: Development build's version
-        if: needs.check.outputs.dev == 'true'
-        run: printf '%s\n' "${{ needs.check.outputs.version }}" > VERSION
-      - id: tags
-        run: |
-          image="ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/beamng.earth-server"
-          v=${{ needs.check.outputs.version }}
-          if [ "${{ needs.check.outputs.dev }}" = "true" ]; then tags="$image:dev"
-          else
-            case "$v" in *preview*|*alpha*|*rc*) moving=next;; *) moving=latest;; esac
-            tags="$image:$v,$image:$moving"
-          fi
-          echo "tags=$tags" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/Dockerfile
-          build-args: VERSION=${{ needs.check.outputs.version }}
-          tags: ${{ steps.tags.outputs.tags }}
-          push: true
