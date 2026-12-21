@@ -14,7 +14,8 @@
           1.0
         ],
         "metallicFactor": 0.1,
-        "roughnessFactor": 0.3
+        "roughnessFactor": 0.3,
+        "retroreflectivity": 0.8
       },
       {},
       {},
@@ -75,7 +76,8 @@
       {
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_au_tboard.dds",
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.3
+        "roughnessFactor": 0.3,
+        "retroreflectivity": 0.8
       },
       {},
       {},

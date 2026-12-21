@@ -663,9 +663,10 @@ class MapData:
         # the weekly station shards (railtags.StationTags: fuel and charging stations, capacity, charge points)
         self.station_tags = railtags.StationTags(cache_dir, self.fetcher) if railtags.STATIONS_ON else None
         import drivefeat                # (the mapped driving features' weekly shards: only with a switch that reads them)
-        if drivefeat.SHARDS:
+        if drivefeat.SHARDS or drivefeat.AU:   # (Australia's own read them there: drivefeat.at)
             import drivetags
             self.drive_tags = drivetags.DriveTags(cache_dir, self.fetcher)
+            self._drive_au_only = not drivefeat.SHARDS     # (only Australia's switch: its cells alone read them)
             drivetags.DEFAULT[:] = [self.drive_tags]
         import regionaldata
         regionaldata.configure(cache_dir, self.fetcher)     # (PR #505's regional scenery data, fetched on demand)
@@ -781,6 +782,11 @@ class MapData:
         t = getattr(self, "drive_tags", None)
         if t is None or layer != "roads" or feats is None or not len(feats):
             return
+        if getattr(self, "_drive_au_only", False):     # (BNE_DRIVE_AU alone: outside Australia no shard is read)
+            import climate
+            lat, lon = _key(key).center()
+            if not (climate.box_australia(lat, lon) and climate.in_australia(lat, lon)):
+                return
         built = t.version()
         if built is None or feats.__dict__.get("_drive_built") == built:
             return

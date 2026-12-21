@@ -55,7 +55,7 @@ class DataTest(unittest.TestCase):
                 row(SYD, 4, 40, 10, "charging_station")]
         self.assertEqual([p["id"] for p in gs._osm_points(SYD, [rows])], [3])
         self.assertEqual([p["id"] for p in gs._osm_points(SYD, [rows], amenity="charging_station")], [4])
-        self.assertEqual([p["kind"] for p in sa.points(SYD, [rows])], ["telephone", "post_box"])
+        self.assertEqual([p["kind"] for p in sa.points(SYD, [rows])], ["telephone"], "post boxes: areaprops'")
 
 
 class GatingTest(unittest.TestCase):
@@ -63,12 +63,12 @@ class GatingTest(unittest.TestCase):
         self.assertEqual(len(sa.points(SYD, [[row(SYD, 1, 10, 10)]])), 1)
         self.assertEqual(sa.points(LON, [[row(LON, 1, 10, 10)]]), [])
         self.assertEqual(sa.shapes_at(51.5, -0.12), [])
-        self.assertEqual(len(sa.shapes_at(-33.87, 151.2)), 2)
+        self.assertEqual(len(sa.shapes_at(-33.87, 151.2)), 1)
 
     def test_duplicates_merged_and_deterministic(self):
         rows = [row(SYD, 5, 10, 10), row(SYD, 3, 11.5, 10), row(SYD, 9, 30, 10), row(SYD, 4, 10.5, 10, "post_box")]
         a = sa.points(SYD, [rows])
-        self.assertEqual([p["id"] for p in a], ["telephone:3", "telephone:9", "post_box:4"], "lowest id kept, kinds apart")
+        self.assertEqual([p["id"] for p in a], ["telephone:3", "telephone:9"], "lowest id kept, post boxes not here")
         self.assertEqual(a, sa.points(SYD, [list(reversed(rows))]))
 
 
@@ -102,7 +102,7 @@ class TileTest(unittest.TestCase):
         osm = [row(SYD, 1, 100.0, 101.0), row(SYD, 2, 150.0, 130.0, "post_box"), row(SYD, 3, 50.0, 160.0),   # (in a building)
                row(SYD, 4, 300.0, 130.0)]                                                                    # (the next tile)
         recs, skip = gs.tile_sites(SYD, 0, 0, self.md(SYD, osm), flat)
-        self.assertEqual(sorted(r["id"] for r in recs), ["amen:post_box:2", "amen:telephone:1"])
+        self.assertEqual(sorted(r["id"] for r in recs), ["amen:telephone:1"])
         self.assertEqual(skip, frozenset())
         ph = {r["id"]: r for r in recs}["amen:telephone:1"]
         self.assertTrue(ph["props"][0]["shape"].endswith("bne_au_payphone.dae") and ph["areas"] == [])

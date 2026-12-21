@@ -858,7 +858,11 @@ STREET_MODELS = {   # kind: (group in North America, group elsewhere, height (No
     "bikestand": ("bikestand", "bikestand", 1.16, 1.0, 90.0),
     "recyclebin": ("recyclebin", "recyclebin", 1.48, 0.8, 90.0),
 }
-STREET_H = {"hydrant": 1.5, "hydrant_eu": 0.79, "postbox_us": 1.56, "postbox_eu": 1.60}
+STREET_REGION = {   # (kind, country): (group, yaw added) in place of STREET_MODELS' there: Australia's red pillar box
+    # (tools/build_au_street_amenities.py, its front to local -Y), not Europe's pole-mounted Poste box
+    ("postbox", "AU"): ("postbox_au", 90.0),
+}
+STREET_H = {"hydrant": 1.5, "hydrant_eu": 0.79, "postbox_us": 1.56, "postbox_eu": 1.60, "postbox_au": 1.27}
 STREET_REACH_M = 25.0           # a road this near turns the item toward it
 SIDEWALK_M = 6.0                # an item this near a carriageway's edge stands on the sidewalk (CURB_H up)
 CURB_H = 0.15
@@ -945,7 +949,8 @@ def street_rows(frame, box, md, elev, roads=(), country=None, keys=None, mapped_
     shown = [p for p in pts if not p[1]]
     if not shown:
         return []
-    na = _country(frame, box, country) in NA
+    cc = _country(frame, box, country)
+    na = cc in NA
     seg = _segments(roads)
     fast.require(NATIVE, "places.street_points")
     rows = []
@@ -962,6 +967,7 @@ def street_rows(frame, box, md, elev, roads=(), country=None, keys=None, mapped_
             if not mine:
                 continue
         group = g_na if na else g_eu
+        group, yaw_add = STREET_REGION.get((kind, cc), (group, yaw_add))
         height = h if h is not None else STREET_H[group]
         z = _z(frame, elev, got[:, 0], got[:, 1])
         for (_k, _h, fid, _x, _y, tags), (x, y, toward, edge), zz in zip(mine, got.tolist(), z.tolist()):

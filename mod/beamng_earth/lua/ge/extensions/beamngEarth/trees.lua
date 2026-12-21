@@ -614,6 +614,14 @@ M.CATALOG.au_guidepost_red = { { '/levels/beamng_earth/art/shapes/beamngEarth/bn
 M.CATALOG.au_guidepost_white = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_guidepost_white', 1.05 } }
 M.GROUP_MAX_M.au_guidepost_red = 800
 M.GROUP_MAX_M.au_guidepost_white = 800
+-- Australia's cat's eyes (server catseyes.py, tools/build_au_catseyes.py): 18 mm studs on the lines, the reflector on the
+-- face towards the traffic (local -X; yellow2 on both ends); wheels roll over them; seen out to 500 m (their glow)
+for _, g in ipairs({ 'au_rpm_white', 'au_rpm_red', 'au_rpm_yellow', 'au_rpm_yellow2' }) do
+  M.CATALOG[g] = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_' .. g, 0.018 } }
+  M.GROUP_MAX_M[g] = 500
+  M.NO_COLLIDE[g] = true
+  M.ONE_SPELLING[g] = true
+end
 -- Australia's yellow diamond curve / turn warning signs (server warnsigns.py, tools/build_au_warnsigns.py): 2.56 m, the face
 -- to local -Y (the traffic it warns) on a post behind it, like Sweden's signs; few, so one spelling each and seen from 400 m
 local AU_WARN = '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_warn_'
@@ -633,7 +641,7 @@ M.ONE_SPELLING.au_tboard = true
 -- Australia's chevron alignment markers, Wrong Way Go Back and gravel road signs (server auroadsigns.py,
 -- tools/build_au_roadsigns.py): each at 1:1 (its model's height), the face to local -Y (the traffic it faces), few, so one spelling
 for _, s in ipairs({ { 'au_chevron_l', 'chevron_l', 1.6, 300 }, { 'au_chevron_r', 'chevron_r', 1.6, 300 },
-  { 'au_wrongway', 'wrongway', 2.1, 400 }, { 'au_gravel', 'gravel', 2.5, 400 } }) do
+  { 'au_chevron_2', 'chevron_2', 1.6, 300 }, { 'au_wrongway', 'wrongway', 2.1, 400 }, { 'au_gravel', 'gravel', 2.5, 400 } }) do
   M.CATALOG[s[1]] = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_' .. s[2], s[3] } }
   M.GROUP_MAX_M[s[1]] = s[4]
   M.ONE_SPELLING[s[1]] = true
@@ -644,6 +652,14 @@ for _, g in ipairs({ 'au_fence_monument', 'au_fence_woodland', 'au_fence_surfmis
     'au_fence_dune', 'au_fence_paling_pine', 'au_fence_paling_grey' }) do
   M.CATALOG[g] = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_' .. g, 1.8 } }
   M.GROUP_MAX_M[g] = 150
+  M.ONE_SPELLING[g] = true
+end
+-- ... the waist-high paling (front fences, mapped low fences), the rural star-picket and barbed-wire farm fence (server
+-- buildings.au_fence / fences.au_rows), 5.4 m along x, and the black tubular pool fence (fences.au_pool_rows, 2.4 m):
+-- 1.2 m high, their own models so a low fence keeps its length
+for _, g in ipairs({ 'au_fence_paling_low_pine', 'au_fence_paling_low_grey', 'au_fence_farm', 'au_pool_fence' }) do
+  M.CATALOG[g] = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_' .. g, 1.2 } }
+  M.GROUP_MAX_M[g] = g == 'au_fence_farm' and 120 or 150
   M.ONE_SPELLING[g] = true
 end
 -- ... and the concrete pole of Australia's main roads' lines (server furniture.pole_group): 9.2 m, the cross-arm along x at
@@ -661,6 +677,11 @@ M.GROUP_MAX_M.au_signal_mast = 500
 M.ONE_SPELLING.au_giveway = true
 M.ONE_SPELLING.au_signal = true
 M.ONE_SPELLING.au_signal_mast = true
+-- ... and the pedestrian post at each end of a signalised crosswalk (server aujunctions.ped_rows): its lantern facing across
+-- the road, the push button on the footpath side
+M.CATALOG.au_ped = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_ped', 3.2 } }
+M.GROUP_MAX_M.au_ped = 300
+M.ONE_SPELLING.au_ped = true
 M.CATALOG.giveway_b1 = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_giveway_b1', 2.30 } }   -- (Sweden's yellow give-way)
 M.GROUP_MAX_M.giveway_b1 = 300
 -- Sweden's signs (server sesigns.py, tools/build_median_props.py's SE_SIGNS): their shapes, heights and how far out they show.
@@ -797,6 +818,8 @@ for _, g in ipairs({ 'portcrane', 'caravan', 'towercrane' }) do M.ONE_SPELLING[g
 M.CATALOG.hydrant_eu = { { IT .. 'buildings/italy_clutter_fire_hydrant', 0.79 } }
 M.CATALOG.postbox_eu = { { IT .. 'buildings/italy_clutter_mailboxstand', 1.60 } }
 M.CATALOG.postbox_us = { { WCA .. 'objects/postbox_blue', 1.56 } }
+-- Australia's red pillar box (tools/build_au_street_amenities.py, the server's STREET_REGION), its front to local -Y
+M.CATALOG.postbox_au = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_postbox', 1.27 } }
 M.CATALOG.bikestand = { { ECA .. 'clutter/clutter_city_bike_stand', 1.16 } }
 M.CATALOG.recyclebin = { { JV .. 'misc/s_recyclebin_brown', 1.48 } }
 -- obstruction lights on tall roofs (server places.warning_rows: West Coast USA's red marker light, emissive) and the
@@ -811,7 +834,7 @@ for _, g in ipairs({ 'warnlight', 'jetfan', 'jetfan_rotor' }) do
   M.ONE_SPELLING[g] = true
   M.NO_COLLIDE[g] = true
 end
-for _, g in ipairs({ 'hydrant_eu', 'postbox_eu', 'postbox_us', 'bikestand', 'recyclebin' }) do
+for _, g in ipairs({ 'hydrant_eu', 'postbox_eu', 'postbox_us', 'postbox_au', 'bikestand', 'recyclebin' }) do
   M.GROUP_MAX_M[g] = 250
   M.ONE_SPELLING[g] = true
 end
@@ -840,7 +863,7 @@ end
 local isBarrierStock = M.isBarrier
 function M.isBarrier(g)
   return isBarrierStock(g) or (g ~= nil and (g:sub(1, 8) == 'au_warn_' or g == 'au_tboard'
-    or g:sub(1, 11) == 'au_chevron_' or g == 'au_wrongway' or g == 'au_gravel'))
+    or g:sub(1, 11) == 'au_chevron_' or g == 'au_wrongway' or g == 'au_gravel' or g:sub(1, 7) == 'au_rpm_'))
 end
 
 -- the Vienna Convention's round km/h signs: their shapes and how far out they show (CATALOG, GROUP_MAX_M)
@@ -1219,6 +1242,7 @@ local function setup()
   end
   pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/golf_flag.materials.json')
   pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/au_guideposts.materials.json')
+  pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/au_catseyes.materials.json')   -- cat's eyes
   pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/au_streetscape.materials.json')  -- fences, pole
   pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/au_warnsigns.materials.json')   -- warning signs
   pcall(loadJsonMaterialsFile, '/levels/beamng_earth/art/shapes/beamngEarth/au_tboard.materials.json')      -- T-junction board

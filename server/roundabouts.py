@@ -241,6 +241,10 @@ def entry_marks(roads_list, signals, country, priority, crosswalks, left_hand=Fa
     if str(country or "").upper() in TEETH_COUNTRIES:
         teeth, _gone = markings.give_way_lines(arms, crosswalks, left_hand)
         return list(teeth), {}
+    if str(country or "").upper() == "AU":         # (AS 1742.2's Give Way line: 0.30 m, 0.60 m dashes and gaps)
+        import aujunctions
+        dashes, cuts = aujunctions.give_way_dashes(arms, crosswalks, left_hand)
+        return list(dashes), cuts
     dashes, cuts = markings.wait_lines(arms, crosswalks, left_hand)
     if str(country or "").upper() in DOUBLE_COUNTRIES:
         moved = [(fid, sp, _from(line, DOUBLE_GAP_M), wide) for fid, sp, line, wide in arms]

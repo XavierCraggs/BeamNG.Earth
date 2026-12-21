@@ -147,6 +147,9 @@ def materials():
         out[k] = {"name": k, "mapTo": k, "class": "Material", "version": 1.5, "persistentId": pid(k),
                   "Stages": [{"baseColorFactor": [*col, 1.0], "metallicFactor": met, "roughnessFactor": rough},
                              {}, {}, {}]}
+    # retroreflective sheeting (AS 1742 / AS/NZS 1906.1): lights up in headlights at night, no light source
+    for name, r in {'bne_au_warn_yellow': 0.8}.items():
+        out[name]["Stages"][0]["retroreflectivity"] = r
     with open(os.path.join(OUT, "au_warnsigns.materials.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=2)
 

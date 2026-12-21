@@ -175,6 +175,50 @@
       {}
     ]
   },
+  "bne_au_amen_paint": {
+    "name": "bne_au_amen_paint",
+    "mapTo": "bne_au_amen_paint",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "78286417-6ad8-5523-a1ac-ab3b4a3efe83",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.42,
+          0.025,
+          0.025,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.62
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_au_amen_plinth": {
+    "name": "bne_au_amen_plinth",
+    "mapTo": "bne_au_amen_plinth",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "fa3f6307-0a14-5db2-b088-bd4f83708e8d",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.1,
+          0.1,
+          0.1,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.8
+      },
+      {},
+      {},
+      {}
+    ]
+  },
   "bne_au_amen_glass": {
     "name": "bne_au_amen_glass",
     "mapTo": "bne_au_amen_glass",
@@ -214,6 +258,23 @@
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_au_amen_icons.dds",
         "metallicFactor": 0.0,
         "roughnessFactor": 0.4
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_au_postbox": {
+    "name": "bne_au_postbox",
+    "mapTo": "bne_au_postbox",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "1e3300bc-6c2d-5e90-b816-6ca822ad6f2f",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_au_postbox.dds",
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.6
       },
       {},
       {},

@@ -185,8 +185,10 @@ class RegionStyleTest(unittest.TestCase):
         # the tints are multipliers: 0..1, the sheds' and barns' keep the shared ones
         for k in (*[f"{bld.ROOF_COLORBOND}|q{i}" for i in range(13)], *[f"{bld.ROOF_QTILE}|q{i}" for i in range(4)]):
             self.assertTrue(all(0.0 <= v <= 1.0 for v in bld.LOOKS[k][1]), k)
+        # (Australia's sheds and barns: corrugated Colorbond / zincalume at its own repeat, AU_SHED_ROOFS, 2026-12-06)
         barn = bld.plan(rect(0, 0, 12, 20), {"class": "barn"}, lat=-27.47, lon=153.02)
-        self.assertNotIn("|q", barn.roof_mat)
+        self.assertIn(barn.roof_mat.split("|")[1], bld.AU_SHED_ROOFS)
+        self.assertTrue(barn.roof_mat.startswith(bld.ROOF_COLORBOND))
 
     def test_other_regions_roofs_unchanged(self):
         """build() of buildings outside Queensland (every region's style, tagged metal / tile roofs, custom roof colours,
@@ -309,7 +311,8 @@ class RegionStyleTest(unittest.TestCase):
     def test_queensland_gable_ends_scope(self):
         """Only gabled Queensland roofs carry a gable look; the other roofs and every other region have none; the new
         looks are on existing materials (nothing added to MATERIALS)."""
-        self.assertEqual(len(bld.MATERIALS), 45)       # (upstream dev's materials first, the two Queensland roofs last)
+        self.assertEqual(len(bld.MATERIALS), 46)       # (upstream dev's materials first, the two Queensland roofs, then
+        self.assertEqual(bld.MATERIALS[-1], bld.LACE)   # the attached houses' cast-iron lace last)
         for h in self.houses(-27.47, 153.02, n=300):
             self.assertEqual(h.gable is not None, h.roof == "gabled" and (bool(h.wall) or h.band is bld.BAND_BRICK), h.roof)
             if h.gable:
@@ -529,10 +532,16 @@ class HighSetTest(unittest.TestCase):
                                  "no stock door prop (its own steps and rails) at a raised door: the leaf is in the mesh")
                 m = bld.Mesh()
                 bld._hs_stair(m, spec, hs, bld.drawn_ring(spec), bld._Looks(spec.seed))
-                P = m.arrays()[0]
-                self.assertAlmostEqual(float(P[:, 2].max()), top, places=6, msg="down from the door's level")
+                P, _uv, T, _M, C = m.arrays()
+                lk = bld._Looks(spec.seed)
+                rail = {lk[bld.HS_RAIL][1], lk[bld.HS_RAIL_TIMBER][1]}
+                steps = [t for t in range(len(T)) if tuple(int(v) for v in C[T[t][0]]) not in rail]
+                self.assertAlmostEqual(float(P[T[steps]][:, :, 2].max()), top, places=6, msg="down from the door's level")
+                self.assertGreater(len(steps), 0)
                 self.assertLess(float(P[:, 2].min()), 0.0, "to the ground in front of the low side")
-                self.assertLess(m.n, 8 * bld.HS_MAX_STEPS + 4 + 60, "a modest number of vertices")
+                if top - float(P[:, 2].min()) > bld.HS_RAIL_MIN_M + bld.HS_BURY_M:     # (handrails: over the steps)
+                    self.assertAlmostEqual(float(P[:, 2].max()), top + bld.HS_RAIL_H, delta=bld.HS_RAIL_W)
+                self.assertLess(m.n, 8 * bld.HS_MAX_STEPS + 4 + 60 + 200, "a modest number of vertices (+ the rails)")
                 if porch:           # (the deck's own stumps / screen under it)
                     pm = bld.Mesh()
                     bld._porch(pm, spec, hs.floor, bld._Looks(spec.seed), hs)
@@ -4667,6 +4676,10 @@ class TankTest(unittest.TestCase):
         top = float(np.asarray(P)[:, 2].max())
         self.assertAlmostEqual(top, sp.height + 0.12 * 20.0, delta=0.6)
         self.assertIsNotNone(bld.collision_mesh([(sp, 0.0, 0.0)]))
+
+    def test_a_storage_tanks_height_is_not_the_rain_tanks(self):
+        """The houses' rain tank height had the same name and made every unmapped storage tank 2 diameters tall."""
+        self.assertEqual((bld.TANK_H, bld.RAIN_TANK_H), (0.6, 2.0))
 
     def test_a_silo_and_what_is_not_a_tank(self):
         silo = bld.plan(self.ring(4.0), {"class": "silo"})
