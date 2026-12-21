@@ -2,6 +2,7 @@
 High-resolution (1 km) Koppen-Geiger maps for 1901-2099, Scientific Data 10, 724 (CC BY 4.0), its 1991-2020 map at
 0.1 degrees (koppen_1991_2020_0p1.png beside the modules: 3600 x 1800 from 180 W, 90 N; 0 the sea, 1-30 as their
 legend: 1-3 A tropical, 4-7 B arid, 8-16 C temperate, 17-28 D cold, 29-30 E polar)."""
+import functools
 import os
 import threading
 
@@ -84,8 +85,9 @@ def _au_load():
                               max(e[:, 0].max(), e[:, 2].max()), max(e[:, 1].max(), e[:, 3].max())))
                 codes.append(code)
                 segs.append(np.ascontiguousarray(e.T))
-            fast.require(704, "AuStates")
-            _au = (codes, fast._ef.AuStates(segs, np.array(boxes, np.float64)))
+            fast.require(706, "AuStates")
+            _au = (codes, fast._ef.AuStates(segs, np.array(boxes, np.float64), float(AU_GRID), AU_LAT, AU_LON,
+                                            AU_OFFSHORE_KM / 111.0 * 1.3, AU_OFFSHORE_KM))
     return _au
 
 
@@ -95,9 +97,16 @@ def _au_index(lat, lon):
     every ring, so holes count), else the nearest within AU_OFFSHORE_KM (Rust: earthfast.AuStates.index)."""
     codes, states = _au_load()
     la, lo = np.broadcast_arrays(np.asarray(lat, np.float64), np.asarray(lon, np.float64))
-    idx = states.index(np.ascontiguousarray(la.ravel()), np.ascontiguousarray(lo.ravel()), float(AU_GRID), AU_LAT,
-                       AU_LON, AU_OFFSHORE_KM / 111.0 * 1.3, AU_OFFSHORE_KM)
+    idx = states.index(np.ascontiguousarray(la.ravel()), np.ascontiguousarray(lo.ravel()))
     return idx.reshape(la.shape), codes
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def _au_cell(j, i):
+    """the state's code of the 1/AU_GRID degree cell (j, i) (None: none)."""
+    codes, states = _au_load()
+    k = states.one(j / AU_GRID, i / AU_GRID)
+    return codes[k] if k >= 0 else None
 
 
 def au_state(lat, lon):
@@ -108,8 +117,7 @@ def au_state(lat, lon):
     if np.ndim(lat) == 0 and np.ndim(lon) == 0:
         if lat is None or lon is None or not (AU_LAT[0] <= lat <= AU_LAT[1] and AU_LON[0] <= lon <= AU_LON[1]):
             return None
-        i, codes = _au_index(np.array([float(lat)]), np.array([float(lon)]))
-        return codes[i[0]] if i[0] >= 0 else None
+        return _au_cell(round(float(lat) * AU_GRID), round(float(lon) * AU_GRID))      # (ties to even, as the kernel's)
     idx, codes = _au_index(lat, lon)
     if not (idx >= 0).any():
         return np.full(idx.shape, None, object)     # (the whole block outside: no per-point object lookup)
@@ -117,13 +125,6 @@ def au_state(lat, lon):
 
 
 AU_BOX = (-44.5, 112.0, -9.0, 154.5)       # (south, west, north, east): every state and territory, its islands
-
-
-def box_australia(lat, lon):
-    """Whether any of (lat, lon) (scalars or arrays) falls in Australia's box (AU_BOX): the cheap test before the
-    state lookup, so places elsewhere pay one comparison."""
-    lat, lon = np.asarray(lat, np.float64), np.asarray(lon, np.float64)
-    return bool(np.any((lat >= AU_BOX[0]) & (lat <= AU_BOX[2]) & (lon >= AU_BOX[1]) & (lon <= AU_BOX[3])))
 
 
 def in_australia(lat, lon):
@@ -149,3 +150,13 @@ def dry_australia(lat, lon):
     if box.any():
         out[box] = ~np.isin(koppen_grid(np.asarray(lat)[box], np.asarray(lon)[box]), AU_GREEN)
     return out
+
+
+def au_plan(lat, lon, red, savanna_lon, layers, cane):
+    """earthfast.AuPlan of the samples lat, lon (arrays of one shape, float64, contiguous): the cells of the climate map,
+    the vegetation layers and the states' outlines they meet, each looked up once (surface.py reads a sample's rules from
+    its cell); None where all lie outside Australia (one pass for the arrays' extremes). red, savanna_lon, layers, cane:
+    surface's own."""
+    fast.require(706, "au_plan")
+    return fast._ef.au_plan(_au_load()[1], lat, lon, AU_BOX, _load(), RES, bytes(AU_GREEN), bytes(red), savanna_lon,
+                            layers, cane)

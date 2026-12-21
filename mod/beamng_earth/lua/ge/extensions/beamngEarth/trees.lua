@@ -608,13 +608,13 @@ M.GROUP_MAX_M.jersey_end = 4000
 M.GROUP_MAX_M.cable = 1500
 M.CATALOG.kantstolpe = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_kantstolpe', 1.05 } }   -- (Sweden's post)
 M.GROUP_MAX_M.kantstolpe = 800
--- Australia's guide posts (server kantstolpar.py, tools/build_au_guideposts.py): 1.05 m, a red reflector on the face
+-- Australia's guide posts (server auroadside.py, tools/build_au_guideposts.py): 1.05 m, a red reflector on the face
 -- towards the traffic (local -X) and a white one on the back, or the white way round (a post on a driver's right).
 M.CATALOG.au_guidepost_red = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_guidepost_red', 1.05 } }
 M.CATALOG.au_guidepost_white = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_guidepost_white', 1.05 } }
 M.GROUP_MAX_M.au_guidepost_red = 800
 M.GROUP_MAX_M.au_guidepost_white = 800
--- Australia's yellow diamond curve / turn warning signs (server warnsigns.py, tools/build_au_warnsigns.py): 2.56 m, the face
+-- Australia's yellow diamond curve / turn warning signs (server auroadside.py, tools/build_au_warnsigns.py): 2.56 m, the face
 -- to local -Y (the traffic it warns) on a post behind it, like Sweden's signs; few, so one spelling each and seen from 400 m
 local AU_WARN = '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_warn_'
 M.CATALOG.au_warn_curve_l = { { AU_WARN .. 'curve_l', 2.56 } }
@@ -625,12 +625,12 @@ for _, g in ipairs({ 'au_warn_curve_l', 'au_warn_curve_r', 'au_warn_turn_l', 'au
   M.GROUP_MAX_M[g] = 400
   M.ONE_SPELLING[g] = true
 end
--- Australia's T-junction chevron board (server tboards.py, tools/build_au_tboard.py): 4.8 m x 0.9 m on five posts, 1.7 m
+-- Australia's T-junction chevron board (server auroadside.py, tools/build_au_tboard.py): 4.8 m x 0.9 m on five posts, 1.7 m
 -- high, the face to local -Y (the driver coming up the road that ends at the T); few, so one spelling, seen from 400 m
 M.CATALOG.au_tboard = { { '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_tboard', 1.7 } }
 M.GROUP_MAX_M.au_tboard = 400
 M.ONE_SPELLING.au_tboard = true
--- Australia's chevron alignment markers, Wrong Way Go Back and gravel road signs (server auroadsigns.py,
+-- Australia's chevron alignment markers, Wrong Way Go Back and gravel road signs (server auroadside.py,
 -- tools/build_au_roadsigns.py): each at 1:1 (its model's height), the face to local -Y (the traffic it faces), few, so one spelling
 for _, s in ipairs({ { 'au_chevron_l', 'chevron_l', 1.6, 300 }, { 'au_chevron_r', 'chevron_r', 1.6, 300 },
   { 'au_wrongway', 'wrongway', 2.1, 400 }, { 'au_gravel', 'gravel', 2.5, 400 } }) do

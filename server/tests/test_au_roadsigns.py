@@ -1,5 +1,5 @@
 """Australia's roadside signs: chevron alignment markers, Wrong Way Go Back, gravel road, T-junction boards
-(tboards) and curve / turn warnings (warnsigns): where they stand."""
+and curve / turn warnings (auroadside): where they stand."""
 import sys
 import unittest
 from pathlib import Path
@@ -7,12 +7,11 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import auroadsigns  # noqa: E402
+import auroadside  # noqa: E402
+import blockworker  # noqa: E402
 import motesfri  # noqa: E402
 import guardrails  # noqa: E402
 import roads  # noqa: E402
-import tboards  # noqa: E402
-import warnsigns  # noqa: E402
 
 
 class Frame:
@@ -43,9 +42,18 @@ def bend(radius, deg=90.0, lead=300.0, step=5.0):
     return np.c_[pts, np.zeros(len(pts))]
 
 
-def rows(near, country="AU", box=BOX):
-    got = auroadsigns.tile_rows(Frame, near, box, lambda la, lo: la * 0 + 5.0, country)
-    return np.array(got).reshape(-1, 17)
+def level(la, lo):
+    return la * 0 + 5.0
+
+
+def furniture(near, groups, box=BOX, mapped=()):
+    """The rows of these groups (their names' starts) among the posts and signs of roads near."""
+    got = auroadside.furniture_rows(Frame, auroadside.read(near), box, level, mapped)
+    return np.array([r for r in got if guardrails.GROUPS[r[0]].startswith(groups)]).reshape(-1, 17)
+
+
+def rows(near, box=BOX):
+    return furniture(near, ("au_chevron", "au_wrongway", "au_gravel"), box)
 
 
 def group(r):
@@ -85,8 +93,11 @@ class ChevronTest(unittest.TestCase):
         self.assertEqual(len(rows(self.curve(SPEC._replace(cls="residential", kmh=50.0)))), 0, "a slow minor road")
 
     def test_other_countries_have_none(self):
-        self.assertEqual(len(rows(self.curve(), country="SE")), 0)
-        self.assertEqual(len(rows(self.curve(), country=None)), 0)
+        got = {c: len(blockworker._au_roadside_rows(Frame, self.curve(), BOX, level, c, [], [], 0, 0)) for c in ("AU", "SE", None)}
+        self.assertGreater(got.pop("AU"), 0)
+        self.assertEqual(got, {"SE": 0, None: 0})
+
+    def test_a_fast_road_of_any_class_has_them(self):
         self.assertGreater(len(rows(self.curve(SPEC._replace(cls="residential", kmh=80.0)))), 0, "AU: a fast road of any class")
 
     def test_a_roundabout_has_none(self):
@@ -106,7 +117,7 @@ class ChevronTest(unittest.TestCase):
         got = rows(near)
         self.assertLess(len(got), len(base))
         pos = np.c_[got[:, 1], got[:, 2]]
-        self.assertTrue((motesfri._distance(pos, side[2][:, :2]) > auroadsigns.CAM_JUNCTION_M).all())
+        self.assertTrue((motesfri._distance(pos, side[2][:, :2]) > 30.0).all())
 
     def test_the_tile_that_owns_the_point_keeps_it(self):
         whole = rows(self.curve())
@@ -133,8 +144,8 @@ class WrongWayTest(unittest.TestCase):
         self.assertEqual(len(r), 1)
         self.assertEqual(group(r[0]), "au_wrongway")
         # beside the ramp's last metres, on the driver's left (-X going north), clear of the ordinary road
-        self.assertAlmostEqual(r[0, 1], -(2.5 + auroadsigns.WW_OUT_M), places=2)
-        self.assertAlmostEqual(r[0, 2], 200.0 - (4.5 + auroadsigns.WW_BACK_M), places=1)
+        self.assertAlmostEqual(r[0, 1], -(2.5 + 2.0), places=2)
+        self.assertAlmostEqual(r[0, 2], 200.0 - (4.5 + 4.0), places=1)
         # facing back down the ramp's end: the traffic entering it the wrong way travels south
         self.assertEqual(np.round(r[0, 11:13], 3).tolist(), [0.0, -1.0])
 
@@ -147,7 +158,6 @@ class WrongWayTest(unittest.TestCase):
     def test_a_two_way_or_an_ordinary_link_or_another_country_has_none(self):
         self.assertEqual(len(rows(self.exit_ramp(ramp=self.RAMP._replace(oneway=False, dir=0)))), 0)
         self.assertEqual(len(rows(self.exit_ramp(ramp=self.RAMP._replace(cls="secondary")))), 0, "a slip lane")
-        self.assertEqual(len(rows(self.exit_ramp(), country="SE")), 0)
 
 
 class GravelTest(unittest.TestCase):
@@ -162,8 +172,8 @@ class GravelTest(unittest.TestCase):
         r = rows(self.change())
         self.assertEqual(len(r), 1, "one way only")
         self.assertEqual(group(r[0]), "au_gravel")
-        self.assertAlmostEqual(r[0, 1], -auroadsigns.GRAVEL_BACK_M, places=2)
-        self.assertAlmostEqual(r[0, 2], 4.5 + auroadsigns.GRAVEL_OUT_M, places=2)     # (the driver's left going east)
+        self.assertAlmostEqual(r[0, 1], -40.0, places=2)
+        self.assertAlmostEqual(r[0, 2], 4.5 + 2.0, places=2)     # (the driver's left going east)
         self.assertEqual(np.round(r[0, 11:13], 3).tolist(), [1.0, 0.0], "facing the traffic going east onto the gravel")
 
     def test_one_way_roads_only_where_traffic_heads_onto_the_gravel(self):
@@ -173,7 +183,6 @@ class GravelTest(unittest.TestCase):
     def test_other_surfaces_and_places_have_none(self):
         self.assertEqual(len(rows(self.change(unpaved=SPEC))), 0, "sealed to sealed")
         self.assertEqual(len(rows(self.change(sealed=SPEC._replace(urban=True)))), 0)
-        self.assertEqual(len(rows(self.change(), country="SE")), 0)
         dirt = self.change(unpaved=self.GRAVEL._replace(kind="dirt"))
         self.assertEqual(len(rows(dirt)), 1)
 
@@ -184,9 +193,8 @@ class GravelTest(unittest.TestCase):
         self.assertEqual(len(rows(near)), 0)
 
 
-def trows(near, country="AU", box=BOX):
-    got = tboards.tile_rows(Frame, near, box, lambda la, lo: la * 0 + 5.0, country)
-    return np.array(got).reshape(-1, 17)
+def trows(near, box=BOX):
+    return furniture(near, "au_tboard", box)
 
 
 def t_junction(angle=90.0, spec_a=SPEC, spec_b=SPEC):
@@ -197,17 +205,17 @@ def t_junction(angle=90.0, spec_a=SPEC, spec_b=SPEC):
 
 
 class TBoardTest(unittest.TestCase):
-    """tboards: the T-junction chevron boards."""
+    """The T-junction chevron boards."""
 
     def test_a_t_has_one_board_on_the_far_side_facing_the_driver(self):
         r = trows(t_junction())
         self.assertEqual(len(r), 1)
         self.assertEqual(group(r[0]), "au_tboard")
-        self.assertAlmostEqual(r[0, 2], 4.5 + tboards.FAR_M, places=2)      # (B's half width + 3 m past A's end)
+        self.assertAlmostEqual(r[0, 2], 4.5 + 3.0, places=2)      # (B's half width + 3 m past A's end)
         # A runs north (+Y) to the T: the board faces back down it
         self.assertEqual(np.round(r[0, 11:13], 3).tolist(), [0.0, 1.0])
         flipped = [(f, s, p * np.array([1.0, -1.0, 1.0]), w) for f, s, p, w in t_junction()]
-        self.assertAlmostEqual(trows(flipped)[0, 2], -(4.5 + tboards.FAR_M), places=2, msg="the far side whichever way A runs")
+        self.assertAlmostEqual(trows(flipped)[0, 2], -(4.5 + 3.0), places=2, msg="the far side whichever way A runs")
 
     def test_a_cross_road_or_an_end_to_end_join_has_none(self):
         self.assertEqual(len(trows(t_junction() + [("c", SPEC, line((0.0, 0.0), (0.0, 200.0)), 12.0)])), 0)
@@ -216,8 +224,6 @@ class TBoardTest(unittest.TestCase):
 
     def test_gating_town_country_class_and_angle(self):
         self.assertEqual(len(trows(t_junction(spec_a=SPEC._replace(urban=True)))), 0)
-        self.assertEqual(len(trows(t_junction(), country="SE")), 0)
-        self.assertEqual(len(trows(t_junction(), country=None)), 0)
         self.assertEqual(len(trows(t_junction(spec_a=SPEC._replace(cls="motorway")))), 0)
         self.assertEqual(len(trows(t_junction(45.0))), 0)
         self.assertEqual(len(trows(t_junction(70.0))), 1)
@@ -238,9 +244,8 @@ class TBoardTest(unittest.TestCase):
         self.assertEqual(len(trows(t_junction(), box=(-100.0, -100.0, 100.0, 0.0))), 0)
 
 
-def wrows(near, country="AU", mapped=()):
-    got = warnsigns.tile_rows(Frame, near, BOX, lambda la, lo: la * 0 + 5.0, country, mapped)
-    return np.array(got).reshape(-1, 17)
+def wrows(near, mapped=()):
+    return furniture(near, "au_warn", mapped=mapped)
 
 
 def names(r):
@@ -260,7 +265,7 @@ def bend_road(radius, degrees, lead=400.0, tail=400.0, left=True):
 
 
 class WarnSignTest(unittest.TestCase):
-    """warnsigns: the curve and turn warning signs."""
+    """The curve and turn warning signs."""
 
     def test_a_straight_and_a_gentle_bend_have_none_a_moderate_one_by_the_speed(self):
         self.assertEqual(len(wrows([("a", SPEC, bend_road(400.0, 60.0), 12.0)])), 0, "400 m radius is not sharp")
@@ -274,7 +279,7 @@ class WarnSignTest(unittest.TestCase):
         self.assertEqual(set(by), {"au_warn_curve_l", "au_warn_curve_r"}, "the other way it bends right")
         fwd = by["au_warn_curve_l"]
         self.assertAlmostEqual(fwd[1], -150.0, delta=6.0, msg="150 m before the bend at 100 km/h")
-        self.assertAlmostEqual(fwd[2], 4.5 + warnsigns.OUT_M, places=2, msg="on the driver's left")
+        self.assertAlmostEqual(fwd[2], 4.5 + 2.0, places=2, msg="on the driver's left")
         self.assertEqual(np.round(fwd[8:10], 3).tolist(), [0.0, -1.0], "faces the traffic going +X")
 
     def test_a_square_turn_is_a_turn_sign(self):
@@ -287,7 +292,6 @@ class WarnSignTest(unittest.TestCase):
 
     def test_only_rural_sealed_numbered_roads_in_australia(self):
         road = bend_road(100.0, 70.0)
-        self.assertEqual(len(wrows([("a", SPEC, road, 12.0)], "NZ")), 0)
         for sp in (SPEC._replace(urban=True), SPEC._replace(kmh=60.0), SPEC._replace(kind="gravel"),
                    SPEC._replace(cls="motorway"), SPEC._replace(cls="residential")):
             self.assertEqual(len(wrows([("a", sp, road, 12.0)])), 0, str(sp))

@@ -1,5 +1,5 @@
 """build_au_guideposts.py: Australia's guide posts (mod/.../art/shapes/beamngEarth/bne_au_guidepost_red.dae and
-bne_au_guidepost_white.dae, au_guideposts.materials.json), placed by server/kantstolpar.py (Queensland).
+bne_au_guidepost_white.dae, au_guideposts.materials.json), placed by server/auroadside.py (Queensland).
 
     python tools/build_au_guideposts.py
 

@@ -50,6 +50,6 @@ dimensions used. Left-hand traffic is assumed throughout.
 ## Tools and tests
 
 `tools/build_au_*.py` build the sign and streetscape models and the data shards; each is reproducible from its public
-source. Tests: `server/tests/test_au_roadsigns.py`, `test_au_streetscape.py`, `test_au_traffic.py`, `test_aurails.py`,
-`test_nature_strips.py`, `test_streetamenities.py`, `test_nostopping.py` and the Australian cases in `test_markings.py`,
+source. Tests: `server/tests/test_au_roadsigns.py`, `test_au_streetscape.py`, `test_au_traffic.py`, `test_aurails.py`, `test_au_guideposts.py`,
+`test_au_work.py` (how much work the Australian parts do, counted), `test_nature_strips.py`, `test_streetamenities.py`, `test_nostopping.py` and the Australian cases in `test_markings.py`,
 `test_speed_signs.py`, `test_buildings.py`, `test_surface.py` and `test_vegetation.py`.

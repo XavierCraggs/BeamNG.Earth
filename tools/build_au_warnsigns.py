@@ -1,5 +1,5 @@
 """build_au_warnsigns.py: Australia's yellow diamond warning signs (mod/.../art/shapes/beamngEarth/bne_au_warn_*.dae,
-au_warnsigns.materials.json), placed by server/warnsigns.py (Queensland).
+au_warnsigns.materials.json), placed by server/auroadside.py (Queensland).
 
     python tools/build_au_warnsigns.py
 

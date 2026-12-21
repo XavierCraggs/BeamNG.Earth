@@ -31,7 +31,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 import climate      # Australian lawns (dry_australia)
-import vegclass     # the palettes' ground cover (au_cover)
+import vegclass     # the palettes' ground cover (au_ground)
 import beaches
 import fast
 import dmath
@@ -47,7 +47,7 @@ log = logging.getLogger("earthd.surface")
 
 VERSION = 6   # 2 = Australian lawns (LAWN_SHARE_AU), 3 = red soils and sugarcane (RED_DIRT, CANE),
               # 4 = + Australian roundabout islands mown grass (ISLAND_GRASS_AU); 5 = Australia is the state outlines (climate.au_state);
-              # 6 = the vegetation palettes' ground (au_cover, DRY_LONG); (nothing keys on it yet)
+              # 6 = the vegetation palettes' ground (au_ground, DRY_LONG); (nothing keys on it yet)
 # (TerrainMaterial name, BeamNG ground model). Index 15 is the level's own dirt material: the default, and the one every
 # block had before. An all-zero sample of an imported mask set falls to the later layer on ties
 # (docs/research/2026-10-10-world-data-sources.md §4.4), so a block's listing ends with DIRT (used_materials).
@@ -90,7 +90,7 @@ MATERIALS = (
     # Australia (appended after New Zealand's, so no existing mask changes its name; masks written only where a sample uses them)
     ("bngEarthGroundRedDirt", "DIRT_DUSTY"),      # the red / ochre soil of the dry inland and the west (au_ground)
     ("bngEarthGroundCane", "GRASS"),              # sugarcane: Queensland's coastal cropland (cane_belt; groundcover.lua)
-    ("bngEarthGroundDryLong", "GRASS"),           # long dry grass, green in the wet season: the woodlands' and grasslands' ground (au_cover)
+    ("bngEarthGroundDryLong", "GRASS"),           # long dry grass, green in the wet season: the woodlands' and grasslands' ground (au_ground)
 )
 ASPHALT, GRASS, DUSTY, LOOSE, ROCK, SNOW, MUD, COBBLE, LAWN, \
     GOLF_ROUGH, GOLF_FAIRWAY, GOLF_GREEN, GOLF_BUNKER, PAVERS, BRICK, DIRT, \
@@ -167,57 +167,37 @@ def _may_be_cane(lat, lon):
     return CANE_LAT[0] - 0.1 <= la <= CANE_LAT[1] + 0.1 and 140.0 <= lo <= 154.5
 
 
-def red_soil(lat, lon):
-    """True where Australian bare ground is red or ochre: the arid classes and the savanna west of RED_SAVANNA_LON; the
-    coast and the south-east stay brown. Pure; False outside Australia."""
-    lat = np.asarray(lat, np.float64)
-    lon = np.asarray(lon, np.float64)
-    out = np.zeros(lat.shape, bool)
-    box = climate.in_australia(lat, lon)
-    if box.any():
-        k = climate.koppen_grid(lat[box], lon[box])
-        out[box] = np.isin(k, RED_KOPPEN) | ((k == 3) & (lon[box] < RED_SAVANNA_LON))
-    return out
+_au_layers = None
+
+
+def _au_plan(lat, lon):
+    """climate.au_plan of the samples with this file's rules (red soil, the palettes' ground, cane); None outside
+    Australia."""
+    global _au_layers
+    if _au_layers is None:
+        _au_layers = vegclass.ground_layers(GROUND_LAYER)
+    return climate.au_plan(lat, lon, RED_KOPPEN, RED_SAVANNA_LON, _au_layers,
+                           (*CANE_COAST, CANE_LAT, CANE_COAST_KM, CANE_NORTH))
 
 
 def au_ground(idx, lat, lon):
     """idx with Australia's bare ground (DIRT, and the bare land's and gravel roads' LOOSE) red or ochre (RED_DIRT) where
-    red_soil says, after the roads and lots are painted (unsealed roads and their verges are DIRT). A new array only where
-    something changed; outside Australia idx itself. Pure."""
-    if not climate.in_australia(float(np.mean(lat)), float(np.mean(lon))):
+    the soil is: the arid classes and the savanna west of RED_SAVANNA_LON, while the coast and the south-east stay brown.
+    After the roads and lots are painted (unsealed roads and their verges are DIRT). A new array only where something
+    changed; idx itself elsewhere, and for a block whose middle is outside Australia. Pure (Rust: auground.rs)."""
+    lat, lon = np.ascontiguousarray(lat, np.float64), np.ascontiguousarray(lon, np.float64)
+    plan = _au_plan(lat, lon)
+    if plan is None:
         return idx
-    bare = (idx == DIRT) | (idx == LOOSE)
-    if not bare.any():
-        return idx
-    sel = bare & red_soil(lat, lon)
-    if not sel.any():
-        return idx
-    out = idx.copy()
-    out[sel] = np.uint8(RED_DIRT)
-    return out
+    out = fast._ef.au_red_ground(plan, np.ascontiguousarray(idx, np.uint8), lat, lon, (DIRT, LOOSE), RED_DIRT,
+                                 lambda: bool(climate.in_australia(float(np.mean(lat)), float(np.mean(lon)))))
+    return idx if out is None else out
 
 
-COVER_CLASSES = (10, 20, 30, 100)       # WorldCover tree, shrub, grass, moss: the land au_cover regrounds
-GROUND_LAYER = np.array([255, DRY_LONG, DUSTY, 255, DIRT], np.uint8)    # by vegclass.GROUND (255: as it is)
-
-
-def au_cover(idx, classes, lat, lon):
-    """idx with the ground of vegetated land (COVER_CLASSES) set by its vegetation palette (vegclass.py: NVIS in
-    Australia): long dry grass (DRY_LONG), the shrubland's dusty ground (DUSTY: its shrubs and sparse grass), or none
-    under rainforest and mangroves (DIRT, red where au_ground says); "green" and every point without a palette stay
-    as they are. A new array only where something changed. Pure."""
-    sel = np.isin(classes, COVER_CLASSES)
-    if not sel.any():
-        return idx
-    new = GROUND_LAYER[vegclass.ground_codes(np.asarray(lat, np.float64)[sel], np.asarray(lon, np.float64)[sel])]
-    hit = new != 255
-    if not hit.any():
-        return idx
-    out = idx.copy()
-    sub = out[sel]
-    sub[hit] = new[hit]
-    out[sel] = sub
-    return out
+COVER_CLASSES = (10, 20, 30, 100)       # WorldCover tree, shrub, grass, moss: the land the palettes reground
+# by vegclass.GROUND (255: as it is): long dry grass (DRY_LONG), the shrubland's dusty ground (DUSTY: its shrubs and
+# sparse grass), or none under rainforest and mangroves (DIRT, red where au_ground says)
+GROUND_LAYER = np.array([255, DRY_LONG, DUSTY, 255, DIRT], np.uint8)
 
 
 def dry_west(lat, lon):
@@ -228,26 +208,33 @@ def dry_west(lat, lon):
     return out.reshape(lat.shape) if lat.ndim else out[0]
 
 
+_LAWNS_AU = (LAWN_PATCH_M, LAWN_SHARE_AU, LAWN_SHARE_AU)
+
+
 def lawns(lat, lon):
     """True where built-up land is a lawn (LAWN_* above). A pure function of the world position."""
     fast.require(564, "land-cover lawns")
     lat, lon = np.broadcast_arrays(np.asarray(lat, np.float64), np.asarray(lon, np.float64))
-    out = fast._ef.landcover_lawns(lat.ravel(), lon.ravel(), (LAWN_PATCH_M, LAWN_SHARE_DRY, LAWN_SHARE_HUMID))
-    au = climate.dry_australia(lat.ravel(), lon.ravel())
-    if np.any(au):              # Australia's towns: LAWN_SHARE_AU in place of the dry / humid share (the same noise)
-        out = np.array(out, copy=True)
-        out[au] = fast._ef.landcover_lawns(lat.ravel()[au], lon.ravel()[au], (LAWN_PATCH_M, LAWN_SHARE_AU, LAWN_SHARE_AU))
+    la, lo = np.ascontiguousarray(lat.ravel()), np.ascontiguousarray(lon.ravel())
+    plan = _au_plan(la, lo)     # (Australia's dry towns: LAWN_SHARE_AU in place of the dry / humid share)
+    out = fast._ef.landcover_lawns(la, lo, (LAWN_PATCH_M, LAWN_SHARE_DRY, LAWN_SHARE_HUMID),
+                                   None if plan is None else (plan, _LAWNS_AU))
     return out.reshape(lat.shape) if lat.ndim else out[0]
 
 
 def classify(classes, u, square, lat=None, lon=None):
-    """WorldCover materials, including lawns, dry grass, sandy shores and steep rock."""
-    import climate
+    """WorldCover materials, including lawns, dry grass, sandy shores and steep rock; in Australia with its towns' own
+    lawns, sugarcane on Queensland's coastal cropland and the vegetation palettes' ground cover (vegclass.py: NVIS), in
+    the same pass over the samples."""
     fast.require(564, "terrain surface classification")
     classes = np.asarray(classes, np.uint8)
-    grid = None
+    grid = au = None
     if lat is not None and lon is not None:
-        lat, lon = np.asarray(lat, np.float64), np.asarray(lon, np.float64)
+        lat, lon = np.ascontiguousarray(lat, np.float64), np.ascontiguousarray(lon, np.float64)
+        plan = _au_plan(lat, lon)
+        if plan is not None:
+            classes = np.ascontiguousarray(classes)
+            au = (plan, _LAWNS_AU, CANE, bytes(COVER_CLASSES), bool((classes == 40).any() and _may_be_cane(lat, lon)))
         if (classes == 30).any():
             grid = climate._load()
     else:
@@ -258,7 +245,7 @@ def classify(classes, u, square, lat=None, lon=None):
         return fast._ef.landcover_classify(classes, u, square, lat, lon, grid, climate.RES, _LUT,
                                            (LAWN, DRYGRASS, SAND, ROCK, SNOW), DRY_KOPPEN,
                                            dmath.tan(math.radians(rock_deg)),
-                                           (LAWN_PATCH_M, LAWN_SHARE_DRY, LAWN_SHARE_HUMID), beaches.grid_distances())
+                                           (LAWN_PATCH_M, LAWN_SHARE_DRY, LAWN_SHARE_HUMID), beaches.grid_distances(), au)
     out = materials(ROCK_SLOPE_DEG)
     # (New Zealand's forest floor: its bush, without grass. A block whose latitudes all lie north or south of the box
     # skips the per-sample test: most of the world, at two reductions; NaN takes the per-sample path)
@@ -270,35 +257,6 @@ def classify(classes, u, square, lat=None, lon=None):
         bush = (out == FOREST) & nz
         if bush.any():
             out = np.where(bush, np.uint8(BUSH), out)
-    return out if lat is None else _au_classify(out, classes, lat, lon)
-
-
-def _au_classify(idx, classes, lat, lon):
-    """classify's Australian ground over the native one (the points it left as their land cover's, or lawn, not the
-    beaches' sand, steep rock or snow): sugarcane on Queensland's coastal cropland, LAWN_SHARE_AU's lawns in the dry
-    towns, the vegetation palettes' ground cover (au_cover). Outside Australia idx as it is (one box test)."""
-    if not climate.box_australia(lat, lon):
-        return idx
-    free = ~np.isin(idx, (SAND, ROCK, SNOW))
-    out = idx
-    crop = (classes == 40) & free
-    if crop.any() and _may_be_cane(lat, lon):
-        cane = np.zeros(idx.shape, bool)
-        cane[crop] = cane_belt(lat[crop], lon[crop])
-        if cane.any():
-            out = out.copy()
-            out[cane] = np.uint8(CANE)
-    urban = (classes == 50) & free
-    if urban.any():
-        au = np.zeros(idx.shape, bool)
-        au[urban] = climate.dry_australia(lat[urban], lon[urban])
-        if au.any():
-            out = out.copy() if out is idx else out
-            sub = np.where(lawns(lat[au], lon[au]), np.uint8(LAWN), _LUT[50]).astype(np.uint8)
-            out[au] = sub
-    cov = au_cover(out, classes, lat, lon)
-    if cov is not out:
-        out = np.where(free, cov, out).astype(np.uint8)
     return out
 
 

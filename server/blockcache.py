@@ -403,7 +403,7 @@ class Build:
                  # the decision archive's answers; its chunks and the place's note too: none of them read again)
                  "iso": revisit.ISO_EPOCH}
         pal = _palettes_key(f, self.cx, self.cy, self.size * heightmap.SQUARE)
-        if pal:                         # (the palettes / NVIS raster surface.au_cover reads: where they cover alone)
+        if pal:                         # (the palettes / NVIS raster surface.au_ground reads: where they cover alone)
             parts["palettes"] = pal
         if hasattr(self, "parts"):      # (the end of a build: what changed, for the log)
             self.why = [n if n != "env" else f"env {sorted(set(self.parts[n]) ^ set(v))}"
