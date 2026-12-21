@@ -1,4 +1,4 @@
-"""aurails: Australia's roadside crash barriers: where they stand, which side they face, where they stop."""
+"""auroadside: Australia's roadside crash barriers: where they stand, which side they face, where they stop."""
 import sys
 import unittest
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import aurails  # noqa: E402
+import auroadside  # noqa: E402
 import guardrails  # noqa: E402
 import roads  # noqa: E402
 
@@ -18,7 +18,7 @@ class Frame:
 
 BOX = (-3000.0, -3000.0, 3000.0, 3000.0)
 SPEC = roads.Spec(9.0, "paved", False, "primary", False)._replace(kmh=100.0, sides=())
-EDGE = 4.5 + aurails.OUT_M
+EDGE = 4.5 + 1.5
 FLAT = lambda la, lo: la * 0 + 5.0       # noqa: E731
 MODULES = ("guardrail", "cable")
 
@@ -33,8 +33,8 @@ def fill_left(la, lo):
     return 5.0 - 0.5 * np.maximum(la - 6.0, 0.0)
 
 
-def rows(near, elev=FLAT, country="AU", mapped=(), decks=(), box=BOX):
-    return np.array(aurails.tile_rows(Frame, near, box, elev, country, mapped, decks)).reshape(-1, 17)
+def rows(near, elev=FLAT, mapped=(), decks=(), box=BOX):
+    return np.array(auroadside.barrier_rows(Frame, auroadside.read(near), box, elev, mapped, decks)).reshape(-1, 17)
 
 
 def names(r):
@@ -84,8 +84,6 @@ class EdgeTest(unittest.TestCase):
         self.assertEqual(len(rows([("a", SPEC, bend(600.0, 40.0), 12.0)])), 0, "a gentle bend on flat ground: none")
 
     def test_only_fast_rural_roads_outside_towns_in_australia(self):
-        road = [("a", SPEC, line(-500.0, 500.0), 12.0)]
-        self.assertEqual(len(rows(road, fill_left, "NZ")), 0)
         for sp in (SPEC._replace(urban=True), SPEC._replace(kmh=60.0), SPEC._replace(kind="gravel"),
                    SPEC._replace(cls="residential"), SPEC._replace(link=True)):
             self.assertEqual(len(rows([("a", sp, line(-500.0, 500.0), 12.0)], fill_left)), 0, str(sp))
@@ -117,7 +115,7 @@ class EdgeTest(unittest.TestCase):
     def test_a_bridge_approach_has_a_rail_on_both_sides(self):
         deck = [("d", SPEC, np.c_[np.arange(0.0, 101.0, 10.0), np.zeros(11)], np.zeros(11), 12.0)]
         mods = modules(rows([("a", SPEC, line(-500.0, 0.0), 12.0)], decks=deck))
-        self.assertTrue((mods[:, 1] > -aurails.APPROACH_M - 3.0).all() and (mods[:, 1] < -aurails.APPROACH_NEAR_M + 3.0).all())
+        self.assertTrue((mods[:, 1] > -40.0 - 3.0).all() and (mods[:, 1] < -4.0 + 3.0).all())
         self.assertEqual({int(np.sign(y)) for y in mods[:, 2]}, {-1, 1})
         # an overpass crossing over the road is no approach
         over = [("o", SPEC, np.c_[np.zeros(11), np.arange(-50.0, 51.0, 10.0)], np.zeros(11), 12.0)]

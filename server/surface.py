@@ -31,7 +31,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 import climate      # Australian lawns (dry_australia)
-import vegclass     # the palettes' ground cover (au_cover)
+import vegclass     # the palettes' ground cover (au_ground)
 import beaches
 import fast
 import dmath
@@ -47,7 +47,7 @@ log = logging.getLogger("earthd.surface")
 
 VERSION = 6   # 2 = Australian lawns (LAWN_SHARE_AU), 3 = red soils and sugarcane (RED_DIRT, CANE),
               # 4 = + Australian roundabout islands mown grass (ISLAND_GRASS_AU); 5 = Australia is the state outlines (climate.au_state);
-              # 6 = the vegetation palettes' ground (au_cover, DRY_LONG); (nothing keys on it yet)
+              # 6 = the vegetation palettes' ground (au_ground, DRY_LONG); (nothing keys on it yet)
 # (TerrainMaterial name, BeamNG ground model). Index 15 is the level's own dirt material: the default, and the one every
 # block had before. An all-zero sample of an imported mask set falls to the later layer on ties
 # (docs/research/2026-10-10-world-data-sources.md §4.4), so a block's listing ends with DIRT (used_materials).
@@ -90,7 +90,7 @@ MATERIALS = (
     # Australia (appended after New Zealand's, so no existing mask changes its name; masks written only where a sample uses them)
     ("bngEarthGroundRedDirt", "DIRT_DUSTY"),      # the red / ochre soil of the dry inland and the west (au_ground)
     ("bngEarthGroundCane", "GRASS"),              # sugarcane: Queensland's coastal cropland (cane_belt; groundcover.lua)
-    ("bngEarthGroundDryLong", "GRASS"),           # long dry grass, green in the wet season: the woodlands' and grasslands' ground (au_cover)
+    ("bngEarthGroundDryLong", "GRASS"),           # long dry grass, green in the wet season: the woodlands' and grasslands' ground (au_ground)
 )
 ASPHALT, GRASS, DUSTY, LOOSE, ROCK, SNOW, MUD, COBBLE, LAWN, \
     GOLF_ROUGH, GOLF_FAIRWAY, GOLF_GREEN, GOLF_BUNKER, PAVERS, BRICK, DIRT, \

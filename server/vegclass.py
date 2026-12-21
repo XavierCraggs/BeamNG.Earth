@@ -1,5 +1,5 @@
 """the vegetation palette at a point: which trees, shrubs and ground cover the land carries, from the finest
-vegetation map that covers it (vegetation.apply_palette, surface.au_cover, season.grass_dry_months).
+vegetation map that covers it (vegetation.apply_palette, surface.au_ground, season.grass_dry_months).
 
 LAYERS is a list of maps, finest first; a point takes the palette of the first layer that has a class for it, and none
 (palette 0, "") when no layer does: callers then keep their own behaviour. Today's only layer is Australia's: NVIS
@@ -19,7 +19,7 @@ import numpy as np
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 PALETTES_FILE = os.path.join(DATA, "veg_palettes.json")
-GROUND = ("", "dry_long", "dry_bush", "green", "none")     # ground cover sets (surface.au_cover; "" leaves the ground as is)
+GROUND = ("", "dry_long", "dry_bush", "green", "none")     # ground cover sets (surface.au_ground; "" leaves the ground as is)
 
 _lock = threading.Lock()
 
@@ -171,7 +171,7 @@ def digest():
 
 def key_at(lat, lon):
     """digest() where a layer covers any of the points (lat, lon: arrays or scalars), else None: the palettes' and
-    rasters' part of an output's cache key (a geotile's trees, a terrain block's ground layers, surface.au_cover),
+    rasters' part of an output's cache key (a geotile's trees, a terrain block's ground layers, surface.au_ground),
     so a data-only update rebuilds those outputs there and nowhere else (keys elsewhere as before)."""
     lat = np.atleast_1d(np.asarray(lat, np.float64))
     lon = np.atleast_1d(np.asarray(lon, np.float64))

@@ -1004,7 +1004,7 @@ do -- the median barriers' groups (server guardrails.GROUPS): shapes at scale 1,
   T.check(trees.isBarrier('guardrail_back_end') and not trees.isBarrier('deciduous') and not trees.isBarrier(nil),
     'guard rails are barriers, trees not')
 end
-do -- Australia's guide posts (server kantstolpar.py, tools/build_au_guideposts.py): 1.05 m models at 1:1, barriers
+do -- Australia's guide posts (server auroadside.py, tools/build_au_guideposts.py): 1.05 m models at 1:1, barriers
   for _, g in ipairs({ 'au_guidepost_red', 'au_guidepost_white' }) do
     local shape, sc = trees.pick(g, 1.05, 0.3)
     T.check(trees.CATALOG[g] and shape == '/levels/beamng_earth/art/shapes/beamngEarth/bne_' .. g and math.abs(sc - 1) < 1e-9,
@@ -1026,7 +1026,7 @@ do -- Australia's fences (server buildings.au_fence, tools/build_au_streetscape.
   T.check(shape == '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_pole_conc' and math.abs(sc - 1) < 1e-9,
     'au_pole_conc: its model at 1:1')
 end
-do -- Australia's warning signs (server warnsigns.py, tools/build_au_warnsigns.py): 2.56 m models at 1:1, never thinned
+do -- Australia's warning signs (server auroadside.py, tools/build_au_warnsigns.py): 2.56 m models at 1:1, never thinned
   for _, g in ipairs({ 'au_warn_curve_l', 'au_warn_curve_r', 'au_warn_turn_l', 'au_warn_turn_r' }) do
     local shape, sc = trees.pick(g, 2.56, 0.3)
     T.check(trees.CATALOG[g] and shape == '/levels/beamng_earth/art/shapes/beamngEarth/bne_' .. g and math.abs(sc - 1) < 1e-9,
@@ -1036,13 +1036,13 @@ do -- Australia's warning signs (server warnsigns.py, tools/build_au_warnsigns.p
   T.check(trees.isBarrier('au_guidepost_red') and not trees.isBarrier('au_warning') and not trees.isBarrier('deciduous'),
     'the stock barrier rule still holds beside the signs')
 end
-do -- Australia's T-junction chevron board (server tboards.py, tools/build_au_tboard.py): its 1.7 m model at 1:1, never thinned
+do -- Australia's T-junction chevron board (server auroadside.py, tools/build_au_tboard.py): its 1.7 m model at 1:1, never thinned
   local shape, sc = trees.pick('au_tboard', 1.7, 0.3)
   T.check(shape == '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_tboard' and math.abs(sc - 1) < 1e-9, 'au_tboard: its model at 1:1')
   T.check(trees.isBarrier('au_tboard') and trees.GROUP_MAX_M.au_tboard > 0 and trees.ONE_SPELLING.au_tboard,
     'au_tboard: never thinned, a draw distance, one spelling')
 end
-do -- Australia's chevron markers, Wrong Way and gravel road signs (server auroadsigns.py, tools/build_au_roadsigns.py)
+do -- Australia's chevron markers, Wrong Way and gravel road signs (server auroadside.py, tools/build_au_roadsigns.py)
   for _, s in ipairs({ { 'au_chevron_l', 'chevron_l', 1.6 }, { 'au_chevron_r', 'chevron_r', 1.6 },
     { 'au_wrongway', 'wrongway', 2.1 }, { 'au_gravel', 'gravel', 2.5 } }) do
     local shape, sc = trees.pick(s[1], s[3], 0.3)

@@ -1,5 +1,5 @@
 """build_au_tboard.py: Australia's T-junction hazard board (mod/.../art/shapes/beamngEarth/bne_au_tboard.dae,
-au_tboard.materials.json), placed by server/tboards.py (Queensland).
+au_tboard.materials.json), placed by server/auroadside.py (Queensland).
 
     python tools/build_au_tboard.py
 

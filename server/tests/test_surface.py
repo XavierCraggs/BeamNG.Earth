@@ -230,7 +230,7 @@ class NewZealandBushTest(unittest.TestCase):
         u = np.zeros((2, 2))
         nz = sf.classify(classes, u, 1.0, np.full((2, 2), -35.6), np.full((2, 2), 174.0))
         self.assertEqual(nz.tolist(), [[sf.BUSH, sf.GRASS], [sf.BUSH, sf.DUSTY]])
-        for lat, lon in ((40.71, -74.0), (52.0, 5.0)):     # (Australia has its own ground: au_cover)
+        for lat, lon in ((40.71, -74.0), (52.0, 5.0)):     # (Australia has its own ground: au_ground)
             got = sf.classify(classes, u, 1.0, np.full((2, 2), lat), np.full((2, 2), lon))
             self.assertEqual(got.tolist(), [[sf.FOREST, sf.GRASS], [sf.FOREST, sf.DUSTY]], "elsewhere as before")
         self.assertEqual(sf.MATERIALS[sf.BUSH], ("bngEarthGroundBush", "DIRT"))
@@ -1595,7 +1595,7 @@ class GolfSurfaceTest(unittest.TestCase):
 
 
 class AustraliaGroundTest(unittest.TestCase):
-    """red soils and sugarcane (surface.red_soil, au_ground, cane_belt, classify)."""
+    """red soils and sugarcane (surface.au_ground, cane_belt, classify)."""
 
     def grid(self, lat, lon, n=4):
         la = np.full((n, n), lat)

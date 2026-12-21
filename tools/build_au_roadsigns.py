@@ -1,6 +1,6 @@
 """build_au_roadsigns.py: Australia's chevron alignment marker (AS 1742.2 D4-6), Wrong Way Go Back and gravel road signs
 (mod/.../art/shapes/beamngEarth/bne_au_chevron_l.dae, bne_au_chevron_r.dae, bne_au_wrongway.dae, bne_au_gravel.dae, their
-textures and au_roadsigns.materials.json), placed by server/auroadsigns.py (Queensland).
+textures and au_roadsigns.materials.json), placed by server/auroadside.py (Queensland).
 
     python tools/build_au_roadsigns.py
 
