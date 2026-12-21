@@ -101,6 +101,9 @@ def materials():
                  "Stages": [{"baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_au_tboard.png",
                              "metallicFactor": 0.0, "roughnessFactor": 0.3}, {}, {}, {}]}
     face_png(os.path.join(OUT, "bne_au_tboard.png"))
+    # retroreflective sheeting (AS 1742 / AS/NZS 1906.1): lights up in headlights at night, no light source
+    for name, r in {'bne_au_tboard_white': 0.8, 'bne_au_tboard_face': 0.8}.items():
+        out[name]["Stages"][0]["retroreflectivity"] = r
     with open(os.path.join(OUT, "au_tboard.materials.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=2)
 

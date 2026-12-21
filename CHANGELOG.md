@@ -2,6 +2,18 @@
 
 What changed in each release of BeamNG.Earth, newest first.
 
+## Unreleased
+
+### Added
+
+- Australia: junctions follow Australian practice: crosswalks only at traffic lights, stop and Give Way lines at their
+  Australian widths, a second signal head across the junction and pedestrian signal posts. Pedestrian posts and
+  crossings have not been checked in game yet.
+- Australia: signs and guide posts light up in headlights, main roads have cat's eyes, and chevron boards on two-way
+  bends are double-sided.
+- Australia: mapped trees with Australian species, speed humps, turning circles, gates, cattle grids, farm and pool
+  fences and rooftop solar from OpenStreetMap (`BNE_NATURAL_AU`, `BNE_DRIVE_AU`, `BNE_AU_FENCES`), and a red pillar box.
+
 ## 1.11.6 beta (2026-12-21)
 
 **TLDR: which file do I need?**

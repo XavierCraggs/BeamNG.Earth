@@ -1022,6 +1022,12 @@ do -- Australia's fences (server buildings.au_fence, tools/build_au_streetscape.
     T.check(math.abs(low - 0.75) < 1e-9, g .. ': the lower 1.35 m fence is the model scaled')
     T.check(trees.GROUP_MAX_M[g] and trees.GROUP_MAX_M[g] > 0, g .. ': a draw distance')
   end
+  for _, g in ipairs({ 'au_fence_paling_low_pine', 'au_fence_paling_low_grey', 'au_fence_farm', 'au_pool_fence' }) do
+    local shape, sc = trees.pick(g, 1.2, 0.3)
+    T.check(shape == '/levels/beamng_earth/art/shapes/beamngEarth/bne_' .. g and math.abs(sc - 1) < 1e-9,
+      g .. ': its 1.2 m model at 1:1 (a low fence keeps its 5.4 m length)')
+    T.check(trees.GROUP_MAX_M[g] and trees.GROUP_MAX_M[g] > 0, g .. ': a draw distance')
+  end
   local shape, sc = trees.pick('au_pole_conc', 9.2, 0.3)
   T.check(shape == '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_pole_conc' and math.abs(sc - 1) < 1e-9,
     'au_pole_conc: its model at 1:1')
@@ -1044,7 +1050,7 @@ do -- Australia's T-junction chevron board (server tboards.py, tools/build_au_tb
 end
 do -- Australia's chevron markers, Wrong Way and gravel road signs (server auroadsigns.py, tools/build_au_roadsigns.py)
   for _, s in ipairs({ { 'au_chevron_l', 'chevron_l', 1.6 }, { 'au_chevron_r', 'chevron_r', 1.6 },
-    { 'au_wrongway', 'wrongway', 2.1 }, { 'au_gravel', 'gravel', 2.5 } }) do
+    { 'au_chevron_2', 'chevron_2', 1.6 }, { 'au_wrongway', 'wrongway', 2.1 }, { 'au_gravel', 'gravel', 2.5 } }) do
     local shape, sc = trees.pick(s[1], s[3], 0.3)
     T.check(shape == '/levels/beamng_earth/art/shapes/beamngEarth/bne_au_' .. s[2] and math.abs(sc - 1) < 1e-9,
       s[1] .. ': its model at 1:1')

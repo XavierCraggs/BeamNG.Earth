@@ -3,8 +3,9 @@ warnsigns.py (called from blockworker._kantstolpe_rows for Australia), each work
 keeps the signs whose point it owns and tiles agree.
 
 Chevron alignment markers (AS 1742.2 D4-6): on the outside of a tight bend of a sealed rural road, a run of 3-6 yellow
-plates on single poles, each pointing the way the road turns, one run for each way of travel (facing its approaching
-traffic; on a two-way road the second run stands on the same outer edge, staggered half a spacing between the first's).
+plates on single poles, each pointing the way the road turns, facing the approaching traffic. The outer edge is the same
+for both ways of travel, so a two-way road takes one run of double-sided plates (au_chevron_2: the left-pointing face to
+local -Y, the right-pointing one to +Y, turned to suit the bend); a one-way road takes single-sided ones for its way.
 Not on town streets, roads with footpaths, ramps or motorways, nor on roundabouts (a short, tight, closed-ish arc), nor
 within CAM_JUNCTION_M of another road (a junction, a T board).
 
@@ -25,8 +26,8 @@ import tboards
 import warnsigns
 
 COUNTRIES = warnsigns.COUNTRIES
-GROUPS = ("au_chevron_l", "au_chevron_r", "au_wrongway", "au_gravel")
-HEIGHTS = {"au_chevron_l": 1.6, "au_chevron_r": 1.6, "au_wrongway": 2.1, "au_gravel": 2.5}    # (the models', build_au_roadsigns.py)
+GROUPS = ("au_chevron_l", "au_chevron_r", "au_wrongway", "au_gravel", "au_chevron_2")
+HEIGHTS = {"au_chevron_l": 1.6, "au_chevron_r": 1.6, "au_wrongway": 2.1, "au_gravel": 2.5, "au_chevron_2": 1.6}    # (the models', build_au_roadsigns.py)
 JOIN_M = 4.0                    # m: a road's end this near another's point meets it
 ROAD_CLEAR_M = 1.0              # m a board stands clear of another road's edge
 
@@ -129,7 +130,8 @@ def chevrons(road, roads):
     if not found:
         return []
     others = _others(roads, {fid})
-    ways = (1.0, -1.0) if not spec.oneway else ((-1.0,) if int(spec.dir) < 0 else (1.0,))
+    two_way = not spec.oneway
+    way = -1.0 if spec.oneway and int(spec.dir) < 0 else 1.0
     out = []
     for s0, s1, turning, deflection, radius in found:
         if length < ROUNDABOUT[0] and radius < ROUNDABOUT[1] and deflection >= ROUNDABOUT[2]:
@@ -137,22 +139,23 @@ def chevrons(road, roads):
         spacing = float(np.clip(CAM_SPACING_PER_R * radius, *CAM_SPACING_M))
         n = int(np.clip(round((s1 - s0 + warnsigns.STEP_M) / spacing) + 1, *CAM_COUNT))
         mid = (s0 + s1) / 2
-        for way in ways:
-            stagger = 0.0 if way > 0 else spacing / 2
-            kept = []
-            for k in range(n):
-                d = mid + (k - (n - 1) / 2) * spacing + stagger
-                if d < CAM_EDGE_M or d > length - CAM_EDGE_M:
-                    continue
-                p, t = _point_at(xy, cum, d)
-                outward = np.array([t[1], -t[0]]) if turning > 0 else np.array([-t[1], t[0]])     # (away from the bend's centre)
-                q = p + outward * (spec.width / 2 + CAM_OUT_M)
-                if others and _near(q[None], others, CAM_JUNCTION_M):
-                    continue
-                left = (turning > 0) == (way > 0)         # (the bend turns left for this way of travel)
+        kept = []
+        for k in range(n):
+            d = mid + (k - (n - 1) / 2) * spacing
+            if d < CAM_EDGE_M or d > length - CAM_EDGE_M:
+                continue
+            p, t = _point_at(xy, cum, d)
+            outward = np.array([t[1], -t[0]]) if turning > 0 else np.array([-t[1], t[0]])     # (away from the bend's centre)
+            q = p + outward * (spec.width / 2 + CAM_OUT_M)
+            if others and _near(q[None], others, CAM_JUNCTION_M):
+                continue
+            left = (turning > 0) == (way > 0)         # (the bend turns left for this way of travel)
+            if two_way:     # (one double-sided plate: its left-pointing face towards the traffic the bend turns left)
+                kept.append(("au_chevron_2", q, t * way if left else -t * way))
+            else:
                 kept.append((f"au_chevron_{'l' if left else 'r'}", q, t * way))
-            if len(kept) >= CAM_COUNT[0]:
-                out += kept
+        if len(kept) >= CAM_COUNT[0]:
+            out += kept
     return out
 
 

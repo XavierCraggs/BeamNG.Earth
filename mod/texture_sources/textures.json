@@ -151,6 +151,11 @@
    "format": "BC7",
    "role": "color"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_au_postbox.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_au_postbox.webp",
+   "format": "BC7",
+   "role": "color"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/bne_au_speed.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_au_speed.webp",
    "format": "BC7",

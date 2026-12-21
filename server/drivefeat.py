@@ -21,6 +21,7 @@ Switches (environment, read at import):
   BNE_LAMP_TAGS=on       the mapped street lamps' light:colour / light:count / lamp_mount
 """
 import os
+from typing import NamedTuple
 
 
 _ON = ("on", "1", "true", "yes")
@@ -31,12 +32,60 @@ ENDS = os.environ.get("BNE_ROAD_ENDS", "off").strip().lower() in _ON
 MARKINGS = os.environ.get("BNE_NODE_MARKINGS", "off").strip().lower() in _ON
 RAIL_PROPS = os.environ.get("BNE_RAIL_PROPS", "off").strip().lower() in _ON
 LAMP_TAGS = os.environ.get("BNE_LAMP_TAGS", "off").strip().lower() in _ON
+# Australia (BNE_DRIVE_AU, on by default; Xavier, 2026-12-01): the mapped speed humps and other calming, the road ends
+# (turning circles, mini roundabouts, passing places) and the gates and cattle grids on its roads, whatever the three
+# switches say, inside Australia's states only (climate.in_australia at the tile's or the grading cell's middle). Not
+# in MapData.versions(): the global keys stay as they were (the shards' fault replans a cell built without them).
+AU = os.environ.get("BNE_DRIVE_AU", "on").strip().lower() in _ON
 # the switches that read the drive shards (their build in MapData.versions() only then)
 SHARDS = CALMING or UNPAVED or ENDS or RAIL_PROPS
 VERSION = 1                 # the rules' version (MapData.versions()' "drive" entry): bumped when one changes output
 
 SWITCHES = ("BNE_CALMING", "BNE_UNPAVED", "BNE_ROAD_BARRIERS", "BNE_ROAD_ENDS", "BNE_NODE_MARKINGS", "BNE_RAIL_PROPS",
-            "BNE_LAMP_TAGS")
+            "BNE_LAMP_TAGS", "BNE_DRIVE_AU")
+
+
+class Flags(NamedTuple):
+    """The switches that hold at a place (at())."""
+    calming: bool
+    unpaved: bool
+    barriers: bool
+    ends: bool
+    markings: bool
+    rail_props: bool
+
+    @property
+    def shards(self):
+        return self.calming or self.unpaved or self.ends or self.rail_props
+
+
+def flags():
+    """The switches alone (everywhere but where at() turns Australia's on), read at call time."""
+    return Flags(CALMING, UNPAVED, BARRIERS, ENDS, MARKINGS, RAIL_PROPS)
+
+
+def at(lat, lon):
+    """The switches at (lat, lon): flags(), or with BNE_DRIVE_AU inside Australia calming, road ends and barriers on."""
+    if not AU:
+        return flags()
+    import climate
+    lat, lon = float(lat), float(lon)
+    if climate.box_australia(lat, lon) and climate.in_australia(lat, lon):
+        return Flags(True, UNPAVED, True, True, MARKINGS, RAIL_PROPS)
+    return flags()
+
+
+def at_xy(frame, xy):
+    """at() at the middle of the points xy ((n, >= 2) in frame); flags() with none."""
+    if not AU or frame is None:
+        return flags()
+    import numpy as np
+    xy = np.asarray(xy, np.float64).reshape(-1, np.shape(xy)[-1] if np.ndim(xy) > 1 else 2)
+    if not len(xy):
+        return flags()
+    mid = (xy[:, :2].min(axis=0) + xy[:, :2].max(axis=0)) / 2.0
+    la, lo, _ = frame.enu_to_geodetic(np.array([mid[0]]), np.array([mid[1]]), np.zeros(1))
+    return at(float(np.asarray(la).ravel()[0]), float(np.asarray(lo).ravel()[0]))
 
 
 # the switches whose output depends on the border data (countrybounds: the calming heights' country factors, a turning
@@ -190,16 +239,20 @@ def tile_inputs(md, frame, keys, nodes=None):
     the tile's own nodes when it read them), "nodes": [(x, y, tags, id)] of the drive shards' nodes over the cells (a
     switch that reads them), ascending by id, "infra": infra_points of BARRIER_CLASSES (BNE_ROAD_BARRIERS)}; None with
     every switch off."""
-    if not (MARKINGS or SHARDS or BARRIERS):
-        return None
     import numpy as np
-    out = {"marks": None, "nodes": [], "infra": []}
-    if BARRIERS:
+    fl = flags()
+    if AU and keys:                 # (Australia's own: at the cells' middle)
+        b = np.array([k.bounds() for k in keys], np.float64)
+        fl = at((b[:, 1].min() + b[:, 3].max()) / 2.0, (b[:, 0].min() + b[:, 2].max()) / 2.0)
+    if not (fl.markings or fl.shards or fl.barriers):
+        return None
+    out = {"marks": None, "nodes": [], "infra": [], "fl": fl}
+    if fl.barriers:
         out["infra"] = infra_points(md, keys, frame, BARRIER_CLASSES)
-    if MARKINGS:
+    if fl.markings:
         import secrossings
         out["marks"] = nodes if nodes is not None else secrossings.read(md, frame, keys)
-    if SHARDS:
+    if fl.shards:
         import drivetags
         t = drivetags.of(md)
         if t is not None and keys:
@@ -218,7 +271,7 @@ MINI_R = (1.0, 2.0)         # m: a mini roundabout's disc radius, a quarter of i
 MARK_REACH_M = 1.5
 
 
-def tile_teeth(roads, nodes, country, left_hand):
+def tile_teeth(roads, nodes, country, left_hand, fl=None):
     """[(k, 3) polygons] of white paint for the tile's drive nodes [(x, y, tags, id)] (tile_inputs): with BNE_CALMING
     the triangles on each mapped hump / table / cushion's up-ramps in HUMP_MARK_COUNTRIES (calming.profile_of: its
     ramp and top), with BNE_ROAD_ENDS a mini roundabout's disc (TSRGD 1003.4: a white disc at its middle). The roads
@@ -231,14 +284,15 @@ def tile_teeth(roads, nodes, country, left_hand):
     if not paved:
         return []
     rows = []
+    fl = fl or flags()               # (tile_inputs' "fl": the switches at the tile)
     cc = str(country or "").upper()
-    if CALMING and cc in HUMP_MARK_COUNTRIES:
+    if fl.calming and cc in HUMP_MARK_COUNTRIES:
         import calming
         for x, y, tags, _i in nodes:
             if tags.get("traffic_calming") and calming.kind_of(tags) in ("hump", "table", "cushion", "yes"):
                 prof = calming.profile_of(tags, cc, 0.0)
                 rows.append([x, y, 1.0, prof[1], prof[2], 0.0])
-    if ENDS:
+    if fl.ends:
         for x, y, tags, _i in nodes:
             if tags.get("highway") == "mini_roundabout":
                 rows.append([x, y, 2.0, 0.0, 0.0, 0.0])
@@ -720,12 +774,12 @@ def lamp_tags(tags):
 KERB_KINDS = {"island": 3.0, "choker": 4.0, "chicane": 5.0}
 
 
-def tile_kerbs(roads, nodes):
+def tile_kerbs(roads, nodes, fl=None):
     """[(k, 3) outlines] of the kerbed traffic calming on the tile's roads (BNE_CALMING): a mapped island's refuge on
     the centre line, a choker's two build-outs, a chicane's two (earthfast drive_marks kinds 3-5); roads.build_tile
     draws each as a kerbed island (its splitters' curbs)."""
     import numpy as np
-    if not CALMING or not nodes or not roads:
+    if not (fl or flags()).calming or not nodes or not roads:
         return []
     paved = [r for r in roads if r[1].kind in ("paved", "cobble") and len(r[2]) >= 2]
     rows = []
