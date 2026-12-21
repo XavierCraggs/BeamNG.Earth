@@ -100,6 +100,9 @@ def _au_index(lat, lon):
     return idx.reshape(la.shape), codes
 
 
+_AU_STATE_MEMO = {}      # (lat, lon) -> au_state's answer for a point (scalars), cleared at 4096
+
+
 def au_state(lat, lon):
     """the Australian state or territory of (lat, lon): "QLD", "NSW", "VIC", "SA", "WA", "TAS", "NT", "ACT",
     "JBT" (Jervis Bay) and so on; None outside Australia (scalars give a string or None, arrays an object array).
@@ -108,8 +111,15 @@ def au_state(lat, lon):
     if np.ndim(lat) == 0 and np.ndim(lon) == 0:
         if lat is None or lon is None or not (AU_LAT[0] <= lat <= AU_LAT[1] and AU_LON[0] <= lon <= AU_LON[1]):
             return None
+        key = (float(lat), float(lon))      # (buildings.plan asks for each house's point two or three times)
+        got = _AU_STATE_MEMO.get(key, _AU_STATE_MEMO)
+        if got is not _AU_STATE_MEMO:
+            return got
         i, codes = _au_index(np.array([float(lat)]), np.array([float(lon)]))
-        return codes[i[0]] if i[0] >= 0 else None
+        if len(_AU_STATE_MEMO) >= 4096:
+            _AU_STATE_MEMO.clear()
+        got = _AU_STATE_MEMO[key] = codes[i[0]] if i[0] >= 0 else None
+        return got
     idx, codes = _au_index(lat, lon)
     if not (idx >= 0).any():
         return np.full(idx.shape, None, object)     # (the whole block outside: no per-point object lookup)

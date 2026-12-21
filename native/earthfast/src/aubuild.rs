@@ -174,47 +174,82 @@ pub fn qld_brick_uv(ring: PyReadonlyArray2<f64>, p: PyReadonlyArray1<f64>, mut u
     Ok(())
 }
 
-/// buildings._au_side_fences' tests for each fence piece i (centre p (m, 2), unit direction dr (m, 2), half length
-/// half (m,)): kept unless its 0.3 m wide box (rect_hits) touches one of the rings whose centre cents (r, 2) lies
-/// within 40 m of p, or one of its ends or its middle is nearer than hw (s,) to a road segment a -> b (s, 2)
-/// (points_near_segments' arithmetic); the Python's numpy expressions per element, in its order.
-#[pyfunction]
-#[allow(clippy::too_many_arguments)]
-pub fn au_fence_keep<'py>(py: Python<'py>, p: PyReadonlyArray2<'py, f64>, dr: PyReadonlyArray2<'py, f64>,
-                          half: PyReadonlyArray1<'py, f64>, rings: Vec<PyReadonlyArray2<'py, f64>>,
-                          cents: PyReadonlyArray2<'py, f64>, a: PyReadonlyArray2<'py, f64>,
-                          b: PyReadonlyArray2<'py, f64>, hw: PyReadonlyArray1<'py, f64>)
-                          -> PyResult<Bound<'py, numpy::PyArray1<bool>>> {
-    let (p, dr, half, cents, a, b, hw) = (p.as_array(), dr.as_array(), half.as_array(), cents.as_array(), a.as_array(),
-                                          b.as_array(), hw.as_array());
-    if dr.nrows() != p.nrows() || half.len() != p.nrows() || cents.nrows() != rings.len() || b.nrows() != a.nrows()
-        || hw.len() != a.nrows() {
-        return Err(pyo3::exceptions::PyValueError::new_err("au_fence_keep: mismatched lengths"));
+/// The lot fences' test of one point (aulots.rs): the buildings rings (centres cents) and the road segments
+/// a -> b (keep-out half widths hw).
+pub(crate) struct FenceKeep<'a> {
+    rings: &'a [ArrayView2<'a, f64>],
+    cents: &'a ArrayView2<'a, f64>,
+    seg: Vec<[f64; 6]>,
+}
+
+impl<'a> FenceKeep<'a> {
+    pub(crate) fn new(rings: &'a [ArrayView2<'a, f64>], cents: &'a ArrayView2<'a, f64>, a: &ArrayView2<f64>,
+                      b: &ArrayView2<f64>, hw: &numpy::ndarray::ArrayView1<f64>) -> Self {
+        let seg = (0..a.nrows()).map(|k| {
+            let (a0, a1) = (a[[k, 0]], a[[k, 1]]);
+            let (ab0, ab1) = (b[[k, 0]] - a0, b[[k, 1]] - a1);
+            [a0, a1, ab0, ab1, (ab0 * ab0 + ab1 * ab1).max(1e-9), hw[k]]
+        }).collect();
+        FenceKeep { rings, cents, seg }
     }
-    let rv: Vec<ArrayView2<f64>> = rings.iter().map(|r| r.as_array()).collect();
-    let seg: Vec<[f64; 6]> = (0..a.nrows()).map(|k| {
-        let (a0, a1) = (a[[k, 0]], a[[k, 1]]);
-        let (ab0, ab1) = (b[[k, 0]] - a0, b[[k, 1]] - a1);
-        [a0, a1, ab0, ab1, (ab0 * ab0 + ab1 * ab1).max(1e-9), hw[k]]
-    }).collect();
-    let near_road = |x: f64, y: f64| seg.iter().any(|g| {
-        let t = (((x - g[0]) * g[2] + (y - g[1]) * g[3]) / g[4]).clamp(0.0, 1.0);
-        (x - (g[0] + t * g[2])).dhypot(y - (g[1] + t * g[3])) < g[5]
-    });
-    let out: Vec<bool> = (0..p.nrows()).map(|i| {
-        let (p0, p1, d0, d1, h) = (p[[i, 0]], p[[i, 1]], dr[[i, 0]], dr[[i, 1]], half[i]);
+
+    fn near_road(&self, x: f64, y: f64) -> bool {
+        self.seg.iter().any(|g| Self::seg_near(g, x, y))
+    }
+
+    #[inline]
+    fn seg_near(g: &[f64; 6], x: f64, y: f64) -> bool {
+        {
+            let t = (((x - g[0]) * g[2] + (y - g[1]) * g[3]) / g[4]).clamp(0.0, 1.0);
+            (x - (g[0] + t * g[2])).dhypot(y - (g[1] + t * g[3])) < g[5]
+        }
+    }
+
+    /// The road segments whose keep-out could reach the box x0 y0 x1 y1 (each padded by its half width): near_road over
+    /// them is near_road over all for a point in the box (aulots: one line's samples, not every road per sample).
+    pub(crate) fn roads_near(&self, bx: [f64; 4]) -> Vec<usize> {
+        (0..self.seg.len()).filter(|&k| {
+            let g = &self.seg[k];
+            let (ax, ay, bx_, by_) = (g[0], g[1], g[0] + g[2], g[1] + g[3]);
+            let pad = g[5] + 1e-6;
+            ax.min(bx_) - pad <= bx[2] && bx[0] <= ax.max(bx_) + pad && ay.min(by_) - pad <= bx[3] && bx[1] <= ay.max(by_) + pad
+        }).collect()
+    }
+
+    /// at() with the road segments roads only (roads_near of a box holding the piece).
+    pub(crate) fn at_roads(&self, p0: f64, p1: f64, d0: f64, d1: f64, h: f64, near: &[usize], roads: &[usize]) -> bool {
+        if !self.clear_of_buildings(p0, p1, d0, d1, h, near) {
+            return false;
+        }
+        let nr = |x: f64, y: f64| roads.iter().any(|&k| Self::seg_near(&self.seg[k], x, y));
+        !(nr(p0 - d0 * h, p1 - d1 * h) || nr(p0, p1) || nr(p0 + d0 * h, p1 + d1 * h))
+    }
+
+    fn clear_of_buildings(&self, p0: f64, p1: f64, d0: f64, d1: f64, h: f64, near: &[usize]) -> bool {
         let (n0, n1) = (-d1, d0);
         let q = numpy::ndarray::arr2(&[[p0 - d0 * h - n0 * 0.15, p1 - d1 * h - n1 * 0.15],
                                        [p0 + d0 * h - n0 * 0.15, p1 + d1 * h - n1 * 0.15],
                                        [p0 + d0 * h + n0 * 0.15, p1 + d1 * h + n1 * 0.15],
                                        [p0 - d0 * h + n0 * 0.15, p1 - d1 * h + n1 * 0.15]]);
         let qv = q.view();
-        let hit = (0..rv.len()).any(|k| (cents[[k, 0]] - p0).dhypot(cents[[k, 1]] - p1) < 40.0
-                                        && rect_hits_view(&qv, &rv[k]));
+        !near.iter().any(|&k| (self.cents[[k, 0]] - p0).dhypot(self.cents[[k, 1]] - p1) < 40.0
+                              && rect_hits_view(&qv, &self.rings[k]))
+    }
+
+    /// Whether a fence piece 2 h long and 0.3 m wide at (p0, p1) along (d0, d1) stays clear of the buildings near
+    /// (indices into rings, in order) and the roads.
+    pub(crate) fn at(&self, p0: f64, p1: f64, d0: f64, d1: f64, h: f64, near: &[usize]) -> bool {
+        let (n0, n1) = (-d1, d0);
+        let q = numpy::ndarray::arr2(&[[p0 - d0 * h - n0 * 0.15, p1 - d1 * h - n1 * 0.15],
+                                       [p0 + d0 * h - n0 * 0.15, p1 + d1 * h - n1 * 0.15],
+                                       [p0 + d0 * h + n0 * 0.15, p1 + d1 * h + n1 * 0.15],
+                                       [p0 - d0 * h + n0 * 0.15, p1 - d1 * h + n1 * 0.15]]);
+        let qv = q.view();
+        let hit = near.iter().any(|&k| (self.cents[[k, 0]] - p0).dhypot(self.cents[[k, 1]] - p1) < 40.0
+                                       && rect_hits_view(&qv, &self.rings[k]));
         if hit {
             return false;
         }
-        !(near_road(p0 - d0 * h, p1 - d1 * h) || near_road(p0, p1) || near_road(p0 + d0 * h, p1 + d1 * h))
-    }).collect();
-    Ok(numpy::IntoPyArray::into_pyarray(out, py))
+        !(self.near_road(p0 - d0 * h, p1 - d1 * h) || self.near_road(p0, p1) || self.near_road(p0 + d0 * h, p1 + d1 * h))
+    }
 }

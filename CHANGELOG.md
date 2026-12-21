@@ -13,6 +13,9 @@ What changed in each release of BeamNG.Earth, newest first.
   bends are double-sided.
 - Australia: mapped trees with Australian species, speed humps, turning circles, gates, cattle grids, farm and pool
   fences and rooftop solar from OpenStreetMap (`BNE_NATURAL_AU`, `BNE_DRIVE_AU`, `BNE_AU_FENCES`), and a red pillar box.
+- Australia: houses by era (Federation, bungalow, Queenslander, post-war, project homes and more) with their garages,
+  driveways and front fences (`BNE_AU_ERA=off` for the state styles alone); terraces, semis, duplexes and townhouses;
+  eaves and gutters from the real roof, windows by room, stairs on raised houses, and one shared fence between lots.
 
 ## 1.11.6 beta (2026-12-21)
 

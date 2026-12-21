@@ -100,6 +100,9 @@ mod levelrules;
 mod tapers;
 mod islands;
 mod aubuild;
+mod aulots;
+mod auhouse;
+mod auera;
 mod austates;
 mod aulines;
 mod ribbons;
@@ -6837,7 +6840,22 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(aubuild::rect_hits_any, m)?)?;
     m.add_class::<austates::AuStates>()?;
     m.add_function(wrap_pyfunction!(aubuild::qld_brick_uv, m)?)?;
-    m.add_function(wrap_pyfunction!(aubuild::au_fence_keep, m)?)?;
+    m.add_function(wrap_pyfunction!(aulots::au_lot_fences, m)?)?;
+    m.add_function(wrap_pyfunction!(aulots::au_trim, m)?)?;
+    m.add_function(wrap_pyfunction!(aulots::au_solar, m)?)?;
+    m.add_function(wrap_pyfunction!(auhouse::au_walls, m)?)?;
+    m.add_function(wrap_pyfunction!(auhouse::au_skel_roof, m)?)?;
+    m.add_function(wrap_pyfunction!(auhouse::au_terrace, m)?)?;
+    m.add_function(wrap_pyfunction!(auhouse::au_porch_roof, m)?)?;
+    m.add_function(wrap_pyfunction!(auhouse::au_on_party, m)?)?;
+    m.add_function(wrap_pyfunction!(auhouse::au_qld_eaves, m)?)?;
+    m.add_function(wrap_pyfunction!(auhouse::au_seg_gaps, m)?)?;
+    m.add_function(wrap_pyfunction!(auhouse::au_hs_flight, m)?)?;
+    m.add_function(wrap_pyfunction!(auhouse::au_ring_tools, m)?)?;
+    m.add_function(wrap_pyfunction!(auhouse::au_fire_walls, m)?)?;
+    m.add_function(wrap_pyfunction!(auera::au_era_outlines, m)?)?;
+    m.add_function(wrap_pyfunction!(auera::au_era_bend, m)?)?;
+    m.add_function(wrap_pyfunction!(auera::au_party_walls, m)?)?;
     m.add_function(wrap_pyfunction!(aulines::line_dists, m)?)?;
     m.add_function(wrap_pyfunction!(aulines::lines_clear, m)?)?;
     m.add_function(wrap_pyfunction!(aulines::line_nearest, m)?)?;
@@ -8107,7 +8125,11 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // eaves, rake, gable infill and roof sheet scale); credit_features' veg:nvis
     demledger::register(m)?;  // (tq334's session answer ledger; DEM_LEDGER_ABI 1 names its interface)
     species::register(m)?;   // (vegetation's species rules, species.rs, PR #1545 (ambafatima); not called by the server yet)
-    // 707: Australian scenery part 2: natural_tree_info's au (Australia's genera)
+    // 707: Australian scenery part 2, one number for the whole branch: aulots (au_lot_fences: the lots' boundary fences
+    // whole; au_trim: a roof's soffit, fascia, gutters, barge boards, downpipes; au_solar), auhouse (au_walls,
+    // au_skel_roof, au_terrace, au_porch_roof, au_on_party, au_party_walls, au_fire_walls, au_qld_eaves, au_hs_flight,
+    // au_seg_gaps, au_ring_tools), auera (au_era_outlines, au_era_bend); aubuild::FenceKeep's test inside
+    // au_lot_fences (704's au_fence_keep removed, no caller); natural_tree_info's au (Australia's genera)
     m.add("VERSION", 707)?;  // (707: Australian scenery part 2; 704: Australian scenery (#1177); 703: tq567 / tq557 release rebuild: decslice.rs and decslice_core.rs, the decision digests (dec_canonical / dec_ring / dec_slice_digest / dec_dep_digest / dec_node_index), dec_ways_record / dec_ways_parse / dec_merge and DEC_SLICE_RULE (decisions.SLICE_NATIVE); 702: species.rs, vegetation's species rules (#1545; SPECIES_ABI 1), in the one 702 rebuild with tq334's dem_ledger_* (701 is left to #1588; the branch merging second keeps one 702 line and joins the notes); 700: jobtrace_*, tq384 stage 0; 699: roadtone green_cast, a tone row's 10th column (paved / concrete green-cast margin), tq340 (the integrator renumbers: m1refine-299, pr1528-review, pr1556-review also claim 699); 698: winter's far slot leases above the roads' 697, friday merge; 694: QP_FORMAT 11 landing knot bounds whatever the centre's credit, tq255; roads-worse-fix holds 693: the branch landing second renumbers above the other; 690: QP_FORMAT 10 landing_dig, tq252 (R2's profile_pin_field qtaper and the face-edge holds cut in tq259 r15, Codex r259m); 687: roadsys_end_digs, tq240 S1; 688: square.rs keep, SQ_FORMAT 3: a deck end at a tunnel's mouth keeps its ground; 689: keep_ends pass, dig_w = max(kept base, mouth), roadsys_pins_legacy kw, roadsys_end_digs removed, SQ_FORMAT 4)
     Ok(())
 }
