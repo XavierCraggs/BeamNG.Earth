@@ -1,5 +1,5 @@
 //! WorldCover sampling coordinates and material classification on the block lattice.
-use crate::{dm::Dm, groundpaint::value_noise};
+use crate::{auground::{AuPlan, Known}, dm::Dm, groundpaint::value_noise};
 use numpy::{
     ndarray::{Array2, ArrayView2},
     IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2,
@@ -79,19 +79,52 @@ pub fn landcover_lawns<'py>(
     lat: PyReadonlyArray1<'py, f64>,
     lon: PyReadonlyArray1<'py, f64>,
     settings: (f64, f64, f64),
+    au: Option<(PyRef<'py, AuPlan>, (f64, f64, f64))>,
 ) -> PyResult<Bound<'py, PyArray1<bool>>> {
     let (lat, lon) = (lat.as_array(), lon.as_array());
     if lat.len() != lon.len() {
         return Err(PyValueError::new_err("lawn coordinates must match"));
     }
+    let towns = match &au {
+        Some((plan, own)) => Some(Towns::new(py, plan, *own, lat.as_slice(), lon.as_slice(), |_| true)?),
+        None => None,
+    };
     Ok(py
         .detach(|| {
-            lat.iter()
-                .zip(lon)
-                .map(|(&a, b)| lawn(a, *b, settings))
+            (0..lat.len())
+                .map(|k| {
+                    let own = towns.as_ref().and_then(|t| t.settings(k, t.plan.cell(lat[k], lon[k])));
+                    lawn(lat[k], lon[k], own.unwrap_or(settings))
+                })
                 .collect::<Vec<_>>()
         })
         .into_pyarray(py))
+}
+
+/// Australia's towns in the lawns' rule: their own shares (settings) where the plan says the sample lies in a state
+/// whose climate has no green lawns all year (climate.dry_australia).
+struct Towns<'a> {
+    plan: &'a AuPlan,
+    own: (f64, f64, f64),
+    home: Option<Vec<bool>>,
+}
+
+impl<'a> Towns<'a> {
+    fn new(py: Python<'_>, plan: &'a AuPlan, own: (f64, f64, f64), lat: Option<&[f64]>, lon: Option<&[f64]>,
+           want: impl Fn(usize) -> bool + Send) -> PyResult<Self> {
+        let (Some(la), Some(lo)) = (lat, lon) else {
+            return Err(PyValueError::new_err("Australia's lawns: contiguous lat and lon"));
+        };
+        Ok(Self { plan, own, home: plan.state_mask(py, la, lo, want) })
+    }
+    #[inline(always)]
+    fn settings(&self, k: usize, cell: usize) -> Option<(f64, f64, f64)> {
+        let home = match &self.home {
+            Some(h) => h[k],
+            None => self.plan.states == Known::All,
+        };
+        (home && !self.plan.green(cell)).then_some(self.own)
+    }
 }
 
 /// Whether any (or every) sample in a clipped square passes. Repeating an edge
@@ -147,7 +180,7 @@ pub fn landcover_sand<'py>(
         .into_pyarray(py)
 }
 
-fn koppen(grid: ArrayView2<u8>, lat: f64, lon: f64, res: f64) -> u8 {
+pub(crate) fn koppen(grid: ArrayView2<u8>, lat: f64, lon: f64, res: f64) -> u8 {
     let y = (((90. - lat) / res) as i64).clamp(0, grid.nrows() as i64 - 1) as usize;
     let x = ((lon + 180.).rem_euclid(360.) / res) as usize % grid.ncols();
     grid[[y, x]]
@@ -176,7 +209,7 @@ pub fn koppen_samples<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature=(classes, u, square, lat, lon, climate, res, lut, materials, dry, slope, lawn_settings, distances))]
+#[pyo3(signature=(classes, u, square, lat, lon, climate, res, lut, materials, dry, slope, lawn_settings, distances, au=None))]
 pub fn landcover_classify<'py>(
     py: Python<'py>,
     classes: PyReadonlyArray2<'py, u8>,
@@ -192,6 +225,7 @@ pub fn landcover_classify<'py>(
     slope: f64,
     lawn_settings: (f64, f64, f64),
     distances: (f64, f64, f64),
+    au: Option<(PyRef<'py, AuPlan>, (f64, f64, f64), u8, [u8; 4], bool)>,
 ) -> PyResult<Bound<'py, PyArray2<u8>>> {
     let (c, u, lut) = (classes.as_array(), u.as_array(), lut.as_array());
     let (lat, lon, grid) = (
@@ -208,6 +242,16 @@ pub fn landcover_classify<'py>(
         return Err(PyValueError::new_err("invalid land-cover grids"));
     }
     let [lawn_id, dry_id, sand_id, rock, snow] = materials;
+    // Australia's ground in the same pass (surface.classify; au: the plan, its towns' lawn shares, the sugarcane's
+    // material, the classes the palettes' ground covers, whether the block's middle may be cane country)
+    let au = match &au {
+        Some((plan, own, cane, covered, belt)) if plan.in_box => {
+            let flat = c.as_slice().ok_or_else(|| PyValueError::new_err("contiguous land-cover classes"))?;
+            let (la, lo) = (lat.as_ref().and_then(|a| a.as_slice()), lon.as_ref().and_then(|a| a.as_slice()));
+            Some((Towns::new(py, plan, *own, la, lo, |k| flat[k] == 50)?, *cane, *covered, if *belt { plan.cane } else { Known::Nowhere }))
+        }
+        _ => None,
+    };
     let out = py.detach(|| {
         let sand = beaches(c, square, distances);
         // (each sample from its own class, position and neighbours' heights: over par's threads, the same on any number)
@@ -216,11 +260,23 @@ pub fn landcover_classify<'py>(
             let i = [y, x];
             let mut m = lut[c[i] as usize];
             if let (Some(lat), Some(lon)) = (lat, lon) {
-                if c[i] == 50 && lawn(lat[i], lon[i], lawn_settings) {
-                    m = lawn_id;
+                let cell = au.as_ref().map_or(0, |a| a.0.plan.cell(lat[i], lon[i]));
+                if c[i] == 50 {
+                    let own = au.as_ref().and_then(|a| a.0.settings(k, cell));
+                    if lawn(lat[i], lon[i], own.unwrap_or(lawn_settings)) {
+                        m = lawn_id;
+                    }
                 }
                 if c[i] == 30 && grid.is_some_and(|g| dry.contains(&koppen(g, lat[i], lon[i], res))) {
                     m = dry_id;
+                }
+                if let Some((t, cane, covered, belt)) = &au {
+                    if covered.contains(&c[i]) {
+                        let g = t.plan.cover(cell);
+                        m = if g == 255 { m } else { g };
+                    } else if c[i] == 40 && (*belt == Known::All || (*belt == Known::Mixed && t.plan.cane_at(lat[i], lon[i]))) {
+                        m = *cane;
+                    }
                 }
             }
             if sand.as_ref().is_some_and(|s| s[i]) {

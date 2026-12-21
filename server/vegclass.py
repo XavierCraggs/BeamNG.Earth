@@ -128,6 +128,18 @@ def ground_codes(lat, lon):
     return _load_palettes()[4][palette_ids(lat, lon)]
 
 
+def ground_layers(materials):
+    """[(grid, north lat, west lon, cell degrees, bytes of the 256 class codes)] of the LAYERS, finest first: per class
+    code materials[its palette's ground set] (materials: one per GROUND), for climate.au_plan."""
+    d, _, ids, _, ground = _load_palettes()[:5]
+    out = []
+    for layer in LAYERS:
+        codes = bytes(int(materials[ground[ids.get(d["classes"].get("%s:%d" % (layer.name, c), ""), 0)]])
+                      for c in range(256))
+        out.append((layer._load(), layer.lat0, layer.lon0, layer.res, codes))
+    return out
+
+
 def wet_months(lat, lon):
     """The months (1-12) the grass is green at a place: its palette's "wet", else the file's defaults (the summer-wet
     north of default "north_lat", the winter-wet south of it); [] where no palette applies."""
