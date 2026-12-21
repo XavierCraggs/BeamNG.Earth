@@ -3753,7 +3753,7 @@ AU_GARAGE_SIDE_M = 0.4              # m of the front wall cleared of windows eac
 AU_GARAGE_CLEAR_M = 0.45            # ... and over it (_au_garage_cut)
 AU_GARAGE_PLANE_M = 0.2             # m: a wall quad this near the front wall's plane is on it
 AWN_OUT, AWN_DROP, AWN_Z, AWN_MAX = 0.5, 0.3, 2.65, 4       # projection, fall, the hood's top over the floor, most per house
-TANK_D, TANK_H, TANK_SIDES = (2.5, 3.5), 2.0, 12
+TANK_D, RAIN_TANK_H, TANK_SIDES = (2.5, 3.5), 2.0, 12
 # footpath awnings (shop verandahs, Spec.awn, set by doors(), drawn by _qld_verandah): a Colorbond skillion over the footpath of a
 # Queensland shop on a street (country main streets), falling away from the shop to its outer edge QLD_AWN_CLEAR over the ground, as
 # deep as the footpath is (at most QLD_AWN_MAX_D, none under QLD_AWN_MIN_D) and never over the carriageway: its outer edge stays
@@ -4102,7 +4102,7 @@ def _qld_tank(m, spec, rl, gnd, mat_idx):
     mat = mat_idx[f"{ROOF_COLORBOND}|q{k}"]
     ru, rv = ROOF_UV_M_OF[ROOF_COLORBOND]
     z0 = gnd(ctr[0], ctr[1]) - 0.3
-    z1 = gnd(ctr[0], ctr[1]) + TANK_H
+    z1 = gnd(ctr[0], ctr[1]) + RAIN_TANK_H
     pts = [ctr + R * np.array([dmath.cos(2 * math.pi * i / TANK_SIDES), dmath.sin(2 * math.pi * i / TANK_SIDES)])
            for i in range(TANK_SIDES)]
     arc = 2 * math.pi * R / TANK_SIDES

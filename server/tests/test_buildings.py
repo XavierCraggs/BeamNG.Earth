@@ -4677,6 +4677,10 @@ class TankTest(unittest.TestCase):
         self.assertAlmostEqual(top, sp.height + 0.12 * 20.0, delta=0.6)
         self.assertIsNotNone(bld.collision_mesh([(sp, 0.0, 0.0)]))
 
+    def test_a_storage_tanks_height_is_not_the_rain_tanks(self):
+        """The houses' rain tank height had the same name and made every unmapped storage tank 2 diameters tall."""
+        self.assertEqual((bld.TANK_H, bld.RAIN_TANK_H), (0.6, 2.0))
+
     def test_a_silo_and_what_is_not_a_tank(self):
         silo = bld.plan(self.ring(4.0), {"class": "silo"})
         self.assertEqual(silo.cls, "tank")
