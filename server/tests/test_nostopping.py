@@ -87,7 +87,11 @@ class TileTest(unittest.TestCase):
         want = [(-22.0, 5.4), (22.0, -5.4), (-5.1, -22.0), (5.1, 22.0)]
         mid = [l[:, :2].mean(0) - (200.3, 199.5) for l in lines]      # (the junction's middle as the frame has it)
         for wx, wy in want:
-            self.assertTrue(any(abs(m[0] - wx) < 4.0 and abs(m[1] - wy) < 1.0 for m in mid), (wx, wy, mid))
+            # (within 4 m along its arm, from where the stop line ends the road's lines: aujunctions.paint's, 1.0 m
+            # past the crosswalk; within 1.2 m across it)
+            along_x = abs(wx) > abs(wy)
+            self.assertTrue(any(abs(m[0] - wx) < (4.0 if along_x else 1.2) and abs(m[1] - wy) < (1.2 if along_x else 4.0)
+                                for m in mid), (wx, wy, mid))
         for l in lines:
             self.assertLess(float(np.hypot(*(l[:, :2].mean(0) - (200.3, 199.5)))), nostopping.LENGTH_M)
 

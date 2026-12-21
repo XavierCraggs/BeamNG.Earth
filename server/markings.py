@@ -391,12 +391,13 @@ def _past_crossing(along, st, crosswalks, spec, at, gap, room):
     return at
 
 
-def stop_lines(arms, crosswalks, mapped=None, left_hand=False, w=M13_W):
+def stop_lines(arms, crosswalks, mapped=None, left_hand=False, w=M13_W, signal_gap=M13_SIGNAL_CROSSWALK_M):
     """(stop lines [{"a", "b", "w", "stop": True}], line cuts {fid: [(junction point, u, m along)]}) of arms [(fid, spec,
     centreline from the junction, half the crossing road's width, what)] (furniture.give_way_arms): M13 across the lanes
     coming in, where the map has it (mapped: (n, 2), secrossings.nodes) or else at least 1.0 m from the crossing road's
     edge (VGU 2024 12.2.1.4.1), and at signals before any crossing. The road's lines end at it. w: the line's width
-    (Germany's Haltlinie: Z294_W)."""
+    (Germany's Haltlinie: Z294_W); signal_gap: m between a crossing and the line at signals (Australia's 1.0:
+    aujunctions)."""
     import furniture
     out, cuts = [], {}
     for fid, spec, line, wide, what in arms:
@@ -414,7 +415,7 @@ def stop_lines(arms, crosswalks, mapped=None, left_hand=False, w=M13_W):
             if len(near):
                 at = max(at, float(near.min()))
         signal = what == furniture.G_SIGNAL
-        at = _past_crossing(along, st, crosswalks, spec, at, M13_SIGNAL_CROSSWALK_M if signal else M14_CROSSWALK_M,
+        at = _past_crossing(along, st, crosswalks, spec, at, signal_gap if signal else M14_CROSSWALK_M,
                             float("inf") if signal else CAR_ROOM_M)
         if at + 2.0 > s[-1]:
             continue                        # (a stub: nowhere to stop)
@@ -509,6 +510,9 @@ ARROW_MATERIAL = "roadmarkings1"
 ARROW_CELLS = {"left": (0.0, 0.0), "right": (0.25, 0.0), "through": (0.5, 0.0)}
 ARROW_CELL_M = (4.0, 3.0)           # the cell's quad: m along, across (the arrow ~2.8 m by 0.8 m in it)
 ARROW_AT_M = (12.0, 45.0)           # m before the lane's end (the stop line, then one further back)
+# Australia (Main Roads WA Chapter 2, AS 1742.14 Fig 6.1): three arrows in a turn lane, two in a through lane, 20 m
+# from one's tail to the next one's head (the decal's ~2.8 m arrow: 22 m apart)
+ARROW_AT_M_AU = {"turn": (12.0, 34.0, 56.0), "through": (12.0, 34.0)}
 
 
 def _arrow_kind(token):
@@ -536,9 +540,10 @@ def _point_back(line, d):
     return p, t
 
 
-def arrows(osm, pts, two_way, drive, lanes, left_hand=False):
+def arrows(osm, pts, two_way, drive, lanes, left_hand=False, au=False):
     """[(centre (3,), travel direction (2,), "left" | "right" | "through")] of the turn arrows of a road (pts its
-    centreline (k, 3)) from its turn:lanes tags (osm); none without a turn lane. Pure."""
+    centreline (k, 3)) from its turn:lanes tags (osm); none without a turn lane. au: Australia's spacing
+    (ARROW_AT_M_AU). Pure."""
     osm = osm or {}
     import roads as roadsmod
     out = []
@@ -578,7 +583,7 @@ def arrows(osm, pts, two_way, drive, lanes, left_hand=False):
             if kind_ is None:
                 continue
             line = roadsmod.offset_polyline(pts, off) if along else roadsmod.offset_polyline(pts, off)[::-1].copy()
-            for d in ARROW_AT_M:
+            for d in (ARROW_AT_M_AU["through" if kind_ == "through" else "turn"] if au else ARROW_AT_M):
                 got = _point_back(line, d)
                 if got is not None:
                     out.append((got[0], got[1], kind_))

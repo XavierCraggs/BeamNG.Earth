@@ -1201,6 +1201,7 @@ def _signals(arms, approaches, nodes, left_hand=False, ring=None, lines=(), sign
     if de_ctx is not None:
         import designs
         german = _de_decide(farms, nodes, de_ctx, pieces or {}, link_ok, ring, signals, country, priority)
+    au_heads = []           # (Australia's primaries: arm, head xyz, its approach row, the junction, its half width, ground)
     for name, a in arms.items():
         if name not in nodes or len(a) < 3:
             continue
@@ -1259,11 +1260,30 @@ def _signals(arms, approaches, nodes, left_hand=False, ring=None, lines=(), sign
                         round(float(inc[0]), 4), round(float(inc[1]), 4), phase] + head
             if au and what == furniture.G_SIGNAL:
                 approach.append(shape)  # optional app[12]: the head's own shape (navgraph.lua SIGNAL_SHAPES)
+                if prop and pp is not None:
+                    au_heads.append((arm, tuple(head[:3]), approach, (jx, jy, jz), wide, support))
             elif left_hand and what == furniture.G_SIGNAL:
                 approach.append(1)       # optional app[12]: the reflected left-kerb signal shape
             app.append(approach)
         if app:
             out.append({"j": name, "kind": kind, "app": app})
+    if au_heads:
+        # optional app[13:17]: each approach's secondary lantern across the junction (aujunctions.secondary, as
+        # furniture.junction_props stands it: on the primary's post across, a divided road's nodes one junction), a
+        # second head of the same signal
+        import aujunctions
+        for arm, _at, approach, (jx, jy, jz), wide, support in au_heads:
+            near = [(b, at) for b, at, _a, q, _w, _s in au_heads
+                    if math.hypot(q[0] - jx, q[1] - jy) <= aujunctions.SECONDARY_NEAR_M]
+            s_yaw, p2 = aujunctions.secondary(arm, near, left_hand)
+            if p2 is None:
+                on, s_side, s_group, at_yaw = aujunctions.far_pose(arm, left_hand)
+                q2 = furniture.signal_spot(np.array([jx, jy]), on[2], s_side, wide, on[1].width / 2, lines,
+                                           group=s_group, base_z=jz + 0.15, ground=support, clearance=clearance,
+                                           yaw=at_yaw)
+                p2 = None if q2 is None else (round(float(q2[0]), 2), round(float(q2[1]), 2), round(support(*q2), 2))
+            if p2 is not None:
+                approach.extend([*p2, s_yaw])
     return out
 
 

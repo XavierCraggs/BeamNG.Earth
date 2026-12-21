@@ -276,6 +276,7 @@ G_B1, B1_TOP = "giveway_b1", 2.30       # Sweden's yellow give-way sign (tools/b
 # catalog's (trees.lua).
 G_SIGNAL_AU, G_SIGNAL_AU_MAST, G_GIVEWAY_AU = "au_signal", "au_signal_mast", "au_giveway"
 AU_PROP_H = {G_SIGNAL_AU: 4.0, G_SIGNAL_AU_MAST: 7.0, G_GIVEWAY_AU: 2.7}
+SECONDARY_REACH_M = 40.0    # m past a tile's box whose junctions' AU primaries can carry its secondaries (aujunctions)
 AU_MAST_WIDTH_M = 9.0       # m: an approach this wide (a carriageway of three lanes or more) gets a mast arm over it
 PROP_H = {G_SIGNAL: 9.4, **AU_PROP_H}      # the catalog's height of a junction prop, else 3.0 (signs)
 
@@ -705,6 +706,7 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
             return None
         return arms, (designs.controls(arms, k, link_ok, ring, signals, country, priority, de_ctx) if len(arms) >= 3
                       else [(a, 0, -1) for a in arms])      # (a node of two ways: only a priority_road=end's 307)
+    all_heads = []              # (Australia's primaries: arm, spot, junction point, half its widest arm)
     for k, arms in junctions.items():
         p = arms[0][3]
         put = None
@@ -723,8 +725,10 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
         here = _controlled_here(arms, signals)
         if len(arms) < 3 or not (on_ring or here or sweden or au or priority_stop_arms(arms, ring)):
             continue
-        if not (_owns(box, p[0], p[1])):
-            continue
+        owned = _owns(box, p[0], p[1])
+        if not owned and not (au and x0 - SECONDARY_REACH_M <= p[0] < x1 + SECONDARY_REACH_M
+                              and y0 - SECONDARY_REACH_M <= p[1] < y1 + SECONDARY_REACH_M):
+            continue                # (Australia: the primaries of a neighbour tile's junctions, for the secondaries)
         if put is None:
             put = junction_controls(arms, k, link_ok, ring, signals, country, priority)
         if (sweden or au) and not here:       # (au)
@@ -732,7 +736,10 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
         if not put:
             continue
         wide = max(a[1].width for a in arms) / 2
+        heads = []                                      # (Australia's primaries: their secondaries after them)
         for arm, what in put:
+            if not owned and what != G_SIGNAL:
+                continue
             prop = au_group(what, arm[1]) if au else what      # Australia's pole / mast head
             side, yaw = approach_pose(arm[2], prop, left_hand)
             b1 = yellow_b1 and what == G_YIELD
@@ -753,9 +760,28 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
                 at = None if q is None else (round(float(q[0]), 2), round(float(q[1]), 2), round(float(z), 2))
             else:
                 at = spot(arm, group, side, yaw, wide=wide)
-            if at is None or not (x0 - 20 <= at[0] < x1 + 20 and y0 - 20 <= at[1] < y1 + 20):
+            if at is None or owned and not (x0 - 20 <= at[0] < x1 + 20 and y0 - 20 <= at[1] < y1 + 20):
                 continue
-            rows.append([group, *at, yaw, 1.0, B1_TOP if b1 else PROP_H.get(group, 3.0), 0.0])
+            if owned:
+                rows.append([group, *at, yaw, 1.0, B1_TOP if b1 else PROP_H.get(group, 3.0), 0.0])
+            if au and what == G_SIGNAL:
+                heads.append((arm, at))
+        all_heads.extend((arm, at, p, wide, owned) for arm, at in heads)
+    if all_heads:
+        # Australia: each approach's secondary lantern across the junction, on the post of the primary there (back to
+        # back; a divided road's two nodes are one junction: aujunctions.secondary), else on the far kerb
+        import aujunctions
+        for arm, _head, p, wide, owned in all_heads:
+            if not owned:
+                continue
+            near = [(b, at) for b, at, q, _w, _o in all_heads
+                    if math.hypot(q[0] - p[0], q[1] - p[1]) <= aujunctions.SECONDARY_NEAR_M]
+            s_yaw, at2 = aujunctions.secondary(arm, near, left_hand)
+            if at2 is None:
+                on, s_side, s_group, at_yaw = aujunctions.far_pose(arm, left_hand)
+                at2 = spot(on, s_group, s_side, at_yaw, wide=wide)
+            if at2 is not None and x0 - 20 <= at2[0] < x1 + 20 and y0 - 20 <= at2[1] < y1 + 20:
+                rows.append([G_SIGNAL_AU, *at2, s_yaw, 1.0, PROP_H[G_SIGNAL_AU], 0.0])
     return rows
 
 

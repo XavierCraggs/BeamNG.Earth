@@ -65,6 +65,72 @@
       {}
     ]
   },
+  "bne_au_ped_red": {
+    "name": "bne_au_ped_red",
+    "mapTo": "bne_au_ped_red",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "ac1711c5-21cb-5d64-8661-4644ea7ee3ec",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.3,
+          0.03,
+          0.02,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.15
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_au_ped_green": {
+    "name": "bne_au_ped_green",
+    "mapTo": "bne_au_ped_green",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "cf232f2b-47c1-5632-bb86-701e3d904d38",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.03,
+          0.22,
+          0.12,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.15
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_au_pb_grey": {
+    "name": "bne_au_pb_grey",
+    "mapTo": "bne_au_pb_grey",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "78f99065-39f5-574f-a231-e5b3fc27980f",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.16,
+          0.17,
+          0.18,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.6
+      },
+      {},
+      {},
+      {}
+    ]
+  },
   "bne_au_sig_lens": {
     "name": "bne_au_sig_lens",
     "mapTo": "bne_au_sig_lens",
@@ -96,7 +162,7 @@
     "persistentId": "89a9c39f-507a-5948-b86b-160582eb074f",
     "Stages": [
       {
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_au_giveway.dds",
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_au_giveway.png",
         "baseColorFactor": [
           1.0,
           1.0,

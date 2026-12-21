@@ -5,6 +5,7 @@
     mod/.../art/shapes/beamngEarth/bne_au_signal_mast.dae       a mast arm over the road with two lanterns and a pole lantern
     mod/.../art/shapes/beamngEarth/bne_au_signal_sw.dae         ... the same two with the stock instanced lens material, which
     mod/.../art/shapes/beamngEarth/bne_au_signal_mast_sw.dae    navgraph.lua lights per aspect (the AI's switchable heads)
+    mod/.../art/shapes/beamngEarth/bne_au_ped.dae               a pedestrian post: lantern and push button (aujunctions.ped_rows)
     mod/.../art/shapes/beamngEarth/bne_au_giveway.png           the sign's face
     mod/.../art/shapes/beamngEarth/au_traffic.materials.json    materials (loaded by trees.lua)
 
@@ -70,7 +71,19 @@ COLOURS = {                                  # plain materials: (base colour, me
     "bne_au_galv": ((0.60, 0.62, 0.63), 0.75, 0.45),            # galvanised steel
     "bne_au_sig_black": ((0.014, 0.014, 0.016), 0.0, 0.55),
     "bne_au_sig_white": ((0.88, 0.88, 0.86), 0.0, 0.5),
+    "bne_au_ped_red": ((0.30, 0.03, 0.02), 0.0, 0.15),          # the pedestrian lantern's dark lenses (static)
+    "bne_au_ped_green": ((0.03, 0.22, 0.12), 0.0, 0.15),
+    "bne_au_pb_grey": ((0.16, 0.17, 0.18), 0.0, 0.6),           # the push button's housing
 }
+
+# The pedestrian post (server aujunctions.ped_rows): a 3.2 m post (TfNSW Traffic Signal Design 9.6.2), a two-aspect pedestrian
+# lantern (red figure over green) facing local -Y across the road, its top at 2.9 m, and an audio-tactile push button 1.0 m up
+# (ACT SS13 13.05.1) on the footpath side (+Y), its arrow along the crosswalk (local -Y)
+PED_POLE_TOP = 3.2
+PED_W, PED_D, PED_H = 0.30, 0.20, 0.62
+PED_Z = 2.59                                            # the lantern's middle
+PED_LENS = 0.22                                         # the square lens's side
+PB_W, PB_D, PB_H, PB_Z = 0.12, 0.09, 0.30, 1.0
 
 
 def _font(size):
@@ -182,6 +195,26 @@ def mast(lens):
     return m
 
 
+def ped():
+    m = Mesh(12)
+    m.cylinder("bne_au_galv", 0.0, 0.0, -0.3, PED_POLE_TOP, POLE_R)
+    m.cylinder("bne_au_galv", 0.0, 0.0, 0.0, 0.22, POLE_R + 0.02)
+    y0 = -POLE_R - 0.02                                                     # the lantern's back, at the post's front
+    m.box("bne_au_sig_black", (0.0, y0 - PED_D / 2, PED_Z), (PED_W / 2, PED_D / 2, PED_H / 2))
+    fy = y0 - PED_D - 0.001
+    for mat, dz in (("bne_au_ped_red", 0.15), ("bne_au_ped_green", -0.15)):
+        h = PED_LENS / 2
+        z = PED_Z + dz
+        m.face(mat, [(-h, fy, z - h), (h, fy, z - h), (h, fy, z + h), (-h, fy, z + h)])      # (facing -Y, as giveway's)
+        m.box("bne_au_sig_black", (0.0, fy - 0.06, z + h + 0.01), (h + 0.02, 0.06, 0.008))     # its visor
+    yb = POLE_R + 0.005                                                     # the push button, on the footpath side
+    m.box("bne_au_pb_grey", (0.0, yb + PB_D / 2, PB_Z), (PB_W / 2, PB_D / 2, PB_H / 2))
+    m.box("bne_au_sig_white", (0.0, yb + PB_D + 0.004, PB_Z + 0.02), (0.012, 0.004, 0.07))   # its arrow's shaft ...
+    m.box("bne_au_sig_white", (0.0, yb + PB_D + 0.004, PB_Z - 0.06), (0.035, 0.004, 0.012))  # ... and its head
+    m.box("bne_au_galv", (0.0, yb + PB_D / 2, PB_Z - PB_H / 2 - 0.02), (0.03, PB_D / 2, 0.02))   # the clamp
+    return m
+
+
 def collision(mast_arm):
     m = Mesh(4)
     if mast_arm:
@@ -235,6 +268,7 @@ def main():
     models = {"bne_au_giveway": (giveway(), Mesh(4), False),
               "bne_au_signal": (signal(LENS_STATIC), collision(False), False),
               "bne_au_signal_mast": (mast(LENS_STATIC), collision(True), False),
+              "bne_au_ped": (ped(), collision(False), False),
               "bne_au_signal_sw": (signal(LENS_STOCK), collision(False), True),
               "bne_au_signal_mast_sw": (mast(LENS_STOCK), collision(True), True)}
     for name, (m, col, vertex_colour) in models.items():
