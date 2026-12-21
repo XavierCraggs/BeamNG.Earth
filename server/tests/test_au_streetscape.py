@@ -42,18 +42,20 @@ class FenceTest(unittest.TestCase):
         ring = np.array([(-6.0, 22.0), (6.0, 22.0), (6.0, 31.0), (-6.0, 31.0)])
         spec = buildings.Spec(seed=("fence", 3), au=True)
         roads_ = (np.array([[-40.0, 0.0]]), np.array([[80.0, 0.0]]), np.array([3.5]))
-        args = (spec, ring, ring[0], np.array([1.0, 0.0]), 12.0, np.array([0.0, -1.0]), 10.0)
-        rows = buildings._au_side_fences(*args, [(spec, ring)], ring.mean(0)[None], roads_)
+        def fences(*rings):
+            lots = buildings._au_lots([(None, r) for r in rings], *roads_)
+            return lots.side_fences(spec.seed, buildings.au_fence(spec.seed)[0], ring, (-6.0, 22.0), (1.0, 0.0), (0.0, -1.0), 10.0)
+        rows = fences(ring)
         self.assertGreater(len(rows), 6)
         self.assertEqual(len({r[0] for r in rows}), 1, "one kind and colour a house")
         self.assertTrue(all(r[0].startswith("au_fence") and r[6] == buildings.AU_FENCE_H for r in rows))
         self.assertTrue(all(r[2] >= 22.0 for r in rows), "none in the front yard")
-        sides = [r for r in rows if abs(abs(r[1]) - 6.0 - buildings.AU_SIDE_GAP_M) < 0.01]
+        sides = [r for r in rows if abs(abs(r[1]) - 6.0 - 1.5) < 0.01]
         self.assertGreaterEqual(len(sides), 4, "both sides")
-        self.assertTrue(any(abs(r[2] - (31.0 + buildings.AU_REAR_M)) < 0.01 for r in rows), "and the rear")
+        self.assertTrue(any(abs(r[2] - (31.0 + 6.0)) < 0.01 for r in rows), "and the rear")
         # a neighbour's house in the way takes that piece out
         other = np.array([(7.0, 24.0), (19.0, 24.0), (19.0, 33.0), (7.0, 33.0)])
-        some = buildings._au_side_fences(*args, [(spec, ring), (spec, other)], np.array([ring.mean(0), other.mean(0)]), roads_)
+        some = fences(ring, other)
         self.assertLess(len(some), len(rows))
         self.assertTrue(all(not (7.0 < r[1] < 19.0 and 24.0 < r[2] < 33.0) for r in some))
 

@@ -417,13 +417,13 @@ class HighSetTest(unittest.TestCase):
 
     @staticmethod
     def under(spec, gmin, gmax, stair=False):
-        """(the HighSet, P, T, tri materials, each tri's colour) of the under-floor geometry (the stair only if asked)."""
+        """(the AuRaised, P, T, tri materials, each tri's colour) of the under-floor geometry (the stair only if asked)."""
         hs = bld.highset(spec, gmin, gmax)
         door = spec.door
         if not stair:
             spec.door = None
         m = bld.Mesh()
-        bld._hs_draw(m, spec, hs, bld.drawn_ring(spec), bld._Looks(spec.seed))
+        hs.draw(m, spec, np.ascontiguousarray(bld.drawn_ring(spec), np.float64), bld._Looks(spec.seed))
         spec.door = door
         P, UV, T, M, C = m.arrays()
         return hs, P, T, M, C[T[:, 0]]
@@ -475,10 +475,10 @@ class HighSetTest(unittest.TestCase):
             self.assertLess(float(sides[:, 2].min()), gmin, "down into the ground")
             if battens:             # a screen on each wall
                 self.assertEqual(len(P), 4 + 4 * 4)
-            else:                   # square stumps: 16 vertices each, at most HS_STUMP_MAX, all round the footprint
+            else:                   # square stumps: 16 vertices each, at most 12, all round the footprint
                 posts = (len(P) - 4) // 16
                 self.assertEqual(len(P), 4 + 16 * posts)
-                self.assertTrue(4 <= posts <= bld.HS_STUMP_MAX, posts)
+                self.assertTrue(4 <= posts <= 12, posts)
                 span = sides[:, :2].max(0) - sides[:, :2].min(0)
                 self.assertTrue(span[0] > 8.5 and span[1] > 11.5, "round the whole footprint")
             seen.add(battens)
@@ -528,11 +528,11 @@ class HighSetTest(unittest.TestCase):
                 self.assertFalse([r for r in rows if r[0] == "door"],
                                  "no stock door prop (its own steps and rails) at a raised door: the leaf is in the mesh")
                 m = bld.Mesh()
-                bld._hs_stair(m, spec, hs, bld.drawn_ring(spec), bld._Looks(spec.seed))
+                hs.stair(m, spec, np.ascontiguousarray(bld.drawn_ring(spec), np.float64), bld._Looks(spec.seed))
                 P = m.arrays()[0]
                 self.assertAlmostEqual(float(P[:, 2].max()), top, places=6, msg="down from the door's level")
                 self.assertLess(float(P[:, 2].min()), 0.0, "to the ground in front of the low side")
-                self.assertLess(m.n, 8 * bld.HS_MAX_STEPS + 4 + 60, "a modest number of vertices")
+                self.assertLess(m.n, 8 * 20 + 4 + 60, "a modest number of vertices")
                 if porch:           # (the deck's own stumps / screen under it)
                     pm = bld.Mesh()
                     bld._porch(pm, spec, hs.floor, bld._Looks(spec.seed), hs)
@@ -541,7 +541,7 @@ class HighSetTest(unittest.TestCase):
                     self.assertGreater(pm.n, plain.n, "the verandah deck is not left in the air")
 
     def test_stair_stays_in_the_yard_and_turns_along_the_wall_when_tight(self):
-        """A high floor over a falling street: the straight run would reach the road; it is kept within HS_STAIR_REACH_M of
+        """A high floor over a falling street: the straight run would reach the road; it is kept within 3.5 m of
         the wall, turned to run along the front wall when it does not fit; a low floor keeps its straight stair."""
         for kind in (bld.HS_TIMBER, bld.HS_BRICK, bld.HS_RENDER):
             for porch in (False, True):
@@ -549,24 +549,24 @@ class HighSetTest(unittest.TestCase):
                 gmin, gmax = self.slope(spec, 2.0)
                 hs = bld.highset(spec, gmin, gmax)
                 ring = bld.drawn_ring(spec)
-                a, d, L, out = bld._hs_edge(ring, spec.door[0])
+                a, d, L, out = edge_of(ring, spec.door[0])
                 m = bld.Mesh()
-                bld._hs_stair(m, spec, hs, ring, bld._Looks(spec.seed))
+                hs.stair(m, spec, ring, bld._Looks(spec.seed))
                 P = m.arrays()[0]
                 self.assertGreater(len(P), 40, "a stair is still drawn")
-                self.assertLessEqual(float(((P[:, :2] - a) @ out).max()), bld.HS_STAIR_REACH_M + 1e-6, "not into the street")
+                self.assertLessEqual(float(((P[:, :2] - a) @ out).max()), 3.5 + 1e-6, "not into the street")
                 self.assertGreater(float(np.ptp((P[:, :2] - a) @ d)), 3.0, "turned: it runs along the front wall")
                 self.assertLess(float(P[:, 2].min()), 0.3, "down to the ground")
         spec = self.house(bld.HS_TIMBER, pred=lambda s: bld._hs_floor(s, 0.0, 0.0) is not None and not s.porch)
         gmin, gmax = self.slope(spec, 0.0)
         hs = bld.highset(spec, gmin, gmax)
         ring = bld.drawn_ring(spec)
-        a, d, L, out = bld._hs_edge(ring, spec.door[0])
+        a, d, L, out = edge_of(ring, spec.door[0])
         m = bld.Mesh()
-        bld._hs_stair(m, spec, hs, ring, bld._Looks(spec.seed))
+        hs.stair(m, spec, ring, bld._Looks(spec.seed))
         P = m.arrays()[0]
         self.assertLess(float(np.ptp((P[:, :2] - a) @ d)), 1.7, "a short flight stays straight")
-        self.assertLessEqual(float(((P[:, :2] - a) @ out).max()), bld.HS_STAIR_REACH_M + 1e-6)
+        self.assertLessEqual(float(((P[:, :2] - a) @ out).max()), 3.5 + 1e-6)
 
     def test_raised_door_is_a_flat_leaf_and_there_is_no_stoop_prop(self):
         for kind in (bld.HS_TIMBER, bld.HS_BRICK, bld.HS_RENDER):
@@ -578,10 +578,9 @@ class HighSetTest(unittest.TestCase):
             hs = bld.highset(spec, 0.0, 2.0)
             ring = bld.drawn_ring(spec)
             m = bld.Mesh()
-            bld._hs_door(m, spec, hs, ring, bld._Looks(spec.seed))
-            P = m.arrays()[0]
-            a, d, L, out = bld._hs_edge(ring, spec.door[0])
-            self.assertEqual(len(P), 4)
+            hs.draw(m, spec, ring, bld._Looks(spec.seed))
+            P = m.arrays()[0][-4:]      # (the door is drawn last)
+            a, d, L, out = edge_of(ring, spec.door[0])
             np.testing.assert_allclose((P[:, :2] - a) @ out, bld.WIN_OUT_M, atol=1e-9)      # flat on the wall
             self.assertAlmostEqual(float(P[:, 2].min()), hs.floor + (bld.PORCH_DECK_M if spec.porch else 0.0), places=6)
 
@@ -598,7 +597,7 @@ class HighSetTest(unittest.TestCase):
                 hs = bld.highset(spec, 0.0, 2.0)
                 ring = bld.drawn_ring(spec)
                 m = bld.Mesh()
-                bld._hs_openings(m, spec, hs, ring, bld._Looks(spec.seed))
+                hs.draw(m, spec, ring, bld._Looks(spec.seed))
                 P, UV, T, M, C = m.arrays()
                 tris = T[M == mi]
                 if not len(tris):
@@ -612,9 +611,9 @@ class HighSetTest(unittest.TestCase):
                     e, w = ring[(k + 1) % 4] - ring[k], p - ring[k]
                     return abs(float(e[0] * w[1] - e[1] * w[0])) / float(np.linalg.norm(e))
                 dist = [line_dist(p, k) for p in xy for k in range(4)]
-                self.assertAlmostEqual(min(dist), bld.HS_GARAGE_OUT_M, places=6, msg="0.02 m proud of the wall plane")
+                self.assertAlmostEqual(min(dist), 0.02, places=6, msg="0.02 m proud of the wall plane")
                 lows = sorted(q[:, 2])[:2]
-                self.assertLessEqual(abs(lows[1] - lows[0]), bld.HS_GARAGE_LEVEL_M + 1e-9, "level ground along the door")
+                self.assertLessEqual(abs(lows[1] - lows[0]), 0.35 + 1e-9, "level ground along the door")
                 self.assertLessEqual(float(q[:, 2].max()), hs.floor - 0.2 + 1e-9)
         self.assertGreater(seen, 10)
 
@@ -720,7 +719,7 @@ class QldDetailsTest(unittest.TestCase):
             nrm = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
             self.assertTrue((nrm[:, 1] > 0).all() and (nrm[:, 2] > 0).all(), "panels face north and up, never south")
             n = mask.sum() // 2
-            self.assertTrue(bld.SOLAR_N[0] <= n <= bld.SOLAR_N[1], n)
+            self.assertTrue(6 <= n <= 20, n)
             self.assertLess(len(a[0]) - len(b[0]), 20 * 8 + 1)
         self.assertGreater(got, 0.6 * want, "most rotations have a face towards the north")
         # a ridge running north-south has no north face: no panels
@@ -744,11 +743,11 @@ class QldDetailsTest(unittest.TestCase):
             hs = [s for s, _, _ in items if s.qld and s.door]
             cps = [s for s in hs if s.qld["carport"]]
             if expect:
-                self.assertAlmostEqual(len(cps) / len(hs), bld.QLD_CARPORT, delta=0.07, msg="~30 % with room")
+                self.assertAlmostEqual(len(cps) / len(hs), 0.30, delta=0.07, msg="~30 % with room")
             for s in cps:
                 cp = s.qld["carport"]
                 A, S, T = np.array(cp["p0"]), np.array(cp["s"]), np.array(cp["t"])
-                R = np.array([A, A + S * bld.CARPORT_W, A + S * bld.CARPORT_W + T * bld.CARPORT_L, A + T * bld.CARPORT_L])
+                R = np.array([A, A + S * 3.0, A + S * 3.0 + T * 6.0, A + T * 6.0])
                 if bld._area2(R) < 0:
                     R = R[::-1]
                 for o, _, _ in items:
@@ -4652,6 +4651,14 @@ class RoofPhotoTest(unittest.TestCase):
         self.assertTrue(dark.roof_mat.startswith(bld.ROOF_FLAT + "|c_"), dark.roof_mat)
 
 
+def edge_of(ring, i):
+    """(start, unit direction, length, outward unit normal) of edge i of the counter-clockwise ring."""
+    a, b = ring[i], ring[(i + 1) % len(ring)]
+    L = float(np.hypot(*(b - a)))
+    d = (b - a) / L
+    return a, d, L, np.array([d[1], -d[0]])
+
+
 class TankTest(unittest.TestCase):
     """Round tanks and silos (TANK_CLASSES): painted steel or concrete with a shallow dome, not a shed."""
 
@@ -4667,6 +4674,11 @@ class TankTest(unittest.TestCase):
         top = float(np.asarray(P)[:, 2].max())
         self.assertAlmostEqual(top, sp.height + 0.12 * 20.0, delta=0.6)
         self.assertIsNotNone(bld.collision_mesh([(sp, 0.0, 0.0)]))
+
+    def test_an_unmapped_height_is_0_6_of_the_width(self):
+        """Not 2.0 of it (a 20 m tank stood 25 m tall while the house water tanks' TANK_H overwrote the module's)."""
+        sp = bld.plan(self.ring(), {"class": "storage_tank"})
+        self.assertAlmostEqual(sp.height + 0.12 * 20.0, 0.6 * 20.0, delta=0.2)
 
     def test_a_silo_and_what_is_not_a_tank(self):
         silo = bld.plan(self.ring(4.0), {"class": "silo"})
